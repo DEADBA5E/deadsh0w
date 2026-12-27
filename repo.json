@@ -1,11 +1,11 @@
 {
   "name": "deadsh0w",
-  "about": "the deadguild renderer: one renderer, two renders (the live show, the insta export)",
+  "about": "the renderer",
   "platforms": [
     "linux"
   ],
   "queue": "default",
-  "host": "hive1",
+  "host": "wing1",
   "public": "public",
   "scripts": {
     "build": "",

@@ -1,0 +1,8 @@
+[package]
+name = "deadsh0w"
+version = "0.1.0"
+edition = "2021"
+description = "deadsh0w (DEADSHOW): the deadguild renderer app."
+
+[dependencies]
+rend3r = { path = "../rend3r" }

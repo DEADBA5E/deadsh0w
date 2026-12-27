@@ -1,0 +1,9 @@
+[package]
+name = "rend3r"
+version = "0.1.0"
+edition = "2021"
+description = "deadsh0w's renderer: one renderer, two renders (the live show, the insta export). CPU-only for v0."
+
+[lib]
+name = "rend3r"
+path = "src/lib.rs"
