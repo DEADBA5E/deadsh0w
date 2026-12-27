@@ -334,6 +334,7 @@
       pickReading(Number(sel.value));
     };
     pickReading(0);
+    if (location.hash === "#render") setScreen("render");
   }
 
   function pickReading(i){
