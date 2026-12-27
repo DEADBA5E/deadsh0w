@@ -215,6 +215,87 @@ pub fn describe(viz: &Viz) -> VizDescription {
     }
 }
 
+/// A track's identity: the four fields a set matches a playing track on.
+///
+/// The mockup's deck reports a track as its title, artist, tempo, and key;
+/// a [`Set`] matches that identity to the track's look, so the show's
+/// auto-pilot can follow the right viz + patch as the track plays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub title: String,
+    pub artist: String,
+    /// Tempo in BPM.
+    pub tempo: f32,
+    /// The Camelot key (`8A`, `3B`, …), as the deck reports it.
+    pub key: String,
+}
+
+/// One entry in a set: a track and the look it plays with (viz + patch).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetEntry {
+    pub track: Track,
+    /// The viz id (the viz's [`Viz::name`]).
+    pub viz: String,
+    pub patch: Patch,
+}
+
+/// A set: an ordered tracklist read from a cdb playlist, with a look per track.
+///
+/// The mockup's render + show screens list the set in order — "Tonight @ The
+/// Hole" is four tracks, each with its own viz + patch. A set reads from a JSON
+/// cdb playlist fixture ([`CDB_PLAYLIST_FIXTURE`]) and matches a playing track
+/// to its look by identity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Set {
+    pub name: String,
+    pub tracks: Vec<SetEntry>,
+}
+
+impl Set {
+    /// Build a set from a JSON cdb playlist fixture.
+    pub fn from_playlist(json: &str) -> Result<Set, serde_json::Error> {
+        serde_json::from_str(json)
+    }
+
+    /// Match a playing track to its look by identity (title, artist, tempo,
+    /// key). Returns the entry whose track matches all four fields, or `None`
+    /// when the set has no look for the track.
+    pub fn look_for(&self, track: &Track) -> Option<&SetEntry> {
+        self.tracks.iter().find(|entry| entry.track == *track)
+    }
+}
+
+/// The mockup's cdb playlist "Tonight @ The Hole" as a JSON fixture: four
+/// tracks in order, each with the look (viz + patch) it plays with.
+///
+/// This is the set the render + show screens preview: Boogie → loom, Somebody
+/// To Love → landscape, Midnight City → e8, Windowlicker → sand.
+pub const CDB_PLAYLIST_FIXTURE: &str = r#"{
+  "name": "Tonight @ The Hole",
+  "tracks": [
+    {
+      "track": { "title": "Boogie — csquared", "artist": "boogie", "tempo": 126.0, "key": "8A" },
+      "viz": "loom",
+      "patch": { "name": "the look", "values": { "density": 0.75 } }
+    },
+    {
+      "track": { "title": "Somebody To Love", "artist": "queen", "tempo": 124.0, "key": "3B" },
+      "viz": "landscape",
+      "patch": { "name": "cymatics", "values": {} }
+    },
+    {
+      "track": { "title": "Midnight City", "artist": "m83", "tempo": 128.0, "key": "5A" },
+      "viz": "e8",
+      "patch": { "name": "the gate", "values": {} }
+    },
+    {
+      "track": { "title": "Windowlicker", "artist": "aphex twin", "tempo": 122.0, "key": "6A" },
+      "viz": "sand",
+      "patch": { "name": "drift", "values": { "rate": 1.0, "lookahead": 0.5 } }
+    }
+  ]
+}"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +567,86 @@ mod tests {
         };
         let json = serde_json::to_string(&patch).unwrap();
         assert_eq!(json, r#"{"name":"p","values":{"a":2.0,"m":3.0,"z":1.0}}"#);
+    }
+
+    #[test]
+    fn set_builds_from_the_cdb_playlist_fixture() {
+        let set = Set::from_playlist(CDB_PLAYLIST_FIXTURE).unwrap();
+        assert_eq!(set.name, "Tonight @ The Hole");
+        assert_eq!(set.tracks.len(), 4);
+
+        // An ordered tracklist, one entry per track.
+        let titles: Vec<&str> = set.tracks.iter().map(|e| e.track.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec![
+                "Boogie — csquared",
+                "Somebody To Love",
+                "Midnight City",
+                "Windowlicker",
+            ]
+        );
+
+        // A look per track: viz + patch, as the mockup lists them.
+        assert_eq!(set.tracks[0].viz, "loom");
+        assert_eq!(set.tracks[0].patch.name, "the look");
+        assert_eq!(set.tracks[1].viz, "landscape");
+        assert_eq!(set.tracks[1].patch.name, "cymatics");
+        assert_eq!(set.tracks[2].viz, "e8");
+        assert_eq!(set.tracks[2].patch.name, "the gate");
+        assert_eq!(set.tracks[3].viz, "sand");
+        assert_eq!(set.tracks[3].patch.name, "drift");
+    }
+
+    #[test]
+    fn set_matches_a_playing_track_by_identity() {
+        let set = Set::from_playlist(CDB_PLAYLIST_FIXTURE).unwrap();
+        let playing = Track {
+            title: "Somebody To Love".to_string(),
+            artist: "queen".to_string(),
+            tempo: 124.0,
+            key: "3B".to_string(),
+        };
+        let entry = set.look_for(&playing).unwrap();
+        assert_eq!(entry.viz, "landscape");
+        assert_eq!(entry.patch.name, "cymatics");
+    }
+
+    #[test]
+    fn set_returns_none_for_an_unknown_track() {
+        let set = Set::from_playlist(CDB_PLAYLIST_FIXTURE).unwrap();
+        let unknown = Track {
+            title: "Nope".to_string(),
+            artist: "nobody".to_string(),
+            tempo: 100.0,
+            key: "1A".to_string(),
+        };
+        assert!(set.look_for(&unknown).is_none());
+    }
+
+    #[test]
+    fn set_matching_requires_every_identity_field() {
+        let set = Set::from_playlist(CDB_PLAYLIST_FIXTURE).unwrap();
+        // Same title, artist, and key, but a different tempo: no match.
+        let wrong_tempo = Track {
+            title: "Somebody To Love".to_string(),
+            artist: "queen".to_string(),
+            tempo: 123.0,
+            key: "3B".to_string(),
+        };
+        assert!(set.look_for(&wrong_tempo).is_none());
+    }
+
+    #[test]
+    fn set_round_trips_through_json() {
+        let set = Set::from_playlist(CDB_PLAYLIST_FIXTURE).unwrap();
+        let json = serde_json::to_string(&set).unwrap();
+        let back: Set = serde_json::from_str(&json).unwrap();
+        assert_eq!(set, back);
+    }
+
+    #[test]
+    fn set_from_playlist_rejects_invalid_json() {
+        assert!(Set::from_playlist("not json").is_err());
     }
 }

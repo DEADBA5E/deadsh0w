@@ -32,8 +32,10 @@ v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
   waveform-driven bar field), one file each under `rend3r::viz`. The earlier mockup
   viz set (loom, landscape, e8, sand, clip) stays as `rend3r::render`. The data
   model lives in `rend3r::model`: a `Reading` (a track's analysis), a `Timeline` of
-  `Section`s, a `Look` (viz id + `Patch` + `Follow`), and a `Viz` contract
-  (`describe` returns its params, lanes, choices, and patch bank). The insta
+  `Section`s, a `Look` (viz id + `Patch` + `Follow`), a `Viz` contract
+  (`describe` returns its params, lanes, choices, and patch bank), and a `Set`
+  (an ordered tracklist from a cdb playlist, with a look — viz + patch — per
+  track, matched by title/artist/tempo/key). The insta
   export lives in `rend3r::export`: `render_mp4(reading, timeline, spec)` draws
   the same `draw` over a `[start, end)` range at a `Shape` (1:1 1080x1080, 4:5
   1080x1350, 9:16 1080x1920) and `fps` (24/30/60), then encodes + muxes to mp4 —

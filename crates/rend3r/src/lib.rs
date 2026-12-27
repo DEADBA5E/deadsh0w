@@ -12,8 +12,8 @@ pub mod viz;
 
 pub use model::{
     describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Lane, Look, Moment, MomentKind,
-    Param, Patch, Reading, Section, Span, Timeline, Transition, TransitionKind, Viz,
-    VizDescription,
+    Param, Patch, Reading, Section, Set, SetEntry, Span, Timeline, Track, Transition,
+    TransitionKind, Viz, VizDescription, CDB_PLAYLIST_FIXTURE,
 };
 
 pub use export::{
