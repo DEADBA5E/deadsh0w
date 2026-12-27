@@ -6,12 +6,16 @@
 //! `width * height * 4` bytes.
 
 pub mod model;
+pub mod paint;
+pub mod viz;
 
 pub use model::{
     describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Lane, Look, Moment,
     MomentKind, Param, Patch, Reading, Section, Span, Timeline, Transition, TransitionKind, Viz,
     VizDescription,
 };
+
+pub use viz::{draw, Draw, DrawCtx, Loom, Sand, Wave};
 
 /// A frame's dimensions in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,31 +90,7 @@ impl VizKind {
     }
 }
 
-/// mulberry32: the mockup's deterministic RNG, in Rust.
-struct Rng(u32);
-
-impl Rng {
-    fn new(seed: u32) -> Self {
-        Rng(seed)
-    }
-
-    fn next(&mut self) -> u32 {
-        self.0 = self.0.wrapping_add(0x6D2B_79F5);
-        let mut t = self.0;
-        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
-        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
-        t ^ (t >> 14)
-    }
-
-    fn next_f32(&mut self) -> f32 {
-        (self.next() >> 8) as f32 / 16_777_216.0
-    }
-}
-
-/// The mockup's near-black, its canvas background.
-const BG: [u8; 4] = [0x0B, 0x0B, 0x0B, 0xFF];
-/// The mockup's accent blue.
-const ACCENT: [u8; 4] = [0x0A, 0x84, 0xFF, 0xFF];
+use crate::paint::{draw_line, ACCENT, BG, Rng};
 
 /// Render one deterministic frame. CPU-only; no state beyond the seed.
 pub fn render(kind: VizKind, size: Size, seed: u32) -> Frame {
@@ -207,33 +187,6 @@ pub fn render(kind: VizKind, size: Size, seed: u32) -> Frame {
     frame
 }
 
-/// Bresenham line, drawing one pixel per step. CPU-only, no anti-aliasing.
-fn draw_line(frame: &mut Frame, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 4]) {
-    let mut x = x0;
-    let mut y = y0;
-    let dx = (x1 - x0).abs();
-    let sx = if x0 < x1 { 1 } else { -1 };
-    let dy = -(y1 - y0).abs();
-    let sy = if y0 < y1 { 1 } else { -1 };
-    let mut err = dx + dy;
-    loop {
-        if x >= 0 && y >= 0 && (x as u32) < frame.size.width && (y as u32) < frame.size.height {
-            frame.set_pixel(x as u32, y as u32, color);
-        }
-        if x == x1 && y == y1 {
-            break;
-        }
-        let e2 = 2 * err;
-        if e2 >= dy {
-            err += dy;
-            x += sx;
-        }
-        if e2 <= dx {
-            err += dx;
-            y += sy;
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,275 @@
+//! The renderer core.
+//!
+//! A viz is pure in `t`: `draw` depends only on `t` and its inputs, so the same
+//! `(seed, t)` always yields the same pixels — a stateful viz (sand) simply
+//! draws from its field stepped to `t`. The core resolves the section active at
+//! `t`, follows the reading's band or moments, and dispatches to that section's
+//! viz.
+
+pub mod loom;
+pub mod sand;
+pub mod wave;
+
+pub use loom::Loom;
+pub use sand::Sand;
+pub use wave::Wave;
+
+use crate::model::{FollowKind, Look, Moment, Patch, Reading, Section, Timeline};
+use crate::{paint, Frame, Size};
+
+/// Everything a viz needs to draw one frame at time `t` (seconds).
+pub struct DrawCtx<'a> {
+    /// The frame's size in pixels.
+    pub size: Size,
+    /// The section's stable seed.
+    pub seed: u32,
+    /// The look's follow signal in `[0, 1]`, already scaled by the follow amount.
+    pub follow: f32,
+    /// The track's reading (wave reads its waveform; sand looks ahead into it).
+    pub reading: &'a Reading,
+    /// The look's patch (the viz's params).
+    pub patch: &'a Patch,
+}
+
+/// A viz draws one deterministic frame from `t` and its inputs.
+pub trait Draw {
+    fn draw(&mut self, t: f32, ctx: &DrawCtx) -> Frame;
+}
+
+/// The renderer core: draw the frame for time `t` of a reading's timeline.
+///
+/// CPU-only and deterministic: the same `(t, reading, timeline, size)` always
+/// draws the same pixels, with no wall-clock randomness.
+pub fn draw(t: f32, reading: &Reading, timeline: &Timeline, size: Size) -> Frame {
+    let Some(section) = active_section(timeline, t) else {
+        let mut frame = Frame::new(size);
+        frame.fill(paint::BG);
+        return frame;
+    };
+
+    let look = &section.look;
+    let seed = section_seed(section);
+    let follow = follow_signal(reading, look, t);
+
+    // sand is stateful: it looks `lookahead` seconds ahead into the reading, so
+    // a drop's energy begins to stir the grains before the drop lands.
+    match look.viz.as_str() {
+        "sand" => {
+            let rate = param(&look.patch, "rate", 1.0).max(0.0);
+            let lookahead = param(&look.patch, "lookahead", 0.5).max(0.0);
+            let ctx = DrawCtx {
+                size,
+                seed,
+                follow: follow_signal(reading, look, t + lookahead),
+                reading,
+                patch: &look.patch,
+            };
+            let mut sand = sand::Sand::init(seed, rate, lookahead);
+            sand.draw(t, &ctx)
+        }
+        "wave" => {
+            let ctx = DrawCtx {
+                size,
+                seed,
+                follow,
+                reading,
+                patch: &look.patch,
+            };
+            let mut wave = wave::Wave;
+            wave.draw(t, &ctx)
+        }
+        _ => {
+            let ctx = DrawCtx {
+                size,
+                seed,
+                follow,
+                reading,
+                patch: &look.patch,
+            };
+            let mut loom = loom::Loom;
+            loom.draw(t, &ctx)
+        }
+    }
+}
+
+/// The section active at `t`: the last section that has started, else the first.
+pub(crate) fn active_section(timeline: &Timeline, t: f32) -> Option<&Section> {
+    if timeline.sections.is_empty() {
+        return None;
+    }
+    let mut active = None;
+    for s in &timeline.sections {
+        if s.span.start <= t {
+            active = Some(s);
+        }
+    }
+    active.or_else(|| timeline.sections.first())
+}
+
+/// A stable seed for a section, so the same look always draws the same field.
+pub(crate) fn section_seed(section: &Section) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in section.look.viz.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    for b in section.span.start.to_bits().to_le_bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+/// The look's follow signal in `[0, 1]` at `t`, scaled by the follow amount.
+pub(crate) fn follow_signal(reading: &Reading, look: &Look, t: f32) -> f32 {
+    let raw = match look.follow.by {
+        FollowKind::Low => band_at(&reading.energy.low, reading.energy.hz, t),
+        FollowKind::Mid => band_at(&reading.energy.mid, reading.energy.hz, t),
+        FollowKind::High => band_at(&reading.energy.high, reading.energy.hz, t),
+        FollowKind::Moments => moment_pulse(&reading.moments, t),
+    };
+    (raw * look.follow.amount).clamp(0.0, 1.0)
+}
+
+/// Read a patch value, falling back to the viz's default.
+pub(crate) fn param(patch: &Patch, key: &str, default: f32) -> f32 {
+    patch.values.get(key).copied().unwrap_or(default)
+}
+
+/// Linear-interpolate a band at `t`; clamps past the end.
+fn band_at(series: &[f32], hz: f32, t: f32) -> f32 {
+    if series.is_empty() || hz <= 0.0 {
+        return 0.0;
+    }
+    let pos = t * hz;
+    let i = pos as usize;
+    let frac = pos - i as f32;
+    let a = series.get(i).copied().unwrap_or_else(|| *series.last().unwrap());
+    let b = series.get(i + 1).copied().unwrap_or(a);
+    (a + (b - a) * frac).clamp(0.0, 1.0)
+}
+
+/// A pulse that anticipates each moment for two seconds and decays for four.
+fn moment_pulse(moments: &[Moment], t: f32) -> f32 {
+    let mut best = 0.0_f32;
+    for m in moments {
+        let lead = if t <= m.time { m.time - t } else { (t - m.time) * 0.5 };
+        let v = (1.0 - lead / 2.0).clamp(0.0, 1.0);
+        best = best.max(v);
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{BeatGrid, Energy, Follow, MomentKind, Span, Transition, TransitionKind};
+    use std::collections::BTreeMap;
+
+    fn reading() -> Reading {
+        Reading {
+            energy: Energy {
+                hz: 20.0,
+                low: (0..400).map(|i| 0.2 + 0.6 * (i as f32 / 20.0).sin().abs()).collect(),
+                mid: (0..400).map(|i| 0.4 + 0.4 * (i as f32 / 20.0).sin()).collect(),
+                high: (0..400).map(|i| 0.1 + 0.3 * (i as f32 / 10.0).sin().abs()).collect(),
+                full: (0..400).map(|i| 0.3 + 0.5 * (i as f32 / 8.0).sin()).collect(),
+            },
+            moments: vec![
+                crate::model::Moment { kind: MomentKind::Drop, time: 30.0 },
+                crate::model::Moment { kind: MomentKind::Build, time: 15.0 },
+                crate::model::Moment { kind: MomentKind::Breakdown, time: 60.0 },
+                crate::model::Moment { kind: MomentKind::Phrase, time: 45.0 },
+            ],
+            hot_cues: vec![],
+            beat_grid: BeatGrid { bpm: 126.0, beats: vec![0.0, 0.47619] },
+        }
+    }
+
+    fn look(viz: &str) -> Look {
+        Look {
+            viz: viz.to_string(),
+            patch: crate::model::Patch { name: viz.to_string(), values: BTreeMap::new() },
+            follow: Follow { by: FollowKind::Moments, amount: 1.0 },
+        }
+    }
+
+    fn timeline(viz: &str) -> Timeline {
+        Timeline {
+            sections: vec![
+                crate::model::Section {
+                    span: Span::new(0.0, 20.0),
+                    look: look("loom"),
+                    transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+                },
+                crate::model::Section {
+                    span: Span::new(20.0, 40.0),
+                    look: look(viz),
+                    transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+                },
+            ],
+        }
+    }
+
+    fn any_pixel(frame: &Frame) -> bool {
+        frame.pixels.iter().any(|&p| p != 0)
+    }
+
+    #[test]
+    fn draw_is_deterministic() {
+        let r = reading();
+        let tl = timeline("sand");
+        let a = draw(25.0, &r, &tl, Size::new(48, 48));
+        let b = draw(25.0, &r, &tl, Size::new(48, 48));
+        assert_eq!(a.pixels, b.pixels);
+    }
+
+    #[test]
+    fn every_viz_draws_a_frame() {
+        let r = reading();
+        for viz in ["loom", "sand", "wave"] {
+            let tl = timeline(viz);
+            for t in [1.0, 21.0, 35.0] {
+                let f = draw(t, &r, &tl, Size::new(40, 40));
+                assert!(any_pixel(&f), "{viz} blank at t={t}");
+            }
+        }
+    }
+
+    #[test]
+    fn active_section_resolves_before_during_and_after() {
+        let tl = timeline("sand");
+        assert_eq!(active_section(&tl, 5.0).unwrap().look.viz, "loom");
+        assert_eq!(active_section(&tl, 25.0).unwrap().look.viz, "sand");
+        assert_eq!(active_section(&tl, 100.0).unwrap().look.viz, "sand");
+    }
+
+    #[test]
+    fn empty_timeline_draws_background() {
+        let r = reading();
+        let tl = Timeline { sections: vec![] };
+        let f = draw(0.0, &r, &tl, Size::new(8, 8));
+        assert!(any_pixel(&f));
+    }
+
+    #[test]
+    fn sand_is_pure_in_t_via_step() {
+        let r = reading();
+        let tl = timeline("sand");
+        let ctx = DrawCtx {
+            size: Size::new(32, 32),
+            seed: 7,
+            follow: 0.5,
+            reading: &r,
+            patch: &tl.sections[1].look.patch,
+        };
+        let mut fresh = sand::Sand::init(7, 1.0, 0.0);
+        let a = fresh.draw(3.0, &ctx);
+        let mut stepped = sand::Sand::init(7, 1.0, 0.0);
+        stepped.step(1.0);
+        stepped.step(1.0);
+        stepped.step(1.0);
+        let b = stepped.draw(3.0, &ctx);
+        assert_eq!(a.pixels, b.pixels);
+    }
+}
