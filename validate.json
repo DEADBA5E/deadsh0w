@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "checks": [
+    { "name": "scaffold green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
+    { "name": "model green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
+    { "name": "draw green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
+    { "name": "export green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
+    { "name": "app green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
+    { "name": "gate green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } }
+  ]
+}
