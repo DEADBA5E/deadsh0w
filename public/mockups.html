@@ -3,48 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>deadsh0w — one renderer, two faces</title>
+<title>deadsh0w — sources → cut → render · show</title>
 <style>
-  /* Orbitron for the mark only; UI text is the system face (DEADCA7 brand rule). */
   @font-face {
     font-family: "Orbitron";
     src: url("file:///Users/csquared/projects/deadca7/brand/fonts/Orbitron-Bold.ttf") format("truetype");
     font-weight: 700;
   }
   :root {
-    --bg: #0B0B0B;          /* DEADCA7 near-black */
-    --panel: #141414;
-    --panel2: #1A1A1A;
-    --rule: #262626;
-    --rule2: #333333;
-    --fg: #FFFFFF;
-    --dim: #8A8A8A;
-    --dim2: #5A5A5A;
-    --accent: #0A84FF;
-    --amber: #FF9F0A;
-    --red: #FF453A;
-    --green: #30D158;
+    --bg: #0B0B0B; --panel: #141414; --panel2: #1A1A1A; --rule: #262626; --rule2: #333333;
+    --fg: #FFFFFF; --dim: #8A8A8A; --dim2: #5A5A5A; --accent: #0A84FF; --amber: #FF9F0A;
+    --red: #FF453A; --green: #30D158;
     --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
     --sans: -apple-system, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
-  body {
-    background: #000;
-    color: var(--fg);
-    font-family: var(--sans);
-    font-size: 13px;
-    -webkit-font-smoothing: antialiased;
-  }
+  body { background: #000; color: var(--fg); font-family: var(--sans); font-size: 13px; -webkit-font-smoothing: antialiased; }
 
   .switcher { display: flex; justify-content: center; gap: 8px; padding: 22px 0 0; }
-  .switcher button {
-    appearance: none; font-family: var(--sans); font-size: 13px; font-weight: 600;
-    color: var(--dim); background: #111; border: 1px solid #262626; border-radius: 8px;
-    padding: 9px 18px; cursor: pointer; letter-spacing: .2px;
-  }
+  .switcher button { appearance: none; font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--dim); background: #111; border: 1px solid #262626; border-radius: 8px; padding: 9px 20px; cursor: pointer; letter-spacing: .2px; }
   .switcher button.on { color: var(--fg); background: #1a1a1a; border-color: var(--accent); }
-  .switcher button .k { color: var(--dim2); font-family: var(--mono); font-size: 11px; }
 
   .tagline { text-align: center; color: var(--dim2); font-size: 12px; padding: 8px 0 14px; letter-spacing: .4px; }
   .tagline b { color: var(--dim); font-weight: 600; }
@@ -52,54 +31,70 @@
   .screen { display: none; }
   .screen.on { display: block; }
 
-  /* ---- window chrome ---- */
-  .frame {
-    position: relative; margin: 0 auto 40px; width: 1360px; max-width: 96vw;
-    background: var(--bg); border: 1px solid #2a2a2a; border-radius: 10px; overflow: hidden;
-    box-shadow: 0 24px 80px rgba(0,0,0,.6);
-  }
-  .titlebar {
-    height: 38px; display: flex; align-items: center; padding: 0 14px; gap: 10px;
-    background: linear-gradient(#1c1c1c, #131313); border-bottom: 1px solid #222;
-    -webkit-user-select: none;
-  }
+  .frame { position: relative; margin: 0 auto 40px; width: 1360px; max-width: 96vw; background: var(--bg); border: 1px solid #2a2a2a; border-radius: 10px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.6); }
+  .titlebar { height: 38px; display: flex; align-items: center; padding: 0 14px; gap: 10px; background: linear-gradient(#1c1c1c, #131313); border-bottom: 1px solid #222; -webkit-user-select: none; }
   .traffic { display: flex; gap: 8px; }
   .traffic i { width: 12px; height: 12px; border-radius: 50%; display: block; }
-  .traffic i:nth-child(1) { background: #FF5F57; }
-  .traffic i:nth-child(2) { background: #FEBC2E; }
-  .traffic i:nth-child(3) { background: #28C840; }
+  .traffic i:nth-child(1) { background: #FF5F57; } .traffic i:nth-child(2) { background: #FEBC2E; } .traffic i:nth-child(3) { background: #28C840; }
   .wintitle { flex: 1; text-align: center; font-size: 12px; color: var(--dim); letter-spacing: .3px; }
-  .wintitle b { color: var(--dim2); font-weight: 500; }
   .mark { font-family: "Orbitron", var(--sans); font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--fg); font-size: 12px; }
   .mark .x { color: var(--accent); }
 
-  /* ---- head strip ---- */
   .head { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
   .head .sub { color: var(--dim); font-size: 12px; }
   .head .sub b { color: var(--fg); font-weight: 600; }
   .head .right { margin-left: auto; color: var(--green); font-family: var(--mono); font-size: 11px; }
   .pill { border: 1px solid var(--rule2); border-radius: 6px; padding: 2px 8px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
 
-  /* ---- the spine: frame | timeline | viz strip ---- */
+  /* ---- source browser ---- */
+  .src-tabs { display: flex; gap: 6px; padding: 12px 16px 0; }
+  .src-tabs .src { border: 1px solid var(--rule2); border-radius: 6px; padding: 5px 12px; font-size: 12px; color: var(--dim); background: #111; cursor: pointer; }
+  .src-tabs .src.on { color: var(--fg); border-color: var(--accent); background: #16233a; }
+  .browser { display: grid; grid-template-columns: 240px 1fr; min-height: 520px; }
+  .playlists { border-right: 1px solid var(--rule); padding: 14px; }
+  .playlists .dh { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin-bottom: 8px; }
+  .pl { font-size: 13px; color: var(--dim); padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+  .pl.on { color: var(--fg); background: #16233a; }
+  .tracks { padding: 14px 16px; }
+  .trackrow { display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-bottom: 1px solid var(--rule); cursor: pointer; }
+  .trackrow:hover { background: #111; }
+  .trackrow .thumb { width: 180px; height: 40px; border: 1px solid var(--rule); border-radius: 4px; background: #050505; flex: none; }
+  .trackrow .tn { font-weight: 600; }
+  .trackrow .ta { color: var(--dim); font-size: 12px; }
+  .trackrow .meta { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--dim); display: flex; gap: 10px; }
+  .trackrow .open { color: var(--accent); font-size: 12px; }
+
+  .deckview { padding: 18px 16px; }
+  .deckrow2 { display: flex; align-items: center; gap: 12px; padding: 12px 8px; border-bottom: 1px solid var(--rule); }
+  .deckrow2 .dname { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 1px; width: 64px; flex: none; }
+  .deckrow2 .dname.live { color: var(--red); }
+  .deckrow2 .dname.empty { color: var(--dim2); }
+  .deckrow2 .dwave { flex: 1; height: 40px; border: 1px solid var(--rule); border-radius: 4px; background: #050505; position: relative; }
+  .deckrow2 .dwave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .deckrow2 .dmeta { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+
+  .meter { padding: 18px 16px; }
+  .mband { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .mband .ml { width: 48px; font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); flex: none; }
+  .mband .mbar { flex: 1; height: 8px; border-radius: 4px; background: #1a1a1a; position: relative; overflow: hidden; }
+  .mband .mbar i { position: absolute; inset: 0; width: var(--v); background: var(--accent); border-radius: 4px; }
+  .mbeat { margin-top: 16px; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+
+  /* ---- the spine ---- */
   .spine { display: grid; grid-template-columns: 1fr 320px; gap: 0; }
   .frame-pane { position: relative; border-right: 1px solid var(--rule); background: #000; min-height: 460px; }
   .frame-pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  .frame-tag {
-    position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center;
-    font-family: var(--mono); font-size: 11px; color: var(--dim);
-  }
+  .frame-tag { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--dim); }
   .frame-tag .live { color: var(--red); }
   .frame-tag .shape { border: 1px solid var(--rule2); border-radius: 5px; padding: 1px 7px; color: var(--fg); }
   .frame-tag .viz { border: 1px solid var(--rule2); border-radius: 5px; padding: 1px 7px; color: var(--accent); }
 
   .rail { padding: 14px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
-  .rail .grp { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; background: var(--panel); }
-  .grp .glabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin-bottom: 8px; display: block; }
+  .grp { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; background: var(--panel); }
+  .glabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin-bottom: 8px; display: block; }
 
-  /* deck watch (the live feed) */
   .deckrow { display: flex; align-items: center; gap: 10px; }
   .deckname { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--red); letter-spacing: 1px; }
-  .deckname.off { color: var(--dim2); }
   .tracktitle { font-weight: 600; }
   .bpm { font-family: var(--mono); color: var(--accent); font-size: 12px; }
   .clock { font-family: var(--mono); color: var(--dim); font-size: 12px; margin-left: auto; }
@@ -109,20 +104,18 @@
   .matched { margin-top: 8px; font-size: 12px; color: var(--dim); }
   .matched b { color: var(--green); font-weight: 600; }
 
-  /* hands (the live override) */
   .hands { display: flex; flex-direction: column; gap: 10px; }
   .handrow { display: flex; align-items: center; gap: 8px; }
   .hlabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); width: 46px; flex: none; }
-  .pad { border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 9px; font-size: 12px; color: var(--dim); background: #111; white-space: nowrap; }
+  .pad { border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 9px; font-size: 12px; color: var(--dim); background: #111; white-space: nowrap; cursor: pointer; }
   .pad.lit { color: var(--fg); border-color: var(--accent); background: #16233a; }
-  .pad.dim { color: var(--dim2); }
   .gval { font-family: var(--mono); color: var(--fg); font-size: 12px; }
 
-  /* surfaces (one renderer, N previews) */
   .surfaces { display: flex; gap: 8px; }
   .surface { flex: 1; position: relative; aspect-ratio: 16/9; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: #000; }
   .surface canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .surface .stag { position: absolute; bottom: 5px; left: 7px; font-family: var(--mono); font-size: 10px; color: var(--dim2); }
+
   .prevbox { position: relative; aspect-ratio: 16/9; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: #000; }
   .prevbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .prevbox .stag { position: absolute; bottom: 5px; left: 7px; font-family: var(--mono); font-size: 10px; color: var(--dim2); }
@@ -131,7 +124,9 @@
   .prevname .patch { color: var(--dim); }
   .takebtn { margin-top: 8px; appearance: none; width: 100%; font-family: var(--sans); font-size: 12px; font-weight: 700; color: #000; background: var(--accent); border: 0; border-radius: 7px; padding: 8px 12px; cursor: pointer; }
 
-  /* timeline (the spine) */
+  .vizpick { display: flex; flex-wrap: wrap; gap: 6px; }
+  .vizpick .pad { cursor: pointer; }
+
   .timeline { border-top: 1px solid var(--rule); padding: 12px 16px; }
   .tl-label { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin-bottom: 8px; display: flex; align-items: center; gap: 10px; }
   .tl-label .right { margin-left: auto; color: var(--dim); font-family: var(--mono); font-size: 11px; }
@@ -145,91 +140,138 @@
   .range { position: absolute; top: -3px; bottom: -3px; background: rgba(10,132,255,.12); border: 1px solid rgba(10,132,255,.4); border-radius: 4px; }
   .waveform { display: block; width: 100%; height: 54px; margin-top: 8px; border: 1px solid var(--rule); border-radius: 6px; background: #050505; }
 
-  /* viz strip (the spine) */
   .vizstrip { border-top: 1px solid var(--rule); padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .vizstrip .tlabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); }
   .vizstrip .tval { font-family: var(--mono); font-size: 12px; color: var(--fg); }
   .vizstrip .tval.viz { color: var(--accent); }
   .vizstrip .sep { color: var(--rule2); }
-  .vizstrip .right { margin-left: auto; color: var(--dim); font-size: 11px; }
 
-  /* export bar (the offline sink) */
   .export { display: flex; flex-direction: column; gap: 10px; }
   .exrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .exlabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); width: 54px; flex: none; }
   .shapebtn { border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 10px; font-family: var(--mono); font-size: 12px; color: var(--dim); background: #111; }
   .shapebtn.on { color: var(--fg); border-color: var(--accent); background: #16233a; }
-  .renderbtn {
-    margin-top: 4px; appearance: none; font-family: var(--sans); font-size: 13px; font-weight: 700;
-    color: #000; background: var(--accent); border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; letter-spacing: .3px;
-  }
-  .rendernote { font-size: 11px; color: var(--dim2); margin-top: 6px; }
-
-  /* feed: track source picker (offline) */
-  .source { display: flex; gap: 6px; flex-wrap: wrap; }
-  .source .src { border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 9px; font-size: 12px; color: var(--dim); background: #111; }
-  .source .src.on { color: var(--fg); border-color: var(--accent); background: #16233a; }
-  .sect-list { font-family: var(--mono); font-size: 11px; color: var(--dim); line-height: 1.9; }
-  .sect-list .on { color: var(--fg); }
-
-  /* describe screen */
-  .dwrap { display: grid; grid-template-columns: 320px 1fr; min-height: 560px; }
-  .dlist { border-right: 1px solid var(--rule); padding: 14px; overflow: hidden; }
-  .dlist .dh { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin: 12px 0 6px; }
-  .dlist .dh:first-child { margin-top: 0; }
-  .ditem { font-family: var(--mono); font-size: 12px; color: var(--dim); padding: 4px 8px; border-radius: 5px; cursor: default; white-space: nowrap; }
-  .ditem.on { color: var(--fg); background: #16233a; }
-  .dbody { padding: 18px 20px; }
-  .dbody h1 { font-size: 15px; font-weight: 700; margin-bottom: 2px; }
-  .dbody .sub { color: var(--dim2); font-size: 12px; margin-bottom: 18px; }
-  .dsec { border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; background: var(--panel); }
-  .dsec h2 { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin-bottom: 10px; font-weight: 600; }
-  .param { display: grid; grid-template-columns: 120px 1fr 44px; align-items: center; gap: 12px; margin-bottom: 8px; }
-  .param .pk { font-family: var(--mono); font-size: 12px; color: var(--fg); }
-  .param .bar { height: 6px; border-radius: 3px; background: #262626; position: relative; }
-  .param .bar i { position: absolute; inset: 0; width: var(--v,50%); background: var(--accent); border-radius: 3px; }
-  .param .pv { font-family: var(--mono); font-size: 11px; color: var(--dim); text-align: right; }
-  .lanes { display: flex; gap: 6px; flex-wrap: wrap; }
-  .lane { border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 10px; font-size: 12px; color: var(--dim); background: #111; }
-  .lane.on { color: var(--fg); border-color: var(--accent); background: #16233a; }
-  .patchlist { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .patch { border: 1px solid var(--rule2); border-radius: 6px; padding: 8px 10px; font-size: 12px; color: var(--dim); background: #111; }
-  .patch b { display: block; color: var(--fg); font-weight: 600; margin-bottom: 2px; }
-  .patch.saved { border-color: rgba(48,209,88,.5); }
-
-  .foot { text-align: center; color: var(--dim2); font-size: 11px; padding: 0 0 30px; }
-  .foot code { font-family: var(--mono); color: var(--dim); }
+  .renderbtn { margin-top: 4px; appearance: none; font-family: var(--sans); font-size: 13px; font-weight: 700; color: #000; background: var(--accent); border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; letter-spacing: .3px; }
+  .setlist { display: flex; flex-direction: column; gap: 6px; }
+  .setrow { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+  .setrow .on { color: var(--fg); }
+  .phone { border: 1px solid #2a2a2a; border-radius: 26px; background: #060606; padding: 14px; box-shadow: 0 16px 50px rgba(0,0,0,.7); }
+  .ph-notch { width: 110px; height: 22px; border-radius: 12px; background: #000; margin: 0 auto 12px; }
+  .ph-head { font-family: "Orbitron", var(--sans); font-weight: 700; letter-spacing: 3px; text-transform: uppercase; font-size: 11px; text-align: center; margin-bottom: 14px; }
+  .ph-head .x { color: var(--accent); }
+  .ph-sec { margin-bottom: 14px; }
+  .ph-program, .ph-cue { position: relative; aspect-ratio: 16/9; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: #000; }
+  .ph-program canvas, .ph-cue canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .ph-program .stag, .ph-cue .stag { position: absolute; bottom: 5px; left: 7px; font-family: var(--mono); font-size: 10px; color: var(--dim2); }
+  .queue { display: flex; flex-direction: column; gap: 6px; }
+  .qrow { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--rule2); border-radius: 8px; background: #111; font-family: var(--mono); font-size: 12px; color: var(--dim); cursor: pointer; }
+  .qrow.on { color: var(--fg); border-color: var(--accent); background: #16233a; }
+  .qrow .qnum { color: var(--dim2); font-size: 11px; }
+  .qrow.on .qnum { color: var(--accent); }
+  .qrow .qpatch { margin-left: auto; color: var(--dim); }
+  .qrow.add { color: var(--dim2); border-style: dashed; }
+  .qrow .qwhen { color: var(--accent); font-size: 11px; }
+  .qrow .qarrow { color: var(--dim2); }
+  .fader { flex: 1; accent-color: var(--accent); height: 4px; }
 </style>
 </head>
 <body>
 
 <div class="switcher">
-  <button id="b-live" class="on"><span class="k">1</span> live render · the show</button>
-  <button id="b-off"><span class="k">2</span> offline render · the insta</button>
-  <button id="b-viz"><span class="k">3</span> the viz · describe</button>
+  <button id="b-src" class="on">sources</button>
+  <button id="b-cut">cut</button>
+  <button id="b-render">render</button>
+  <button id="b-show">show</button>
 </div>
-<div class="tagline">one renderer, two faces — the same spine: <b>frame</b> · <b>timeline</b> · <b>viz</b></div>
+<div class="tagline"><b>sources</b> → <b>cut</b> → <b>render</b> · <b>show</b></div>
 
-<!-- ============ LIVE RENDER ============ -->
-<section class="screen on" id="s-live">
+<!-- ============ SOURCES ============ -->
+<section class="screen on" id="s-src">
   <div class="frame">
     <div class="titlebar">
       <span class="traffic"><i></i><i></i><i></i></span>
-      <span class="mark">DEADSHOW<span class="x">·</span>LIVE</span>
-      <span class="wintitle">the show — one warm renderer, <b>the deck's clock</b>, the screen as sink</span>
+      <span class="mark">DEADSHOW<span class="x">·</span>SOURCES</span>
+      <span class="wintitle">cdb · USB · ProDJLink · input</span>
+    </div>
+    <div class="src-tabs">
+      <span class="src on" data-src="cdb">cdb</span>
+      <span class="src" data-src="usb">USB</span>
+      <span class="src" data-src="dj">ProDJLink</span>
+      <span class="src" data-src="in">input</span>
+    </div>
+
+    <!-- cdb / USB: library browser -->
+    <div class="browser" id="src-cdb">
+      <div class="playlists">
+        <div class="dh">PLAYLISTS</div>
+        <div class="pl on">Tonight @ The Hole</div>
+        <div class="pl">Boogie</div>
+        <div class="pl">Rehearsal</div>
+        <div class="pl">Dead shop</div>
+      </div>
+      <div class="tracks">
+        <div class="trackrow" data-viz="loom" data-name="Boogie — csquared" data-meta="126 · 8A">
+          <canvas class="thumb" data-thumb="1"></canvas>
+          <div><div class="tn">Boogie — csquared</div><div class="ta">boogie · 3:24</div></div>
+          <span class="meta">126 · 8A</span><span class="open">open in cut →</span>
+        </div>
+        <div class="trackrow" data-viz="landscape" data-name="Somebody To Love" data-meta="124 · 3B">
+          <canvas class="thumb" data-thumb="2"></canvas>
+          <div><div class="tn">Somebody To Love</div><div class="ta">queen · 4:56</div></div>
+          <span class="meta">124 · 3B</span><span class="open">open in cut →</span>
+        </div>
+        <div class="trackrow" data-viz="e8" data-name="Midnight City" data-meta="128 · 5A">
+          <canvas class="thumb" data-thumb="3"></canvas>
+          <div><div class="tn">Midnight City</div><div class="ta">m83 · 4:04</div></div>
+          <span class="meta">128 · 5A</span><span class="open">open in cut →</span>
+        </div>
+        <div class="trackrow" data-viz="sand" data-name="Windowlicker" data-meta="122 · 6A">
+          <canvas class="thumb" data-thumb="4"></canvas>
+          <div><div class="tn">Windowlicker</div><div class="ta">aphex twin · 6:07</div></div>
+          <span class="meta">122 · 6A</span><span class="open">open in cut →</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ProDJLink: the decks -->
+    <div class="deckview" id="src-dj" style="display:none">
+      <div class="deckrow2"><span class="dname live">DECK 1</span><div><div class="tracktitle">Boogie — csquared</div><div class="ta" style="color:var(--dim);font-size:12px">playing · on air</div></div><div class="dwave"><canvas data-thumb="1"></canvas><span class="playhead" style="left:38%"></span></div><span class="dmeta">126 · 1:02.4</span></div>
+      <div class="deckrow2"><span class="dname">DECK 2</span><div><div class="tracktitle">Somebody To Love</div><div class="ta" style="color:var(--dim);font-size:12px">loaded</div></div><div class="dwave"><canvas data-thumb="2"></canvas></div><span class="dmeta">124 · 0:00</span></div>
+      <div class="deckrow2"><span class="dname empty">DECK 3</span><div><div class="ta" style="color:var(--dim2);font-size:12px">empty</div></div><div class="dwave"></div><span class="dmeta">—</span></div>
+      <div class="deckrow2"><span class="dname empty">DECK 4</span><div><div class="ta" style="color:var(--dim2);font-size:12px">empty</div></div><div class="dwave"></div><span class="dmeta">—</span></div>
+    </div>
+
+    <!-- input: the room -->
+    <div class="meter" id="src-in" style="display:none">
+      <div class="mband"><span class="ml">LOW</span><div class="mbar"><i style="--v:70%"></i></div></div>
+      <div class="mband"><span class="ml">MID</span><div class="mbar"><i style="--v:45%"></i></div></div>
+      <div class="mband"><span class="ml">HIGH</span><div class="mbar"><i style="--v:22%"></i></div></div>
+      <div class="mbeat">beat · 126 bpm · 4/4 · line-in</div>
+      <canvas class="waveform" data-wave="input" style="margin-top:16px"></canvas>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CUT ============ -->
+<section class="screen" id="s-cut">
+  <div class="frame">
+    <div class="titlebar">
+      <span class="traffic"><i></i><i></i><i></i></span>
+      <span class="mark">DEADSHOW<span class="x">·</span>CUT</span>
+      <span class="wintitle">track + timeline</span>
     </div>
     <div class="head">
       <span class="mark">DEADSHOW</span>
-      <span class="sub">SET <b>Tonight @ The Hole</b></span>
-      <span class="pill">deck 2</span>
-      <span class="right">60 fps · 4.1 ms · 0 late</span>
+      <span class="sub">CUT <b>Boogie — csquared</b></span>
+      <span class="pill">grid 126 · 4/4</span>
+      <span class="pill">source · cdb</span>
+      <span class="right">saved</span>
     </div>
 
     <div class="spine">
       <div class="frame-pane">
-        <canvas id="live-out" data-kind="loom" data-seed="1"></canvas>
+        <canvas data-kind="loom" data-seed="1"></canvas>
         <div class="frame-tag">
-          <span class="live">● LIVE</span>
           <span class="shape">9:16</span>
           <span class="viz">loom</span>
         </div>
@@ -237,52 +279,195 @@
 
       <div class="rail">
         <div class="grp">
-          <span class="glabel">FEED · ProDJLink · deck watch</span>
-          <div class="deckrow">
-            <span class="deckname">DECK 1</span>
-            <span class="tracktitle">Boogie — csquared</span>
-            <span class="bpm">126.0</span>
-            <span class="clock">1:02.4</span>
-          </div>
-          <div class="wave">
-            <i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i>
-          </div>
-          <div class="matched">matched → <b>loom · the look</b></div>
-        </div>
-
-        <div class="grp">
-          <span class="glabel">PREVIEW · cue — inspect, never the program</span>
+          <span class="glabel">preview · cue</span>
           <div class="prevbox">
             <canvas data-kind="loom" data-seed="4"></canvas>
-            <span class="stag">scrub · demo track</span>
+            <span class="stag">scrub</span>
           </div>
           <div class="prevname"><span class="viz">loom</span> · <span class="patch">the look</span></div>
-          <button class="takebtn">TAKE → program</button>
+          <button class="takebtn">use → section</button>
         </div>
 
         <div class="grp">
-          <span class="glabel">HANDS · the override</span>
-          <div class="hands">
-            <div class="handrow">
-              <span class="hlabel">LOOK</span>
-              <span class="pad lit">loom</span><span class="pad">e8</span><span class="pad">sand plate</span><span class="pad">landscape</span>
+          <span class="glabel">viz</span>
+          <div class="vizpick">
+            <span class="pad lit" data-viz="loom" data-kind="loom" data-patch="the look">loom</span>
+            <span class="pad" data-viz="landscape" data-kind="landscape" data-patch="cymatics">landscape</span>
+            <span class="pad" data-viz="e8" data-kind="e8" data-patch="the gate">e8</span>
+            <span class="pad" data-viz="sand plate" data-kind="sand" data-patch="drift">sand plate</span>
+            <span class="pad media" data-viz="clip" data-kind="clip" data-patch="a film">clip</span>
+          </div>
+          <div class="matched" style="margin-top:10px">a viz is a synth · a patch is a preset</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="timeline">
+      <div class="tl-label">
+        <span>TIMELINE</span>
+        <span class="right">grid · 126 · 4/4</span>
+      </div>
+      <div class="sections">
+        <span class="section sel" data-kind="loom" data-viz="loom" data-patch="the look" style="flex:2">loom</span>
+        <span class="section media" data-kind="clip" data-viz="clip" data-patch="a film" style="flex:1">clip</span>
+        <span class="section" data-kind="landscape" data-viz="landscape" data-patch="cymatics" style="flex:1.4">landscape</span>
+        <span class="section" data-kind="loom" data-viz="loom" data-patch="the look" style="flex:2">loom</span>
+        <span class="playhead" style="left:48%"></span>
+      </div>
+      <canvas class="waveform" data-wave="boogie"></canvas>
+    </div>
+
+    <div class="vizstrip">
+      <span class="tlabel">VIZ</span><span class="tval viz">loom</span>
+      <span class="sep">·</span>
+      <span class="tlabel">PATCH</span><span class="tval">the look</span>
+      <span class="sep">·</span>
+      <span class="tlabel">FOLLOW</span><span class="tval">moments</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ RENDER ============ -->
+<section class="screen" id="s-render">
+  <div class="frame">
+    <div class="titlebar">
+      <span class="traffic"><i></i><i></i><i></i></span>
+      <span class="mark">DEADSHOW<span class="x">·</span>RENDER</span>
+      <span class="wintitle">offline → insta</span>
+    </div>
+    <div class="head">
+      <span class="mark">DEADSHOW</span>
+      <span class="sub">CUT <b>Boogie — csquared</b></span>
+      <span class="pill">range 0:54 – 1:24</span>
+      <span class="right">24 fps · deterministic</span>
+    </div>
+
+    <div class="spine">
+      <div class="frame-pane">
+        <canvas data-kind="loom" data-seed="1"></canvas>
+        <div class="frame-tag">
+          <span class="shape">9:16</span>
+          <span class="viz">loom</span>
+        </div>
+      </div>
+
+      <div class="rail">
+        <div class="grp">
+          <span class="glabel">export</span>
+          <div class="export">
+            <div class="exrow">
+              <span class="exlabel">SHAPE</span>
+              <span class="shapebtn">1:1</span><span class="shapebtn">4:5</span><span class="shapebtn on">9:16</span>
             </div>
-            <div class="handrow">
-              <span class="hlabel">SHOT</span>
-              <span class="gval">top</span><span class="pad">‹</span><span class="pad">›</span><span class="pad dim">off</span>
+            <div class="exrow">
+              <span class="exlabel">RATE</span>
+              <span class="shapebtn">24</span><span class="shapebtn">25</span><span class="shapebtn">30</span><span class="shapebtn on">50</span><span class="shapebtn">60</span>
             </div>
-            <div class="handrow">
-              <span class="hlabel">BAND</span>
-              <span class="gval">high</span><span class="pad">‹</span><span class="pad">›</span><span class="pad dim">off</span>
-            </div>
+            <button class="renderbtn">render → mp4</button>
           </div>
         </div>
 
         <div class="grp">
-          <span class="glabel">SURFACES · one renderer, N decks</span>
-          <div class="surfaces">
-            <div class="surface"><canvas data-kind="e8" data-seed="2"></canvas><span class="stag">deck 2</span></div>
-            <div class="surface"><canvas data-kind="sand" data-seed="3"></canvas><span class="stag">deck 3</span></div>
+          <span class="glabel">set</span>
+          <div class="setlist">
+            <div class="setrow"><span class="on">01</span><span>Boogie — csquared</span><span style="margin-left:auto">loom</span></div>
+            <div class="setrow"><span>02</span><span>Somebody To Love</span><span style="margin-left:auto">landscape</span></div>
+            <div class="setrow"><span>03</span><span>Midnight City</span><span style="margin-left:auto">e8</span></div>
+            <div class="setrow" style="color:var(--dim2)">+ add cut</div>
+          </div>
+          <div class="matched" style="margin-top:10px">preview each cut while building the set</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="timeline">
+      <div class="tl-label">
+        <span>TIMELINE</span>
+        <span class="right">range · 0:54 – 1:24</span>
+      </div>
+      <div class="sections">
+        <span class="section sel" data-kind="loom" data-viz="loom" data-patch="the look" style="flex:2">loom</span>
+        <span class="section media" data-kind="clip" data-viz="clip" data-patch="a film" style="flex:1">clip</span>
+        <span class="section" data-kind="landscape" data-viz="landscape" data-patch="cymatics" style="flex:1.4">landscape</span>
+        <span class="section" data-kind="loom" data-viz="loom" data-patch="the look" style="flex:2">loom</span>
+        <span class="range" style="left:12%; width:64%"></span>
+        <span class="playhead" style="left:48%"></span>
+      </div>
+      <canvas class="waveform" data-wave="boogie"></canvas>
+    </div>
+
+    <div class="vizstrip">
+      <span class="tlabel">VIZ</span><span class="tval viz">loom</span>
+      <span class="sep">·</span>
+      <span class="tlabel">PATCH</span><span class="tval">the look</span>
+      <span class="sep">·</span>
+      <span class="tlabel">FOLLOW</span><span class="tval">moments</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SHOW ============ -->
+<section class="screen" id="s-show">
+  <div class="frame">
+    <div class="titlebar">
+      <span class="traffic"><i></i><i></i><i></i></span>
+      <span class="mark">DEADSHOW<span class="x">·</span>SHOW</span>
+      <span class="wintitle">auto-pilot · talk to it over iOS</span>
+    </div>
+    <div class="head">
+      <span class="mark">DEADSHOW</span>
+      <span class="sub">AUTO-PILOT · <b>Tonight @ The Hole</b></span>
+      <span class="pill">deck 1 · boogie</span>
+      <span class="right">60 fps · 4.1 ms · 0 late</span>
+    </div>
+
+    <div class="spine">
+      <div class="frame-pane">
+        <canvas data-kind="loom" data-seed="1"></canvas>
+        <div class="frame-tag">
+          <span class="live">● ON AIR</span>
+          <span class="shape">9:16</span>
+          <span class="viz">loom</span>
+        </div>
+      </div>
+
+      <div class="rail">
+        <div class="grp">
+          <span class="glabel">auto-pilot</span>
+          <div class="matched">tracking deck 1 → <b>boogie</b> · <b>loom · the look</b></div>
+          <div class="matched" style="margin-top:6px">next drop in <b>4 bars</b> → queue fires</div>
+          <div class="matched" style="margin-top:6px">next track → <b>Somebody To Love · landscape</b></div>
+          <div class="matched" style="margin-top:6px;color:var(--dim2)">cues fire on moments, never the clock</div>
+        </div>
+
+        <div class="phone">
+          <div class="ph-notch"></div>
+          <div class="ph-head">DEADSHOW<span class="x">·</span>hand</div>
+          <div class="ph-sec">
+            <span class="glabel">on air</span>
+            <div class="ph-program"><canvas data-kind="loom" data-seed="1"></canvas><span class="stag">loom</span></div>
+          </div>
+          <div class="ph-sec">
+            <span class="glabel">queue</span>
+            <div class="queue">
+              <div class="qrow on" data-kind="e8" data-viz="e8" data-patch="the gate"><span class="qwhen">next drop</span><span class="qarrow">→</span><span>e8</span><span class="qpatch">the gate</span></div>
+              <div class="qrow" data-kind="landscape" data-viz="landscape" data-patch="cymatics"><span class="qwhen">next phrase</span><span class="qarrow">→</span><span>landscape</span><span class="qpatch">cymatics</span></div>
+              <div class="qrow" data-blackout><span class="qwhen">next break</span><span class="qarrow">→</span><span>blackout</span></div>
+              <div class="qrow add">+ queue · at next drop / phrase / bar / now</div>
+            </div>
+          </div>
+          <button class="takebtn">now</button>
+          <div class="ph-sec">
+            <span class="glabel">hands</span>
+            <div class="hands">
+              <div class="handrow"><span class="hlabel">SHOT</span><span class="pad">top</span><span class="pad lit">mid</span><span class="pad">off</span></div>
+              <div class="handrow"><span class="hlabel">BAND</span><span class="pad">low</span><span class="pad lit">high</span><span class="pad">off</span></div>
+              <div class="handrow"><span class="hlabel">OPACITY</span><input type="range" class="fader" min="0" max="100" value="100"><span class="pad" data-blackout>blackout</span></div>
+            </div>
+          </div>
+          <div class="ph-sec">
+            <span class="glabel">next track</span>
+            <div class="setrow"><span>Somebody To Love</span><span style="margin-left:auto">landscape</span></div>
           </div>
         </div>
       </div>
@@ -291,7 +476,7 @@
     <div class="timeline">
       <div class="tl-label">
         <span>TIMELINE</span>
-        <span class="right">clock: now · track “boogie”</span>
+        <span class="right">deck clock · track “boogie”</span>
       </div>
       <div class="sections">
         <span class="section sel" data-kind="loom" data-viz="loom" data-patch="the look" style="flex:2">loom</span>
@@ -309,189 +494,14 @@
       <span class="tlabel">PATCH</span><span class="tval">the look</span>
       <span class="sep">·</span>
       <span class="tlabel">FOLLOW</span><span class="tval">moments</span>
-      <span class="right">the same draw as the insta — different clock, different sink</span>
     </div>
   </div>
 </section>
-
-<!-- ============ OFFLINE RENDER ============ -->
-<section class="screen" id="s-off">
-  <div class="frame">
-    <div class="titlebar">
-      <span class="traffic"><i></i><i></i><i></i></span>
-      <span class="mark">DEADSHOW<span class="x">·</span>INSTA</span>
-      <span class="wintitle">the insta — one warm renderer, <b>the range</b>, a file as sink</span>
-    </div>
-    <div class="head">
-      <span class="mark">DEADSHOW</span>
-      <span class="sub">TRACK <b>Boogie — csquared</b></span>
-      <span class="pill">reading · deadbea7</span>
-      <span class="right">render 24 fps · deterministic</span>
-    </div>
-
-    <div class="spine">
-      <div class="frame-pane">
-        <canvas id="off-out" data-kind="loom" data-seed="1"></canvas>
-        <div class="frame-tag">
-          <span class="shape">9:16</span>
-          <span class="viz">loom</span>
-        </div>
-      </div>
-
-      <div class="rail">
-        <div class="grp">
-          <span class="glabel">FEED · source — track + grid</span>
-          <div class="source">
-            <span class="src on">cdb</span><span class="src">USB</span><span class="src">ProDJLink</span><span class="src">input</span>
-          </div>
-          <div class="matched" style="margin-top:10px">range <b>0:54 – 1:24</b> · 30 s · 9 sections</div>
-        </div>
-
-        <div class="grp">
-          <span class="glabel">PREVIEW · cue — inspect, never the program</span>
-          <div class="prevbox">
-            <canvas data-kind="loom" data-seed="6"></canvas>
-            <span class="stag">scrub · demo track</span>
-          </div>
-          <div class="prevname"><span class="viz">loom</span> · <span class="patch">the look</span></div>
-          <button class="takebtn">USE → section</button>
-        </div>
-
-        <div class="grp">
-          <span class="glabel">TIMELINE · sections</span>
-          <div class="sect-list">
-            <span class="on">0:54 loom</span><br>
-            <span>0:59 clip · a film</span><br>
-            <span>1:02 landscape</span><br>
-            <span>1:08 loom</span><br>
-            <span>1:16 sand plate</span><br>
-            <span style="color:var(--dim2)">+ add section · double-click to cut</span>
-          </div>
-        </div>
-
-        <div class="grp">
-          <span class="glabel">SINK · export</span>
-          <div class="export">
-            <div class="exrow">
-              <span class="exlabel">SHAPE</span>
-              <span class="shapebtn">1:1</span><span class="shapebtn">4:5</span><span class="shapebtn on">9:16</span>
-            </div>
-            <div class="exrow">
-              <span class="exlabel">RATE</span>
-              <span class="shapebtn">24</span><span class="shapebtn">25</span><span class="shapebtn">30</span><span class="shapebtn on">50</span><span class="shapebtn">60</span>
-            </div>
-            <button class="renderbtn">RENDER → mp4</button>
-            <div class="rendernote">same draw as the show, run over the range — never drops a frame</div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="timeline">
-      <div class="tl-label">
-        <span>TIMELINE</span>
-        <span class="right">the range: 0:54 – 1:24</span>
-      </div>
-      <div class="sections">
-        <span class="section sel" data-kind="loom" data-viz="loom" data-patch="the look" style="flex:2">loom</span>
-        <span class="section media" data-kind="clip" data-viz="clip" data-patch="a film" style="flex:1">clip</span>
-        <span class="section" data-kind="landscape" data-viz="landscape" data-patch="cymatics" style="flex:1.4">landscape</span>
-        <span class="section" data-kind="loom" data-viz="loom" data-patch="the look" style="flex:2">loom</span>
-        <span class="section" data-kind="sand" data-viz="sand plate" data-patch="drift" style="flex:1.2">sand plate</span>
-        <span class="range" style="left:12%; width:64%"></span>
-        <span class="playhead" style="left:48%"></span>
-      </div>
-      <canvas class="waveform" data-wave="boogie"></canvas>
-    </div>
-
-    <div class="vizstrip">
-      <span class="tlabel">VIZ</span><span class="tval viz">loom</span>
-      <span class="sep">·</span>
-      <span class="tlabel">PATCH</span><span class="tval">the look</span>
-      <span class="sep">·</span>
-      <span class="tlabel">FOLLOW</span><span class="tval">moments</span>
-      <span class="right">the same draw as the show — different clock, different sink</span>
-    </div>
-  </div>
-</section>
-
-<!-- ============ THE VIZ / DESCRIBE ============ -->
-<section class="screen" id="s-viz">
-  <div class="frame">
-    <div class="titlebar">
-      <span class="traffic"><i></i><i></i><i></i></span>
-      <span class="mark">DEADSHOW<span class="x">·</span>VIZ</span>
-      <span class="wintitle">describe — what a viz is: the renderer's interface to the authoring side</span>
-    </div>
-    <div class="dwrap">
-      <div class="dlist">
-        <div class="dh">2D</div>
-        <div class="ditem" data-kind="loom" data-name="cue stack">cue stack · 1</div>
-        <div class="ditem" data-kind="loom" data-name="score">score · 3</div>
-        <div class="ditem on" data-kind="loom" data-name="loom">loom · 9</div>
-        <div class="ditem" data-kind="sand" data-name="sand plate">sand plate · 10</div>
-        <div class="ditem" data-kind="landscape" data-name="circular well">circular well · 11</div>
-        <div class="ditem" data-kind="landscape" data-name="landscape">landscape · 12</div>
-        <div class="dh">3D</div>
-        <div class="ditem" data-kind="e8" data-name="3D bands">3D bands</div>
-        <div class="ditem" data-kind="e8" data-name="chaos games">chaos games · r5</div>
-        <div class="dh">4D</div>
-        <div class="ditem" data-kind="e8" data-name="e8">e8 · 14</div>
-        <div class="ditem" data-kind="e8" data-name="polychora">polychora · 15</div>
-        <div class="ditem" data-kind="loom" data-name="hopf">hopf · 16</div>
-        <div class="ditem" data-kind="landscape" data-name="calabi-yau">calabi-yau · 17</div>
-        <div class="dh">FIELD</div>
-        <div class="ditem" data-kind="sand" data-name="gray-scott">gray-scott · 20</div>
-        <div class="ditem" data-kind="landscape" data-name="ink">ink · 22</div>
-        <div class="ditem" data-kind="e8" data-name="crystallise">crystallise · 25</div>
-        <div class="dh">MEDIA</div>
-        <div class="ditem" data-kind="clip" data-name="image">image</div>
-        <div class="ditem" data-kind="clip" data-name="clip">clip</div>
-      </div>
-      <div class="dbody">
-        <div class="prevbox" style="margin-bottom:14px">
-          <canvas id="desc-prev" data-kind="loom" data-seed="5"></canvas>
-          <span class="stag">preview · scrub</span>
-        </div>
-        <h1 id="desc-name">loom</h1>
-        <div class="sub">a viz is a synth, a patch is a preset — one file in <code>viz/</code>, drop it in, it appears. no registry.</div>
-
-        <div class="dsec">
-          <h2>PARAMS</h2>
-          <div class="param"><span class="pk">density</span><span class="bar"><i style="--v:64%"></i></span><span class="pv">0.64</span></div>
-          <div class="param"><span class="pk">threads</span><span class="bar"><i style="--v:40%"></i></span><span class="pv">8</span></div>
-          <div class="param"><span class="pk">tension</span><span class="bar"><i style="--v:82%"></i></span><span class="pv">0.82</span></div>
-          <div class="param"><span class="pk">hue drift</span><span class="bar"><i style="--v:25%"></i></span><span class="pv">0.25</span></div>
-        </div>
-
-        <div class="dsec">
-          <h2>LANES · FOLLOW</h2>
-          <div class="lanes">
-            <span class="lane">none</span><span class="lane">low</span><span class="lane">mid</span><span class="lane">high</span><span class="lane on">moments</span>
-          </div>
-          <div class="matched" style="margin-top:10px">each lane is a curve over the track, keyframes snapped to the moments — never an absolute second</div>
-        </div>
-
-        <div class="dsec">
-          <h2>PATCHES</h2>
-          <div class="patchlist">
-            <div class="patch"><b>the look</b>moments · 0.64</div>
-            <div class="patch"><b>air</b>low · 0.30</div>
-            <div class="patch"><b>tight</b>mid · 0.80</div>
-            <div class="patch saved"><b>my nights</b>high · 0.55 <span style="color:var(--green)">saved</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<div class="foot">deadsh0w — the renderer. live = <code>frame(now)</code> to the screen; insta = <code>frame(range)</code> to a file. same draw.</div>
 
 <script>
   // ---- screen switcher ----
-  const screens = { live:'s-live', off:'s-off', viz:'s-viz' };
-  const buttons = { live:'b-live', off:'b-off', viz:'b-viz' };
+  const screens = { src:'s-src', cut:'s-cut', render:'s-render', show:'s-show' };
+  const buttons = { src:'b-src', cut:'b-cut', render:'b-render', show:'b-show' };
   function set(k){
     Object.values(screens).forEach(id => document.getElementById(id).classList.remove('on'));
     Object.values(buttons).forEach(id => document.getElementById(id).classList.remove('on'));
@@ -500,7 +510,21 @@
   }
   Object.keys(screens).forEach(k => document.getElementById(buttons[k]).onclick = () => set(k));
 
-  // ---- a tiny generative picture per viz, so the frames read as pictures ----
+  // ---- source tabs ----
+  document.querySelectorAll('.src-tabs .src').forEach(t => {
+    t.onclick = () => {
+      document.querySelectorAll('.src-tabs .src').forEach(x => x.classList.remove('on'));
+      t.classList.add('on');
+      const m = { cdb:'src-cdb', usb:'src-cdb', dj:'src-dj', in:'src-in' };
+      ['src-cdb','src-dj','src-in'].forEach(id => document.getElementById(id).style.display = 'none');
+      document.getElementById(m[t.dataset.src]).style.display = t.dataset.src === 'dj' ? 'block' : t.dataset.src === 'in' ? 'block' : 'grid';
+      // USB reuses the cdb library; note the stick
+      if (t.dataset.src === 'usb') document.querySelector('.playlists .dh').textContent = 'STICK · BOOGIE_USB';
+      else document.querySelector('.playlists .dh').textContent = 'PLAYLISTS';
+    };
+  });
+
+  // ---- deterministic RNG ----
   function mulberry(seed){ return function(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
   function viz(kind, ctx, w, h, t, seed){
@@ -531,13 +555,13 @@
       ctx.fillRect(w/2 - 42, h/2 - 26, 84, 52);
       ctx.fillStyle = 'rgba(255,255,255,.6)';
       ctx.beginPath(); ctx.moveTo(w/2 - 9, h/2 - 13); ctx.lineTo(w/2 + 15, h/2); ctx.lineTo(w/2 - 9, h/2 + 13); ctx.closePath(); ctx.fill();
-    } else { // loom (default): a weave of threads
+    } else {
       const n = 9; const cx = w/2, cy = h/2;
       for (let i=0;i<=n;i++){
         const x = (i/n - 0.5)*w;
         ctx.strokeStyle = `hsla(${(i*28 + t*40)%360},70%,60%,.8)`; ctx.lineWidth = 1.2;
         ctx.beginPath();
-        for (let y=0;y<=h;y+=h/8){ ctx.lineTo(cx + x*Math.sin(y*0.02 + t*0.6) , y); }
+        for (let y=0;y<=h;y+=h/8){ ctx.lineTo(cx + x*Math.sin(y*0.02 + t*0.6), y); }
         ctx.stroke();
       }
       ctx.strokeStyle = 'rgba(255,255,255,.12)';
@@ -552,23 +576,11 @@
     if (cv.width !== r.width*dpr){ cv.width = r.width*dpr; cv.height = r.height*dpr; }
     const ctx = cv.getContext('2d');
     ctx.save(); ctx.scale(dpr, dpr);
-    viz(cv.dataset.kind, ctx, r.width, r.height, t, +cv.dataset.seed);
+    viz(cv.dataset.kind || 'loom', ctx, r.width, r.height, t, +cv.dataset.seed || 1);
     ctx.restore();
   }
 
-  function tick(){
-    const t = performance.now()/1000;
-    [ ['live-out','s-live'], ['off-out','s-off'] ].forEach(([id, scr]) => {
-      const cv = document.getElementById(id);
-      if (document.getElementById(scr).classList.contains('on')) frame(cv, t);
-    });
-    document.querySelectorAll('.prevbox canvas, .surface canvas').forEach(cv => frame(cv, t));
-    requestAnimationFrame(tick);
-  }
-  requestAnimationFrame(tick);
-
-  // ---- the timeline: a gridded wave of the track, with its cues ----
-  function drawWave(cv){
+  function drawWave(cv, seed){
     const dpr = window.devicePixelRatio || 1;
     const r = cv.getBoundingClientRect();
     if (r.width === 0) return;
@@ -577,15 +589,12 @@
     ctx.save(); ctx.scale(dpr, dpr);
     const w = r.width, h = r.height;
     ctx.fillStyle = '#050505'; ctx.fillRect(0,0,w,h);
-    const rnd = mulberry(7);
-    // beat grid (the track's grid)
+    const rnd = mulberry(seed || 7);
     ctx.strokeStyle = 'rgba(255,255,255,.07)';
     for (let x=0; x<w; x+=12){ ctx.beginPath(); ctx.moveTo(x+0.5,0); ctx.lineTo(x+0.5,h); ctx.stroke(); }
-    // waveform
     const cols = Math.floor(w/4);
     ctx.fillStyle = 'rgba(10,132,255,.8)';
     for (let i=0;i<cols;i++){ const v = 0.2 + 0.8*rnd(); ctx.fillRect(i*4, h/2 - v*h*0.42, 3, v*h*0.84 + 1); }
-    // cues (the track's moments)
     const cues = [
       { x: 0.18, label:'A', color:'#0A84FF' },
       { x: 0.30, label:'drop', color:'#0A84FF' },
@@ -603,7 +612,7 @@
     ctx.restore();
   }
 
-  // ---- inspect vs commit: clicking cues the preview, never the program ----
+  // ---- inspect vs commit ----
   function cue(screen, name, patch, kind){
     const pc = screen.querySelector('.prevbox canvas');
     if (pc){ pc.dataset.kind = kind; frame(pc, performance.now()/1000); }
@@ -615,8 +624,10 @@
   function commit(screen){
     const pc = screen.querySelector('.prevbox canvas');
     const fc = screen.querySelector('.frame-pane canvas');
-    if (pc && fc){ fc.dataset.kind = pc.dataset.kind; frame(fc, performance.now()/1000); }
-    const name = screen.querySelector('.prevname .viz').textContent;
+    const pn = screen.querySelector('.prevname .viz');
+    if (!pc || !fc || !pn) return;
+    fc.dataset.kind = pc.dataset.kind; frame(fc, performance.now()/1000);
+    const name = pn.textContent;
     const patch = screen.querySelector('.prevname .patch').textContent;
     const tag = screen.querySelector('.frame-tag .viz');
     if (tag) tag.textContent = name;
@@ -624,6 +635,8 @@
     if (tvals[0]) tvals[0].textContent = name;
     if (tvals[1]) tvals[1].textContent = patch;
   }
+
+  // sections and viz picks cue the preview
   document.querySelectorAll('.sections').forEach(tl => {
     tl.querySelectorAll('.section').forEach(sec => {
       sec.addEventListener('click', () => {
@@ -633,22 +646,89 @@
       });
     });
   });
+  document.querySelectorAll('.vizpick .pad, .hands .pad').forEach(p => {
+    p.addEventListener('click', () => {
+      const screen = p.closest('.screen');
+      cue(screen, p.dataset.viz, p.dataset.patch, p.dataset.kind);
+    });
+  });
   document.querySelectorAll('.takebtn').forEach(btn => {
     btn.addEventListener('click', () => commit(btn.closest('.screen')));
   });
-  // the describe screen: click a viz in the list to preview it
-  document.querySelectorAll('.dlist .ditem').forEach(item => {
-    item.addEventListener('click', () => {
-      document.querySelectorAll('.dlist .ditem').forEach(i => i.classList.remove('on'));
-      item.classList.add('on');
-      document.getElementById('desc-name').textContent = item.dataset.name;
-      const pc = document.getElementById('desc-prev');
-      pc.dataset.kind = item.dataset.kind; frame(pc, performance.now()/1000);
+  // the phone: queue looks, take the top one on air
+  document.querySelectorAll('.phone .qrow').forEach(row => {
+    row.addEventListener('click', () => {
+      if (row.classList.contains('add')) return;
+      row.closest('.queue').querySelectorAll('.qrow').forEach(r => r.classList.remove('on'));
+      row.classList.add('on');
+    });
+  });
+  document.querySelectorAll('.phone .takebtn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const phone = btn.closest('.phone');
+      const row = phone.querySelector('.qrow.on');
+      if (!row || !row.dataset.kind) return;
+      const kind = row.dataset.kind, name = row.dataset.viz, patch = row.dataset.patch;
+      const prog = phone.querySelector('.ph-program canvas');
+      if (prog){ prog.dataset.kind = kind; frame(prog, performance.now()/1000); }
+      const stag = phone.querySelector('.ph-program .stag');
+      if (stag) stag.textContent = name;
+      const screen = phone.closest('.screen');
+      const fc = screen.querySelector('.frame-pane canvas');
+      if (fc){ fc.dataset.kind = kind; frame(fc, performance.now()/1000); }
+      const tag = screen.querySelector('.frame-tag .viz');
+      if (tag) tag.textContent = name;
+      const tvals = screen.querySelectorAll('.vizstrip .tval');
+      if (tvals[0]) tvals[0].textContent = name;
+      if (tvals[1]) tvals[1].textContent = patch;
+    });
+  });
+  // the fader: opacity (and later brightness, blend, blackout)
+  document.querySelectorAll('.phone .fader').forEach(f => {
+    f.addEventListener('input', () => {
+      const v = f.value / 100;
+      const phone = f.closest('.phone');
+      const prog = phone.querySelector('.ph-program canvas');
+      if (prog) prog.style.opacity = v;
+      const screen = phone.closest('.screen');
+      const fc = screen.querySelector('.frame-pane canvas');
+      if (fc) fc.style.opacity = v;
+    });
+  });
+  document.querySelectorAll('.phone [data-blackout]').forEach(b => {
+    b.addEventListener('click', () => {
+      const phone = b.closest('.phone');
+      const f = phone.querySelector('.fader');
+      f.value = f.value > 0 ? 0 : 100;
+      f.dispatchEvent(new Event('input'));
     });
   });
 
-  document.querySelectorAll('canvas.waveform').forEach(drawWave);
-  window.addEventListener('resize', () => { document.querySelectorAll('canvas.waveform').forEach(drawWave); });
+  // track rows open in cut
+  document.querySelectorAll('.trackrow').forEach(row => {
+    row.addEventListener('click', () => {
+      set('cut');
+      const cut = document.getElementById('s-cut');
+      cut.querySelector('.head .sub b').textContent = row.dataset.name;
+      cut.querySelector('.frame-pane canvas').dataset.kind = row.dataset.viz;
+      cut.querySelector('.frame-tag .viz').textContent = row.dataset.viz;
+      cut.querySelector('.vizstrip .tval.viz').textContent = row.dataset.viz;
+    });
+  });
+
+  function tick(){
+    const t = performance.now()/1000;
+    [ ['s-cut','.frame-pane canvas'], ['s-render','.frame-pane canvas'], ['s-show','.frame-pane canvas'] ].forEach(([scr, sel]) => {
+      const el = document.getElementById(scr);
+      if (el.classList.contains('on')){ el.querySelector(sel); }
+    });
+    document.querySelectorAll('.frame-pane canvas').forEach(cv => { if (cv.closest('.screen').classList.contains('on')) frame(cv, t); });
+    document.querySelectorAll('.prevbox canvas, .surface canvas, .thumb, .dwave canvas, .ph-program canvas, .ph-cue canvas').forEach(cv => frame(cv, t));
+    document.querySelectorAll('canvas.waveform').forEach(cv => drawWave(cv, cv.dataset.wave === 'input' ? 9 : 7));
+    document.querySelectorAll('canvas[data-thumb]').forEach(cv => drawWave(cv, +cv.dataset.thumb || 1));
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
 </script>
 </body>
 </html>
