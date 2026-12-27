@@ -123,6 +123,13 @@
   .surface { flex: 1; position: relative; aspect-ratio: 16/9; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: #000; }
   .surface canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .surface .stag { position: absolute; bottom: 5px; left: 7px; font-family: var(--mono); font-size: 10px; color: var(--dim2); }
+  .prevbox { position: relative; aspect-ratio: 16/9; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: #000; }
+  .prevbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .prevbox .stag { position: absolute; bottom: 5px; left: 7px; font-family: var(--mono); font-size: 10px; color: var(--dim2); }
+  .prevname { margin-top: 8px; font-family: var(--mono); font-size: 12px; }
+  .prevname .viz { color: var(--accent); }
+  .prevname .patch { color: var(--dim); }
+  .takebtn { margin-top: 8px; appearance: none; width: 100%; font-family: var(--sans); font-size: 12px; font-weight: 700; color: #000; background: var(--accent); border: 0; border-radius: 7px; padding: 8px 12px; cursor: pointer; }
 
   /* timeline (the spine) */
   .timeline { border-top: 1px solid var(--rule); padding: 12px 16px; }
@@ -230,7 +237,7 @@
 
       <div class="rail">
         <div class="grp">
-          <span class="glabel">FEED · deck watch</span>
+          <span class="glabel">FEED · ProDJLink · deck watch</span>
           <div class="deckrow">
             <span class="deckname">DECK 1</span>
             <span class="tracktitle">Boogie — csquared</span>
@@ -241,6 +248,16 @@
             <i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i class="p"></i><i></i>
           </div>
           <div class="matched">matched → <b>loom · the look</b></div>
+        </div>
+
+        <div class="grp">
+          <span class="glabel">PREVIEW · cue — inspect, never the program</span>
+          <div class="prevbox">
+            <canvas data-kind="loom" data-seed="4"></canvas>
+            <span class="stag">scrub · demo track</span>
+          </div>
+          <div class="prevname"><span class="viz">loom</span> · <span class="patch">the look</span></div>
+          <button class="takebtn">TAKE → program</button>
         </div>
 
         <div class="grp">
@@ -323,11 +340,21 @@
 
       <div class="rail">
         <div class="grp">
-          <span class="glabel">FEED · track source</span>
+          <span class="glabel">FEED · source — track + grid</span>
           <div class="source">
-            <span class="src on">pack</span><span class="src">cdb</span><span class="src">dropped</span><span class="src">deck</span>
+            <span class="src on">cdb</span><span class="src">USB</span><span class="src">ProDJLink</span><span class="src">input</span>
           </div>
           <div class="matched" style="margin-top:10px">range <b>0:54 – 1:24</b> · 30 s · 9 sections</div>
+        </div>
+
+        <div class="grp">
+          <span class="glabel">PREVIEW · cue — inspect, never the program</span>
+          <div class="prevbox">
+            <canvas data-kind="loom" data-seed="6"></canvas>
+            <span class="stag">scrub · demo track</span>
+          </div>
+          <div class="prevname"><span class="viz">loom</span> · <span class="patch">the look</span></div>
+          <button class="takebtn">USE → section</button>
         </div>
 
         <div class="grp">
@@ -399,30 +426,34 @@
     <div class="dwrap">
       <div class="dlist">
         <div class="dh">2D</div>
-        <div class="ditem">cue stack · 1</div>
-        <div class="ditem">score · 3</div>
-        <div class="ditem on">loom · 9</div>
-        <div class="ditem">sand plate · 10</div>
-        <div class="ditem">circular well · 11</div>
-        <div class="ditem">landscape · 12</div>
+        <div class="ditem" data-kind="loom" data-name="cue stack">cue stack · 1</div>
+        <div class="ditem" data-kind="loom" data-name="score">score · 3</div>
+        <div class="ditem on" data-kind="loom" data-name="loom">loom · 9</div>
+        <div class="ditem" data-kind="sand" data-name="sand plate">sand plate · 10</div>
+        <div class="ditem" data-kind="landscape" data-name="circular well">circular well · 11</div>
+        <div class="ditem" data-kind="landscape" data-name="landscape">landscape · 12</div>
         <div class="dh">3D</div>
-        <div class="ditem">3D bands</div>
-        <div class="ditem">chaos games · r5</div>
+        <div class="ditem" data-kind="e8" data-name="3D bands">3D bands</div>
+        <div class="ditem" data-kind="e8" data-name="chaos games">chaos games · r5</div>
         <div class="dh">4D</div>
-        <div class="ditem">e8 · 14</div>
-        <div class="ditem">polychora · 15</div>
-        <div class="ditem">hopf · 16</div>
-        <div class="ditem">calabi-yau · 17</div>
+        <div class="ditem" data-kind="e8" data-name="e8">e8 · 14</div>
+        <div class="ditem" data-kind="e8" data-name="polychora">polychora · 15</div>
+        <div class="ditem" data-kind="loom" data-name="hopf">hopf · 16</div>
+        <div class="ditem" data-kind="landscape" data-name="calabi-yau">calabi-yau · 17</div>
         <div class="dh">FIELD</div>
-        <div class="ditem">gray-scott · 20</div>
-        <div class="ditem">ink · 22</div>
-        <div class="ditem">crystallise · 25</div>
+        <div class="ditem" data-kind="sand" data-name="gray-scott">gray-scott · 20</div>
+        <div class="ditem" data-kind="landscape" data-name="ink">ink · 22</div>
+        <div class="ditem" data-kind="e8" data-name="crystallise">crystallise · 25</div>
         <div class="dh">MEDIA</div>
-        <div class="ditem">image</div>
-        <div class="ditem">clip</div>
+        <div class="ditem" data-kind="clip" data-name="image">image</div>
+        <div class="ditem" data-kind="clip" data-name="clip">clip</div>
       </div>
       <div class="dbody">
-        <h1>loom</h1>
+        <div class="prevbox" style="margin-bottom:14px">
+          <canvas id="desc-prev" data-kind="loom" data-seed="5"></canvas>
+          <span class="stag">preview · scrub</span>
+        </div>
+        <h1 id="desc-name">loom</h1>
         <div class="sub">a viz is a synth, a patch is a preset — one file in <code>viz/</code>, drop it in, it appears. no registry.</div>
 
         <div class="dsec">
@@ -531,7 +562,7 @@
       const cv = document.getElementById(id);
       if (document.getElementById(scr).classList.contains('on')) frame(cv, t);
     });
-    document.querySelectorAll('.surface canvas').forEach(cv => frame(cv, performance.now()/1000));
+    document.querySelectorAll('.prevbox canvas, .surface canvas').forEach(cv => frame(cv, t));
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
@@ -572,22 +603,47 @@
     ctx.restore();
   }
 
-  // ---- click a section on the timeline: the frame and the viz strip follow ----
+  // ---- inspect vs commit: clicking cues the preview, never the program ----
+  function cue(screen, name, patch, kind){
+    const pc = screen.querySelector('.prevbox canvas');
+    if (pc){ pc.dataset.kind = kind; frame(pc, performance.now()/1000); }
+    const pn = screen.querySelector('.prevname .viz');
+    if (pn) pn.textContent = name;
+    const pp = screen.querySelector('.prevname .patch');
+    if (pp) pp.textContent = patch;
+  }
+  function commit(screen){
+    const pc = screen.querySelector('.prevbox canvas');
+    const fc = screen.querySelector('.frame-pane canvas');
+    if (pc && fc){ fc.dataset.kind = pc.dataset.kind; frame(fc, performance.now()/1000); }
+    const name = screen.querySelector('.prevname .viz').textContent;
+    const patch = screen.querySelector('.prevname .patch').textContent;
+    const tag = screen.querySelector('.frame-tag .viz');
+    if (tag) tag.textContent = name;
+    const tvals = screen.querySelectorAll('.vizstrip .tval');
+    if (tvals[0]) tvals[0].textContent = name;
+    if (tvals[1]) tvals[1].textContent = patch;
+  }
   document.querySelectorAll('.sections').forEach(tl => {
     tl.querySelectorAll('.section').forEach(sec => {
       sec.addEventListener('click', () => {
         tl.querySelectorAll('.section').forEach(s => s.classList.remove('sel'));
         sec.classList.add('sel');
-        const screen = tl.closest('.screen');
-        const name = sec.dataset.viz, patch = sec.dataset.patch, kind = sec.dataset.kind;
-        const fc = screen.querySelector('.frame-pane canvas');
-        if (fc){ fc.dataset.kind = kind; frame(fc, performance.now()/1000); }
-        const tag = screen.querySelector('.frame-tag .viz');
-        if (tag) tag.textContent = name;
-        const tvals = screen.querySelectorAll('.vizstrip .tval');
-        if (tvals[0]) tvals[0].textContent = name;
-        if (tvals[1]) tvals[1].textContent = patch;
+        cue(tl.closest('.screen'), sec.dataset.viz, sec.dataset.patch, sec.dataset.kind);
       });
+    });
+  });
+  document.querySelectorAll('.takebtn').forEach(btn => {
+    btn.addEventListener('click', () => commit(btn.closest('.screen')));
+  });
+  // the describe screen: click a viz in the list to preview it
+  document.querySelectorAll('.dlist .ditem').forEach(item => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('.dlist .ditem').forEach(i => i.classList.remove('on'));
+      item.classList.add('on');
+      document.getElementById('desc-name').textContent = item.dataset.name;
+      const pc = document.getElementById('desc-prev');
+      pc.dataset.kind = item.dataset.kind; frame(pc, performance.now()/1000);
     });
   });
 
