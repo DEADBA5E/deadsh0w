@@ -18,9 +18,14 @@ v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
   viz set (loom, landscape, e8, sand, clip) stays as `rend3r::render`. The data
   model lives in `rend3r::model`: a `Reading` (a track's analysis), a `Timeline` of
   `Section`s, a `Look` (viz id + `Patch` + `Follow`), and a `Viz` contract
-  (`describe` returns its params, lanes, choices, and patch bank).
-- `deadsh0w` — the app binary. For v0 it renders one default frame (9:16 loom, or a
-  named viz) through `rend3r` and reports the result, proving the two crates link.
+  (`describe` returns its params, lanes, choices, and patch bank). The insta
+  export lives in `rend3r::export`: `render_mp4(reading, timeline, spec)` draws
+  the same `draw` over a `[start, end)` range at a `Shape` (1:1 1080x1080, 4:5
+  1080x1350, 9:16 1080x1920) and `fps` (24/30/60), then encodes + muxes to mp4 —
+  via ffmpeg when it is on `PATH`, else a pure-Rust Motion-JPEG encoder + mp4 muxer.
+- `deadsh0w` — the app binary. `deadsh0w` renders one default frame (9:16 loom, or
+  a named viz) through `rend3r`; `deadsh0w render OUT.mp4 [--shape 1:1|4:5|9:16]
+  [--fps 24|30|60] [--start S] [--end E]` renders a cut to a playable mp4.
 
 Build and test with cargo: `cargo build` and `cargo test`. The gate is `sh test.sh`,
 which runs both and fails on a missing file. The serde stack (serde, serde_json, and

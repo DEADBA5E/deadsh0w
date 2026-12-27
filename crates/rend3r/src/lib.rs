@@ -5,6 +5,7 @@
 //! seed)` always produces the same pixels. A frame is a flat RGBA8 buffer,
 //! `width * height * 4` bytes.
 
+pub mod export;
 pub mod model;
 pub mod paint;
 pub mod viz;
@@ -15,6 +16,10 @@ pub use model::{
     VizDescription,
 };
 
+pub use export::{
+    probe_mp4, render_frames, render_mp4, render_mp4_ffmpeg, render_mp4_pure, Mp4Info,
+    RenderSpec, Shape,
+};
 pub use viz::{draw, Draw, DrawCtx, Loom, Sand, Wave};
 
 /// A frame's dimensions in pixels.
