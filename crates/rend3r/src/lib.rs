@@ -5,6 +5,14 @@
 //! seed)` always produces the same pixels. A frame is a flat RGBA8 buffer,
 //! `width * height * 4` bytes.
 
+pub mod model;
+
+pub use model::{
+    describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Lane, Look, Moment,
+    MomentKind, Param, Patch, Reading, Section, Span, Timeline, Transition, TransitionKind, Viz,
+    VizDescription,
+};
+
 /// A frame's dimensions in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
@@ -57,7 +65,7 @@ impl Frame {
 
 /// The v0 viz set: the looks the mockup names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Viz {
+pub enum VizKind {
     Loom,
     Landscape,
     E8,
@@ -65,15 +73,15 @@ pub enum Viz {
     Clip,
 }
 
-impl Viz {
+impl VizKind {
     /// Match the mockup's `data-kind` names; anything else is the default loom.
     pub fn from_name(name: &str) -> Self {
         match name {
-            "landscape" => Viz::Landscape,
-            "e8" => Viz::E8,
-            "sand" => Viz::Sand,
-            "clip" => Viz::Clip,
-            _ => Viz::Loom,
+            "landscape" => VizKind::Landscape,
+            "e8" => VizKind::E8,
+            "sand" => VizKind::Sand,
+            "clip" => VizKind::Clip,
+            _ => VizKind::Loom,
         }
     }
 }
@@ -105,7 +113,7 @@ const BG: [u8; 4] = [0x0B, 0x0B, 0x0B, 0xFF];
 const ACCENT: [u8; 4] = [0x0A, 0x84, 0xFF, 0xFF];
 
 /// Render one deterministic frame. CPU-only; no state beyond the seed.
-pub fn render(kind: Viz, size: Size, seed: u32) -> Frame {
+pub fn render(kind: VizKind, size: Size, seed: u32) -> Frame {
     let mut frame = Frame::new(size);
     frame.fill(BG);
     let mut rng = Rng::new(seed);
@@ -114,7 +122,7 @@ pub fn render(kind: Viz, size: Size, seed: u32) -> Frame {
     let hf = h as f32;
 
     match kind {
-        Viz::Loom => {
+        VizKind::Loom => {
             let n = 9;
             for i in 0..=n {
                 let f = i as f32 / n as f32;
@@ -128,7 +136,7 @@ pub fn render(kind: Viz, size: Size, seed: u32) -> Frame {
                 }
             }
         }
-        Viz::Landscape => {
+        VizKind::Landscape => {
             let cols = 48;
             let cw = wf / cols as f32;
             for i in 0..cols {
@@ -143,7 +151,7 @@ pub fn render(kind: Viz, size: Size, seed: u32) -> Frame {
                 }
             }
         }
-        Viz::E8 => {
+        VizKind::E8 => {
             let mut pts = Vec::with_capacity(40);
             for _ in 0..40 {
                 pts.push((
@@ -172,14 +180,14 @@ pub fn render(kind: Viz, size: Size, seed: u32) -> Frame {
                 frame.set_pixel(x.round() as u32, y.round() as u32, [0xFF, 0xFF, 0xFF, 0xFF]);
             }
         }
-        Viz::Sand => {
+        VizKind::Sand => {
             for _ in 0..260 {
                 let x = (rng.next_f32() * wf) as u32;
                 let y = (rng.next_f32() * hf) as u32;
                 frame.set_pixel(x, y, [0xD7, 0xB9, 0x8A, 0xFF]);
             }
         }
-        Viz::Clip => {
+        VizKind::Clip => {
             // a center play rectangle, the mockup's clip look.
             let cx = w as i32 / 2;
             let cy = h as i32 / 2;
@@ -250,14 +258,14 @@ mod tests {
 
     #[test]
     fn render_is_deterministic() {
-        let a = render(Viz::E8, Size::new(64, 64), 1);
-        let b = render(Viz::E8, Size::new(64, 64), 1);
+        let a = render(VizKind::E8, Size::new(64, 64), 1);
+        let b = render(VizKind::E8, Size::new(64, 64), 1);
         assert_eq!(a.pixels, b.pixels);
     }
 
     #[test]
     fn render_produces_non_empty_pixels_for_every_viz() {
-        for viz in [Viz::Loom, Viz::Landscape, Viz::E8, Viz::Sand, Viz::Clip] {
+        for viz in [VizKind::Loom, VizKind::Landscape, VizKind::E8, VizKind::Sand, VizKind::Clip] {
             let f = render(viz, Size::new(32, 32), 7);
             assert!(f.pixels.iter().any(|&p| p != 0), "{viz:?} was blank");
         }
@@ -265,11 +273,11 @@ mod tests {
 
     #[test]
     fn viz_names_match_the_mockup() {
-        assert_eq!(Viz::from_name("landscape"), Viz::Landscape);
-        assert_eq!(Viz::from_name("e8"), Viz::E8);
-        assert_eq!(Viz::from_name("sand"), Viz::Sand);
-        assert_eq!(Viz::from_name("clip"), Viz::Clip);
-        assert_eq!(Viz::from_name("loom"), Viz::Loom);
-        assert_eq!(Viz::from_name("nope"), Viz::Loom);
+        assert_eq!(VizKind::from_name("landscape"), VizKind::Landscape);
+        assert_eq!(VizKind::from_name("e8"), VizKind::E8);
+        assert_eq!(VizKind::from_name("sand"), VizKind::Sand);
+        assert_eq!(VizKind::from_name("clip"), VizKind::Clip);
+        assert_eq!(VizKind::from_name("loom"), VizKind::Loom);
+        assert_eq!(VizKind::from_name("nope"), VizKind::Loom);
     }
 }

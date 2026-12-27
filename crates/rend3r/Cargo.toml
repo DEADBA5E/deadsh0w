@@ -7,3 +7,7 @@ description = "deadsh0w's renderer: one renderer, two renders (the live show, th
 [lib]
 name = "rend3r"
 path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.145" }
