@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use rend3r::{
     probe_mp4, render, render_mp4, BeatGrid, Energy, Follow, FollowKind, Look, Moment, MomentKind,
     Patch, Reading, RenderSpec, Section, Shape, Size, Span, Timeline, Transition, TransitionKind,
     VizKind,
 };
+
+mod server;
 
 /// A small cut to render when none is supplied: a reading with two moments and
 /// a three-look timeline, the same shape the preview example uses.
@@ -104,9 +107,44 @@ fn render_cut(out: &str, args: &[String]) {
     );
 }
 
+fn serve(args: &[String]) {
+    let mut port = 8080u16;
+    let mut public = server::default_public_dir();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--port" => {
+                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
+                    port = v;
+                }
+            }
+            "--public" => {
+                if let Some(v) = it.next() {
+                    public = PathBuf::from(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    let addr = format!("127.0.0.1:{port}");
+    let listener = match std::net::TcpListener::bind(&addr) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("deadsh0w: cannot bind {addr}: {e}");
+            std::process::exit(1);
+        }
+    };
+    eprintln!("deadsh0w — serving {} on http://{addr}", public.display());
+    if let Err(e) = server::run(listener, public) {
+        eprintln!("deadsh0w: server stopped: {e}");
+        std::process::exit(1);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
+        Some("serve") => serve(&args[1..]),
         Some("render") => {
             let mut rest = args.iter().skip(1);
             match rest.next() {

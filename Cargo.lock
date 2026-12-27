@@ -7,6 +7,8 @@ name = "deadsh0w"
 version = "0.1.0"
 dependencies = [
  "rend3r",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

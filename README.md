@@ -3,6 +3,9 @@
 deadsh0w (DEADSHOW): the deadguild renderer — one renderer, two renders (the live show, the insta export).
 
 The UI mockup at `public/mockups.html` describes the app: sources → cut → render · show.
+The served app (`public/index.html`, at `/` when you run `deadsh0w serve`) is the
+cut + render editor: pick a reading, build a timeline of sections (viz + patch),
+render to mp4.
 
 ## v0 — the Rust skeleton
 
@@ -26,6 +29,22 @@ v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
 - `deadsh0w` — the app binary. `deadsh0w` renders one default frame (9:16 loom, or
   a named viz) through `rend3r`; `deadsh0w render OUT.mp4 [--shape 1:1|4:5|9:16]
   [--fps 24|30|60] [--start S] [--end E]` renders a cut to a playable mp4.
+  `deadsh0w serve [--port N] [--public DIR]` serves the web app (cut + render
+  screens) and its JSON API on `http://127.0.0.1:N`.
+
+## the web app
+
+`deadsh0w serve` serves the editor and a small JSON API (std-only HTTP, no
+framework):
+
+- `GET /` — the cut + render editor (`public/index.html`).
+- `GET /api/describe` — the viz catalog (each viz's params, lanes, choices, patches).
+- `GET /api/describe/<viz>` — one viz's contract.
+- `GET /api/readings` — the readings the editor can cut from.
+- `POST /api/render` — `{ reading, timeline, shape, rate }` → mp4 bytes. `shape`
+  is `1:1` | `4:5` | `9:16` (the goal's `shapes` spelling is also accepted),
+  `rate` is the fps (24/30/60), and the render range defaults to the timeline's
+  span unless `start`/`end` are given.
 
 Build and test with cargo: `cargo build` and `cargo test`. The gate is `sh test.sh`,
 which runs both and fails on a missing file. The serde stack (serde, serde_json, and

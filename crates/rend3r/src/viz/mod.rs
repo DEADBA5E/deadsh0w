@@ -6,10 +6,12 @@
 //! `t`, follows the reading's band or moments, and dispatches to that section's
 //! viz.
 
+pub mod catalog;
 pub mod loom;
 pub mod sand;
 pub mod wave;
 
+pub use catalog::{catalog, find};
 pub use loom::Loom;
 pub use sand::Sand;
 pub use wave::Wave;

@@ -3,22 +3,751 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>deadsh0w</title>
+<title>deadsh0w — cut → render</title>
 <style>
-  body { background:#0B0B0B; color:#fff; font-family:-apple-system,"SF Pro Text","Helvetica Neue",system-ui,sans-serif; display:grid; place-items:center; min-height:100vh; margin:0; }
-  main { text-align:center; max-width:40rem; padding:2rem; }
-  .mark { font-weight:700; letter-spacing:6px; text-transform:uppercase; font-size:1.6rem; }
-  .mark .x { color:#0A84FF; }
-  p { color:#8A8A8A; line-height:1.6; }
-  a { color:#0A84FF; text-decoration:none; }
-  a:hover { text-decoration:underline; }
+  :root {
+    --bg: #0B0B0B; --panel: #141414; --panel2: #1A1A1A; --rule: #262626; --rule2: #333333;
+    --fg: #FFFFFF; --dim: #8A8A8A; --dim2: #5A5A5A; --accent: #0A84FF; --green: #30D158;
+    --red: #FF453A;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    --sans: -apple-system, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body { background: #000; color: var(--fg); font-family: var(--sans); font-size: 13px; -webkit-font-smoothing: antialiased; }
+
+  .switcher { display: flex; justify-content: center; gap: 8px; padding: 22px 0 0; }
+  .switcher button { appearance: none; font-family: var(--sans); font-size: 13px; font-weight: 600; color: var(--dim); background: #111; border: 1px solid #262626; border-radius: 8px; padding: 9px 20px; cursor: pointer; letter-spacing: .2px; }
+  .switcher button.on { color: var(--fg); background: #1a1a1a; border-color: var(--accent); }
+  .tagline { text-align: center; color: var(--dim2); font-size: 12px; padding: 8px 0 14px; letter-spacing: .4px; }
+  .tagline b { color: var(--dim); font-weight: 600; }
+
+  .screen { display: none; }
+  .screen.on { display: block; }
+
+  .frame { position: relative; margin: 0 auto 40px; width: 1180px; max-width: 96vw; background: var(--bg); border: 1px solid #2a2a2a; border-radius: 10px; overflow: hidden; box-shadow: 0 24px 80px rgba(0,0,0,.6); }
+  .titlebar { height: 38px; display: flex; align-items: center; padding: 0 14px; gap: 10px; background: linear-gradient(#1c1c1c, #131313); border-bottom: 1px solid #222; -webkit-user-select: none; }
+  .traffic { display: flex; gap: 8px; }
+  .traffic i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .traffic i:nth-child(1) { background: #FF5F57; } .traffic i:nth-child(2) { background: #FEBC2E; } .traffic i:nth-child(3) { background: #28C840; }
+  .wintitle { flex: 1; text-align: center; font-size: 12px; color: var(--dim); letter-spacing: .3px; }
+  .mark { font-family: "Orbitron", var(--sans); font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--fg); font-size: 12px; }
+  .mark .x { color: var(--accent); }
+
+  .head { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
+  .head .sub { color: var(--dim); font-size: 12px; }
+  .head .sub b { color: var(--fg); font-weight: 600; }
+  .head .right { margin-left: auto; color: var(--green); font-family: var(--mono); font-size: 11px; }
+  .pill { border: 1px solid var(--rule2); border-radius: 6px; padding: 2px 8px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .reading-sel { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .reading-sel label { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); }
+  .reading-sel select { appearance: none; background: #111; color: var(--fg); border: 1px solid var(--rule2); border-radius: 6px; padding: 5px 10px; font-family: var(--sans); font-size: 12px; cursor: pointer; }
+
+  .spine { display: grid; grid-template-columns: 1fr 320px; gap: 0; }
+  .frame-pane { position: relative; border-right: 1px solid var(--rule); background: #000; min-height: 460px; }
+  .frame-pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .frame-tag { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .frame-tag .shape { border: 1px solid var(--rule2); border-radius: 5px; padding: 1px 7px; color: var(--fg); }
+  .frame-tag .viz { border: 1px solid var(--rule2); border-radius: 5px; padding: 1px 7px; color: var(--accent); }
+
+  .rail { padding: 14px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+  .grp { border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; background: var(--panel); }
+  .glabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin-bottom: 8px; display: block; }
+
+  .vizpick { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pad { border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 9px; font-size: 12px; color: var(--dim); background: #111; white-space: nowrap; cursor: pointer; }
+  .pad.lit { color: var(--fg); border-color: var(--accent); background: #16233a; }
+  .matched { margin-top: 8px; font-size: 12px; color: var(--dim); }
+  .matched b { color: var(--green); font-weight: 600; }
+
+  .followrow { display: flex; flex-wrap: wrap; gap: 6px; }
+  .secrow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .secrow label { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); }
+  .secrow input { width: 64px; background: #111; color: var(--fg); border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 12px; }
+  .secrow .secbtns { margin-left: auto; display: flex; gap: 6px; }
+  .smallbtn { appearance: none; font-family: var(--sans); font-size: 12px; font-weight: 600; color: var(--dim); background: #111; border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .smallbtn.danger { color: var(--red); }
+
+  .timeline { border-top: 1px solid var(--rule); padding: 12px 16px; }
+  .tl-label { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); margin-bottom: 8px; display: flex; align-items: center; gap: 10px; }
+  .tl-label .right { margin-left: auto; color: var(--dim); font-family: var(--mono); font-size: 11px; }
+  .sections { display: flex; gap: 2px; height: 34px; position: relative; }
+  .section { background: rgba(10,132,255,.28); border: 1px solid rgba(10,132,255,.5); border-radius: 4px; font-size: 11px; color: var(--fg); padding: 7px 8px; overflow: hidden; white-space: nowrap; cursor: pointer; text-overflow: ellipsis; }
+  .section:hover { border-color: var(--fg); }
+  .section.sel { background: rgba(10,132,255,.55); }
+  .section .d { color: var(--dim); font-size: 9px; font-family: var(--mono); }
+  .addsection { border-style: dashed; background: transparent; color: var(--dim2); border-color: var(--rule2); display: flex; align-items: center; justify-content: center; min-width: 40px; }
+
+  .vizstrip { border-top: 1px solid var(--rule); padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .vizstrip .tlabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); }
+  .vizstrip .tval { font-family: var(--mono); font-size: 12px; color: var(--fg); }
+  .vizstrip .tval.viz { color: var(--accent); }
+  .vizstrip .sep { color: var(--rule2); }
+
+  /* render screen */
+  .export { display: flex; flex-direction: column; gap: 10px; }
+  .exrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .exlabel { font-size: 10px; letter-spacing: 1.5px; color: var(--dim2); width: 54px; flex: none; }
+  .shapebtn { border: 1px solid var(--rule2); border-radius: 6px; padding: 4px 10px; font-family: var(--mono); font-size: 12px; color: var(--dim); background: #111; cursor: pointer; }
+  .shapebtn.on { color: var(--fg); border-color: var(--accent); background: #16233a; }
+  .renderbtn { margin-top: 4px; appearance: none; font-family: var(--sans); font-size: 13px; font-weight: 700; color: #000; background: var(--accent); border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; letter-spacing: .3px; }
+  .renderbtn:disabled { opacity: .5; cursor: default; }
+  .setlist { display: flex; flex-direction: column; gap: 6px; }
+  .setrow { display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+  .setrow .on { color: var(--fg); }
+  .setrow .n { color: var(--dim2); }
+  .result { margin-top: 12px; display: none; }
+  .result.show { display: block; }
+  .result video { width: 100%; border: 1px solid var(--rule); border-radius: 8px; background: #000; }
+  .result .rrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .result a { color: var(--accent); text-decoration: none; }
+  .result a:hover { text-decoration: underline; }
+  .status { margin-top: 8px; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .status.err { color: var(--red); }
+  .status.ok { color: var(--green); }
 </style>
 </head>
 <body>
-<main>
-  <div class="mark">DEADSH<span class="x">0</span>W</div>
-  <p>the deadguild renderer — one renderer, two renders: the live show and the insta export.</p>
-  <p><a href="/mockups.html">UI mockups — one renderer, two faces →</a></p>
-</main>
+
+<div class="switcher">
+  <button id="b-cut" class="on">cut</button>
+  <button id="b-render">render</button>
+</div>
+<div class="tagline"><b>cut</b> → <b>render</b> · the deadguild renderer</div>
+
+<!-- ============ CUT ============ -->
+<section class="screen on" id="s-cut">
+  <div class="frame">
+    <div class="titlebar">
+      <span class="traffic"><i></i><i></i><i></i></span>
+      <span class="mark">DEADSHOW<span class="x">·</span>CUT</span>
+      <span class="wintitle">pick a reading · build the timeline</span>
+    </div>
+    <div class="head">
+      <span class="mark">DEADSHOW</span>
+      <span class="sub">CUT <b id="cut-name">—</b></span>
+      <span class="pill" id="cut-bpm">grid —</span>
+      <span class="reading-sel">
+        <label>READING</label>
+        <select id="reading-select"></select>
+      </span>
+      <span class="right">saved</span>
+    </div>
+
+    <div class="spine">
+      <div class="frame-pane">
+        <canvas id="preview"></canvas>
+        <div class="frame-tag">
+          <span class="shape" id="cut-shape">9:16</span>
+          <span class="viz" id="cut-viz">loom</span>
+        </div>
+      </div>
+
+      <div class="rail">
+        <div class="grp">
+          <span class="glabel">viz</span>
+          <div class="vizpick" id="vizpick"></div>
+          <div class="matched" style="margin-top:10px">a viz is a synth · a patch is a preset</div>
+        </div>
+
+        <div class="grp">
+          <span class="glabel">patch</span>
+          <div class="vizpick" id="patchpick"></div>
+        </div>
+
+        <div class="grp">
+          <span class="glabel">follow</span>
+          <div class="followrow" id="followpick">
+            <span class="pad lit" data-follow="moments">moments</span>
+            <span class="pad" data-follow="low">low</span>
+            <span class="pad" data-follow="mid">mid</span>
+            <span class="pad" data-follow="high">high</span>
+          </div>
+        </div>
+
+        <div class="grp">
+          <span class="glabel">section</span>
+          <div class="secrow">
+            <label>SECS</label>
+            <input type="number" id="sec-duration" min="0.25" step="0.25" value="2">
+            <div class="secbtns">
+              <button class="smallbtn" id="btn-add">+ section</button>
+              <button class="smallbtn danger" id="btn-remove">remove</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="timeline">
+      <div class="tl-label">
+        <span>TIMELINE</span>
+        <span class="right" id="cut-grid">grid —</span>
+      </div>
+      <div class="sections" id="cut-sections"></div>
+    </div>
+
+    <div class="vizstrip">
+      <span class="tlabel">VIZ</span><span class="tval viz" id="strip-viz">loom</span>
+      <span class="sep">·</span>
+      <span class="tlabel">PATCH</span><span class="tval" id="strip-patch">the look</span>
+      <span class="sep">·</span>
+      <span class="tlabel">FOLLOW</span><span class="tval" id="strip-follow">moments</span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ RENDER ============ -->
+<section class="screen" id="s-render">
+  <div class="frame">
+    <div class="titlebar">
+      <span class="traffic"><i></i><i></i><i></i></span>
+      <span class="mark">DEADSHOW<span class="x">·</span>RENDER</span>
+      <span class="wintitle">offline → insta</span>
+    </div>
+    <div class="head">
+      <span class="mark">DEADSHOW</span>
+      <span class="sub">CUT <b id="render-name">—</b></span>
+      <span class="pill" id="render-range">range —</span>
+      <span class="right">deterministic</span>
+    </div>
+
+    <div class="spine">
+      <div class="frame-pane">
+        <canvas id="render-preview"></canvas>
+        <div class="frame-tag">
+          <span class="shape" id="render-shape">9:16</span>
+          <span class="viz" id="render-viz">loom</span>
+        </div>
+      </div>
+
+      <div class="rail">
+        <div class="grp">
+          <span class="glabel">export</span>
+          <div class="export">
+            <div class="exrow">
+              <span class="exlabel">SHAPE</span>
+              <span class="shapebtn on" data-shape="9:16">9:16</span>
+              <span class="shapebtn" data-shape="4:5">4:5</span>
+              <span class="shapebtn" data-shape="1:1">1:1</span>
+            </div>
+            <div class="exrow">
+              <span class="exlabel">RATE</span>
+              <span class="shapebtn" data-rate="24">24</span>
+              <span class="shapebtn on" data-rate="30">30</span>
+              <span class="shapebtn" data-rate="60">60</span>
+            </div>
+            <button class="renderbtn" id="btn-render">render → mp4</button>
+          </div>
+        </div>
+
+        <div class="grp">
+          <span class="glabel">set</span>
+          <div class="setlist" id="setlist"></div>
+          <div class="matched" style="margin-top:10px">each section is a look · rendered in order</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="timeline">
+      <div class="tl-label">
+        <span>TIMELINE</span>
+        <span class="right" id="render-grid">range —</span>
+      </div>
+      <div class="sections" id="render-sections"></div>
+    </div>
+
+    <div class="vizstrip">
+      <span class="tlabel">VIZ</span><span class="tval viz" id="render-strip-viz">loom</span>
+      <span class="sep">·</span>
+      <span class="tlabel">PATCH</span><span class="tval" id="render-strip-patch">the look</span>
+      <span class="sep">·</span>
+      <span class="tlabel">FOLLOW</span><span class="tval" id="render-strip-follow">moments</span>
+    </div>
+
+    <div style="padding: 0 16px 16px">
+      <div class="result" id="result">
+        <video id="result-video" controls loop></video>
+        <div class="rrow">
+          <a id="result-download" download="deadshow.mp4">download deadshow.mp4 →</a>
+          <span class="pill" id="result-meta"></span>
+        </div>
+      </div>
+      <div class="status" id="status"></div>
+    </div>
+  </div>
+</section>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- deterministic RNG (the mockup's mulberry32) ----
+  function mulberry(seed){ return function(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function hashSeed(str){ let h = 0x811c9dc5; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return h >>> 0; }
+
+  // ---- state ----
+  const state = {
+    catalog: [],      // [{ name, params, lanes, choices, patches }]
+    readings: [],     // [{ id, name, bpm, reading }]
+    reading: null,
+    sections: [],     // [{ viz, patch:{name,values}, duration }]
+    selected: 0,
+    follow: "moments",
+    shape: "9:16",
+    rate: 30,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  // ---- screen switching ----
+  const screens = { cut: "s-cut", render: "s-render" };
+  const buttons = { cut: "b-cut", render: "b-render" };
+  function setScreen(k){
+    Object.values(screens).forEach(id => $(id).classList.remove("on"));
+    Object.values(buttons).forEach(id => $(id).classList.remove("on"));
+    $(screens[k]).classList.add("on");
+    $(buttons[k]).classList.add("on");
+    if (k === "render") drawRender();
+  }
+  Object.keys(screens).forEach(k => $(buttons[k]).onclick = () => setScreen(k));
+
+  // ---- catalog + readings ----
+  async function init(){
+    try {
+      const [catRes, readRes] = await Promise.all([fetch("/api/describe"), fetch("/api/readings")]);
+      state.catalog = await catRes.json();
+      state.readings = await readRes.json();
+    } catch (e) {
+      setStatus("cannot reach /api — is the server running? (" + e.message + ")", true);
+      return;
+    }
+    const sel = $("reading-select");
+    sel.innerHTML = "";
+    state.readings.forEach((r, i) => {
+      const opt = document.createElement("option");
+      opt.value = String(i);
+      opt.textContent = r.name + " · " + r.bpm + " bpm";
+      sel.appendChild(opt);
+    });
+    sel.onchange = () => {
+      pickReading(Number(sel.value));
+    };
+    pickReading(0);
+  }
+
+  function pickReading(i){
+    state.reading = state.readings[i].reading;
+    state.sections = defaultSections();
+    state.selected = 0;
+    state.follow = "moments";
+    $("cut-name").textContent = state.readings[i].name;
+    $("render-name").textContent = state.readings[i].name;
+    $("cut-bpm").textContent = "grid " + state.readings[i].bpm + " · 4/4";
+    $("render-range").textContent = "range " + totalRange();
+    buildVizPicker();
+    syncFromSection();
+  }
+
+  function defaultSections(){
+    return [
+      section("loom", "the look", 2),
+      section("sand", "drift", 2),
+      section("wave", "gate", 2),
+    ];
+  }
+
+  function section(viz, patchName, duration){
+    const c = state.catalog.find(v => v.name === viz) || state.catalog[0];
+    const patch = (c.patches.find(p => p.name === patchName) || c.patches[0]);
+    return { viz: c.name, patch: { name: patch.name, values: Object.assign({}, patch.values) }, duration };
+  }
+
+  function currentSection(){ return state.sections[state.selected] || state.sections[0]; }
+
+  function totalRange(){
+    const total = state.sections.reduce((a, s) => a + s.duration, 0);
+    return "0:00 – " + fmt(total);
+  }
+  function fmt(secs){
+    const m = Math.floor(secs / 60), s = Math.round(secs % 60);
+    return m + ":" + String(s).padStart(2, "0");
+  }
+
+  // ---- pickers ----
+  function buildVizPicker(){
+    const el = $("vizpick");
+    el.innerHTML = "";
+    state.catalog.forEach(v => {
+      const pad = document.createElement("span");
+      pad.className = "pad" + (v.name === currentSection().viz ? " lit" : "");
+      pad.textContent = v.name;
+      pad.onclick = () => {
+        const sec = currentSection();
+        sec.viz = v.name;
+        const patch = v.patches[0];
+        sec.patch = { name: patch.name, values: Object.assign({}, patch.values) };
+        syncFromSection();
+      };
+      el.appendChild(pad);
+    });
+  }
+
+  function buildPatchPicker(){
+    const el = $("patchpick");
+    el.innerHTML = "";
+    const viz = state.catalog.find(v => v.name === currentSection().viz) || state.catalog[0];
+    viz.patches.forEach(p => {
+      const pad = document.createElement("span");
+      pad.className = "pad" + (p.name === currentSection().patch.name ? " lit" : "");
+      pad.textContent = p.name;
+      pad.onclick = () => {
+        currentSection().patch = { name: p.name, values: Object.assign({}, p.values) };
+        syncFromSection();
+      };
+      el.appendChild(pad);
+    });
+  }
+
+  function syncFromSection(){
+    const sec = currentSection();
+    buildVizPicker();
+    buildPatchPicker();
+    // follow buttons
+    document.querySelectorAll("#followpick .pad").forEach(p => {
+      p.classList.toggle("lit", p.dataset.follow === state.follow);
+    });
+    $("sec-duration").value = sec.duration;
+    $("cut-viz").textContent = sec.viz;
+    $("cut-shape").textContent = state.shape;
+    $("strip-viz").textContent = sec.viz;
+    $("strip-patch").textContent = sec.patch.name;
+    $("strip-follow").textContent = state.follow;
+    $("cut-grid").textContent = "grid · " + totalRange();
+    drawTimeline();
+  }
+
+  document.querySelectorAll("#followpick .pad").forEach(p => {
+    p.onclick = () => {
+      state.follow = p.dataset.follow;
+      syncFromSection();
+    };
+  });
+
+  $("sec-duration").oninput = () => {
+    const v = parseFloat($("sec-duration").value);
+    if (v > 0) { currentSection().duration = v; syncFromSection(); }
+  };
+  $("btn-add").onclick = () => {
+    const s = section(currentSection().viz, currentSection().patch.name, 2);
+    state.sections.push(s);
+    state.selected = state.sections.length - 1;
+    syncFromSection();
+  };
+  $("btn-remove").onclick = () => {
+    if (state.sections.length <= 1) return;
+    state.sections.splice(state.selected, 1);
+    state.selected = Math.min(state.selected, state.sections.length - 1);
+    syncFromSection();
+  };
+
+  // ---- timeline drawing ----
+  function drawTimeline(){
+    drawSectionsInto($("cut-sections"), true);
+    drawSectionsInto($("render-sections"), false);
+    drawSetList();
+    const total = state.sections.reduce((a, s) => a + s.duration, 0);
+    $("render-range").textContent = "range " + totalRange();
+    $("render-grid").textContent = "range · " + totalRange();
+  }
+
+  function drawSectionsInto(el, clickable){
+    el.innerHTML = "";
+    const total = state.sections.reduce((a, s) => a + s.duration, 0) || 1;
+    state.sections.forEach((s, i) => {
+      const div = document.createElement("span");
+      div.className = "section" + (i === state.selected ? " sel" : "");
+      div.style.flex = String(s.duration);
+      div.innerHTML = "<span>" + s.viz + "</span> <span class='d'>" + s.duration + "s</span>";
+      if (clickable) {
+        div.onclick = () => { state.selected = i; syncFromSection(); };
+      }
+      el.appendChild(div);
+    });
+    const add = document.createElement("span");
+    add.className = "section addsection";
+    add.textContent = "+";
+    if (clickable) {
+      add.onclick = () => { const s = section("loom", "the look", 2); state.sections.push(s); state.selected = state.sections.length - 1; syncFromSection(); };
+    }
+    el.appendChild(add);
+  }
+
+  function drawSetList(){
+    const el = $("setlist");
+    el.innerHTML = "";
+    state.sections.forEach((s, i) => {
+      const row = document.createElement("div");
+      row.className = "setrow";
+      row.innerHTML = "<span class='n'>" + String(i + 1).padStart(2, "0") + "</span><span class='on'>" + s.viz + "</span><span style='margin-left:auto'>" + s.patch.name + " · " + s.duration + "s</span>";
+      el.appendChild(row);
+    });
+  }
+
+  // ---- follow signal (the reading drives the preview) ----
+  function followSignal(reading, t){
+    let best = 0;
+    for (const m of reading.moments){
+      const lead = t <= m.time ? m.time - t : (t - m.time) * 0.5;
+      const v = Math.max(0, Math.min(1, 1 - lead / 2));
+      best = Math.max(best, v);
+    }
+    return best;
+  }
+
+  function bandAt(series, hz, t){
+    if (!series || !series.length || hz <= 0) return 0;
+    const pos = t * hz;
+    const i = Math.floor(pos);
+    const a = series[Math.min(i, series.length - 1)];
+    const b = series[Math.min(i + 1, series.length - 1)];
+    const frac = pos - i;
+    return Math.max(0, Math.min(1, a + (b - a) * frac));
+  }
+
+  function followValue(reading, kind, t){
+    if (!reading) return 0.5;
+    if (kind === "moments") return followSignal(reading, t);
+    const band = kind === "low" ? reading.energy.low : kind === "mid" ? reading.energy.mid : reading.energy.high;
+    return bandAt(band, reading.energy.hz, t);
+  }
+
+  // ---- canvas viz renderers (CPU, matching the Rust core) ----
+  function hsl(h, s, l, a){
+    h = ((h % 360) + 360) % 360;
+    return "hsla(" + h + "," + Math.round(s*100) + "%," + Math.round(l*100) + "%," + a + ")";
+  }
+
+  const grainCache = new Map();
+  function grainsFor(seed){
+    if (grainCache.has(seed)) return grainCache.get(seed);
+    const rnd = mulberry(seed);
+    const g = [];
+    for (let i = 0; i < 720; i++){
+      g.push({ x: rnd(), y: rnd(), size: 1 + rnd()*1.6, bright: 0.25 + rnd()*0.75, vx: (rnd()-0.5)*0.08, vy: 0.02 + rnd()*0.10 });
+    }
+    grainCache.set(seed, g);
+    return g;
+  }
+
+  function drawViz(ctx, w, h, t, sec, reading, followKind){
+    ctx.fillStyle = "#0B0B0B";
+    ctx.fillRect(0, 0, w, h);
+    const follow = followValue(reading, followKind, t);
+    const patch = sec.patch.values || {};
+    const name = sec.viz;
+
+    if (name === "sand"){
+      const rate = clamp(patch.rate, 0, 4);
+      const seed = hashSeed("sand-" + state.sections.indexOf(sec));
+      const g = grainsFor(seed);
+      for (const gr of g){
+        let x = wrap01(gr.x + gr.vx * t * rate);
+        let y = wrap01(gr.y + gr.vy * t * rate);
+        const s = gr.size + follow * 1.5;
+        const v = clamp(gr.bright * (0.6 + 0.4 * follow), 0, 1);
+        ctx.fillStyle = "rgb(" + Math.round(96 + 119*v) + "," + Math.round(80 + 105*v) + "," + Math.round(56 + 82*v) + ")";
+        ctx.fillRect(Math.round(x*w), Math.round(y*h), Math.round(s), Math.round(s));
+      }
+    } else if (name === "wave"){
+      const bars = clamp(Math.round(patch.bars), 1, 128);
+      const span = clamp(patch.span, 0.1, 8);
+      const bw = w / bars;
+      const hz = reading ? reading.energy.hz : 0;
+      const full = reading ? reading.energy.full : null;
+      for (let i = 0; i < bars; i++){
+        const tt = t - span/2 + span * (i / bars);
+        const v = sampleWave(full, hz, tt);
+        const amp = (0.25 + 0.75 * clamp(v * 0.7 + follow * 0.6, 0, 1)) * h;
+        const x = i * bw;
+        ctx.fillStyle = hsl((i / bars) * 220 + t * 30, 0.75, 0.55, 0.9);
+        ctx.fillRect(x, h - amp, Math.max(1, bw * 0.75), amp);
+      }
+    } else { // loom
+      const threads = clamp(Math.round(patch.threads), 2, 64);
+      const density = clamp(patch.density, 0, 1);
+      const tension = clamp(patch.tension, 0, 1);
+      const hueDrift = clamp(patch.hue_drift, 0, 1);
+      const amp = (1 - tension) * (0.04 + follow * 0.10) * w;
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i <= threads; i++){
+        const x0 = i / threads * w;
+        ctx.strokeStyle = hsl((i/threads) * hueDrift * 360 + t * 40 * hueDrift, 0.7, 0.62, 0.85);
+        ctx.beginPath();
+        for (let s = 0; s <= 64; s++){
+          const y = s / 64 * h;
+          const phase = i * 0.7 + t * 1.1;
+          const x = x0 + amp * Math.sin(y/h * Math.PI * 4 + phase);
+          s === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      const wefts = Math.round(4 + density * 20);
+      for (let j = 0; j <= wefts; j++){
+        const y0 = j / wefts * h;
+        ctx.strokeStyle = hsl((j/wefts) * hueDrift * 360 + t * 40 * hueDrift + 30, 0.7, 0.55, 0.6);
+        ctx.beginPath();
+        for (let s = 0; s <= 64; s++){
+          const x = s / 64 * w;
+          const phase = j * 0.9 + t * 0.9;
+          const y = y0 + amp * 0.6 * Math.sin(x/w * Math.PI * 4 + phase);
+          s === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
+  function sampleWave(full, hz, t){
+    if (!full || !full.length || hz <= 0) return 0.5 + 0.5 * Math.sin(t * 2);
+    const pos = t * hz;
+    const i = Math.floor(pos);
+    const a = full[Math.min(i, full.length - 1)];
+    const b = full[Math.min(i + 1, full.length - 1)];
+    const frac = pos - i;
+    return Math.max(0, Math.min(1, a + (b - a) * frac));
+  }
+
+  function wrap01(v){ while (v < 0) v += 1; while (v >= 1) v -= 1; return v; }
+  function clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+
+  // ---- animation loop ----
+  let startTime = performance.now();
+  function tick(){
+    if (!state.sections.length){ requestAnimationFrame(tick); return; }
+    const t = (performance.now() - startTime) / 1000;
+    const cv = $("preview");
+    if (cv.closest(".screen").classList.contains("on")){
+      const sec = currentSection();
+      resizeCanvas(cv);
+      const ctx = cv.getContext("2d");
+      const dpr = window.devicePixelRatio || 1;
+      const r = cv.getBoundingClientRect();
+      ctx.save(); ctx.scale(dpr, dpr);
+      drawViz(ctx, r.width, r.height, t, sec, state.reading, state.follow);
+      ctx.restore();
+    }
+    const rv = $("render-preview");
+    if (rv.closest(".screen").classList.contains("on")){
+      const sec = currentSection();
+      resizeCanvas(rv);
+      const ctx = rv.getContext("2d");
+      const dpr = window.devicePixelRatio || 1;
+      const r = rv.getBoundingClientRect();
+      ctx.save(); ctx.scale(dpr, dpr);
+      drawViz(ctx, r.width, r.height, t, sec, state.reading, state.follow);
+      ctx.restore();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function resizeCanvas(cv){
+    const dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    if (r.width === 0) return;
+    if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)){
+      cv.width = Math.round(r.width * dpr);
+      cv.height = Math.round(r.height * dpr);
+    }
+  }
+
+  function drawRender(){
+    const sec = currentSection();
+    $("render-viz").textContent = sec.viz;
+    $("render-shape").textContent = state.shape;
+    $("render-strip-viz").textContent = sec.viz;
+    $("render-strip-patch").textContent = sec.patch.name;
+    $("render-strip-follow").textContent = state.follow;
+  }
+
+  // ---- render controls ----
+  document.querySelectorAll(".shapebtn[data-shape]").forEach(b => {
+    b.onclick = () => {
+      state.shape = b.dataset.shape;
+      document.querySelectorAll(".shapebtn[data-shape]").forEach(x => x.classList.toggle("on", x === b));
+      $("render-shape").textContent = state.shape;
+      $("cut-shape").textContent = state.shape;
+    };
+  });
+  document.querySelectorAll(".shapebtn[data-rate]").forEach(b => {
+    b.onclick = () => {
+      state.rate = Number(b.dataset.rate);
+      document.querySelectorAll(".shapebtn[data-rate]").forEach(x => x.classList.toggle("on", x === b));
+    };
+  });
+
+  function timelinePayload(){
+    let t = 0;
+    const sections = state.sections.map(s => {
+      const span = { start: t, end: t + s.duration };
+      t += s.duration;
+      return {
+        span,
+        look: { viz: s.viz, patch: { name: s.patch.name, values: s.patch.values || {} }, follow: { by: state.follow, amount: 1.0 } },
+        transition: { kind: "cut", duration: 0.0 }
+      };
+    });
+    return { sections };
+  }
+
+  function setStatus(msg, isErr){
+    const el = $("status");
+    el.textContent = msg;
+    el.className = "status " + (isErr ? "err" : "ok");
+  }
+
+  $("btn-render").onclick = async () => {
+    const btn = $("btn-render");
+    btn.disabled = true;
+    btn.textContent = "rendering…";
+    setStatus("rendering " + totalRange() + " @ " + state.shape + " · " + state.rate + " fps…", false);
+    try {
+      const body = {
+        reading: state.reading,
+        timeline: timelinePayload(),
+        shape: state.shape,
+        rate: state.rate,
+      };
+      const res = await fetch("/api/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok){
+        const err = await res.json().catch(() => ({}));
+        setStatus("render failed: " + (err.error || res.status), true);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const result = $("result");
+      result.classList.add("show");
+      $("result-video").src = url;
+      $("result-download").href = url;
+      $("result-meta").textContent = state.shape + " · " + state.rate + " fps · " + fmt(blob.size / 1024) + " KB";
+      setStatus("rendered " + totalRange() + " → mp4", false);
+    } catch (e){
+      setStatus("render failed: " + e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "render → mp4";
+    }
+  };
+
+  // ---- boot ----
+  init();
+  requestAnimationFrame(tick);
+})();
+</script>
 </body>
 </html>

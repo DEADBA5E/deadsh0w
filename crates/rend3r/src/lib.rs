@@ -20,7 +20,7 @@ pub use export::{
     probe_mp4, render_frames, render_mp4, render_mp4_ffmpeg, render_mp4_pure, Mp4Info,
     RenderSpec, Shape,
 };
-pub use viz::{draw, Draw, DrawCtx, Loom, Sand, Wave};
+pub use viz::{catalog, draw, find, Draw, DrawCtx, Loom, Sand, Wave};
 
 /// A frame's dimensions in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
