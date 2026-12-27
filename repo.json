@@ -1,0 +1,16 @@
+{
+  "name": "deadsh0w",
+  "about": "",
+  "platforms": [
+    "linux"
+  ],
+  "queue": "default",
+  "host": "hive1",
+  "public": "public",
+  "scripts": {
+    "build": "",
+    "check": "sh test.sh",
+    "merge": "sh test.sh",
+    "test": "sh test.sh"
+  }
+}
