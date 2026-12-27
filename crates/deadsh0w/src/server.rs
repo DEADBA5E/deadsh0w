@@ -24,13 +24,22 @@ use rend3r::{
 /// `./public` from the cwd, then `../../public` from the crate dir (so
 /// `cargo run` from the repo root finds it).
 pub fn default_public_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("DEADSHOW_PUBLIC") {
+    resolve_public_dir(
+        std::env::var("DEADSHOW_PUBLIC").ok(),
+        std::env::current_dir().ok(),
+    )
+}
+
+/// Resolve the public dir from an optional env override, an optional cwd, and
+/// the crate's manifest dir fallback (kept pure for tests).
+fn resolve_public_dir(env: Option<String>, cwd: Option<PathBuf>) -> PathBuf {
+    if let Some(p) = env {
         let pb = PathBuf::from(&p);
         if pb.is_dir() {
             return pb;
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
+    if let Some(cwd) = cwd {
         let pb = cwd.join("public");
         if pb.is_dir() {
             return pb;
@@ -50,18 +59,22 @@ impl App {
     }
 }
 
-/// Bind and serve until the listener is closed. Each connection is handled on
-/// its own thread, so a long render never blocks a page load.
-pub fn run(listener: TcpListener, public_dir: PathBuf) -> std::io::Result<()> {
+/// Serve until the listener fails. Each connection is handled on its own
+/// thread, so a long render never blocks a page load. The loop never ends on
+/// its own: `accept` only returns a stream or the error that ends the server,
+/// so the success value is uninhabited ([`std::convert::Infallible`]).
+pub fn run(
+    listener: TcpListener,
+    public_dir: PathBuf,
+) -> std::io::Result<std::convert::Infallible> {
     let app = Arc::new(App::new(public_dir));
-    for stream in listener.incoming() {
-        let stream = stream?;
+    loop {
+        let (stream, _) = listener.accept()?;
         let app = Arc::clone(&app);
         std::thread::spawn(move || {
             let _ = app.handle(stream);
         });
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -98,7 +111,9 @@ impl Response {
     }
 
     fn error(status: u16, message: &str) -> Self {
-        let body = serde_json::json!({ "error": message }).to_string().into_bytes();
+        let body = serde_json::json!({ "error": message })
+            .to_string()
+            .into_bytes();
         Response {
             status,
             reason: reason(status),
@@ -292,11 +307,21 @@ fn handle_render(body: &[u8]) -> Response {
         Err(e) => return Response::error(400, &format!("invalid JSON: {e}")),
     };
 
-    let reading: Reading = match serde_json::from_value(value.get("reading").cloned().unwrap_or(serde_json::Value::Null)) {
+    let reading: Reading = match serde_json::from_value(
+        value
+            .get("reading")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    ) {
         Ok(r) => r,
         Err(e) => return Response::error(400, &format!("bad reading: {e}")),
     };
-    let timeline: Timeline = match serde_json::from_value(value.get("timeline").cloned().unwrap_or(serde_json::Value::Null)) {
+    let timeline: Timeline = match serde_json::from_value(
+        value
+            .get("timeline")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    ) {
         Ok(t) => t,
         Err(e) => return Response::error(400, &format!("bad timeline: {e}")),
     };
@@ -338,31 +363,36 @@ fn handle_render(body: &[u8]) -> Response {
         return Response::error(400, "render range is empty (end <= start)");
     }
 
-    let spec = RenderSpec { shape, fps: rate, start, end };
+    let spec = RenderSpec {
+        shape,
+        fps: rate,
+        start,
+        end,
+    };
     let mp4 = render_mp4(&reading, &timeline, &spec);
 
     let mut response = Response::ok("video/mp4", mp4);
-    response
-        .extra_headers
-        .push(("Content-Disposition".to_string(), "attachment; filename=\"deadshow.mp4\"".to_string()));
+    response.extra_headers.push((
+        "Content-Disposition".to_string(),
+        "attachment; filename=\"deadshow.mp4\"".to_string(),
+    ));
     response
 }
 
 fn shape_from(value: &serde_json::Value) -> String {
-    if let Some(v) = value.get("shape") {
-        if let Some(s) = v.as_str() {
-            return s.to_string();
-        }
+    if let Some(s) = value.get("shape").and_then(|v| v.as_str()) {
+        return s.to_string();
     }
-    if let Some(v) = value.get("shapes") {
-        if let Some(s) = v.as_str() {
-            return s.to_string();
-        }
-        if let Some(arr) = v.as_array() {
-            if let Some(first) = arr.first().and_then(|v| v.as_str()) {
-                return first.to_string();
-            }
-        }
+    if let Some(s) = value.get("shapes").and_then(|v| v.as_str()) {
+        return s.to_string();
+    }
+    if let Some(first) = value
+        .get("shapes")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|v| v.as_str())
+    {
+        return first.to_string();
     }
     "9:16".to_string()
 }
@@ -435,15 +465,19 @@ fn synthetic_reading(id: &str, name: &str, bpm: f32, seed: u32) -> ReadingListin
     let mut mid = Vec::with_capacity(n);
     let mut high = Vec::with_capacity(n);
     let mut full = Vec::with_capacity(n);
-    let phase = rng.next_f32() * 6.283;
+    let phase = rng.next_f32() * std::f32::consts::TAU;
     for i in 0..n {
         let t = i as f32 / hz;
         let swing = (t * 0.7 + phase).sin().abs();
         low.push((0.25 + 0.35 * swing + 0.1 * rng.next_f32()).clamp(0.0, 1.0));
-        mid.push((0.35 + 0.4 * (t * 1.3 + phase).sin().abs() + 0.1 * rng.next_f32()).clamp(0.0, 1.0));
+        mid.push(
+            (0.35 + 0.4 * (t * 1.3 + phase).sin().abs() + 0.1 * rng.next_f32()).clamp(0.0, 1.0),
+        );
         let spark = (t * 2.1 + phase).sin().abs().powf(3.0);
         high.push((0.1 + 0.5 * spark + 0.08 * rng.next_f32()).clamp(0.0, 1.0));
-        full.push((0.3 * low[i] + 0.4 * mid[i] + 0.3 * high[i] + 0.1 * rng.next_f32()).clamp(0.0, 1.0));
+        full.push(
+            (0.3 * low[i] + 0.4 * mid[i] + 0.3 * high[i] + 0.1 * rng.next_f32()).clamp(0.0, 1.0),
+        );
     }
 
     let beat = 60.0 / bpm;
@@ -453,20 +487,44 @@ fn synthetic_reading(id: &str, name: &str, bpm: f32, seed: u32) -> ReadingListin
         .collect();
 
     let mut moments = vec![
-        Moment { kind: MomentKind::Phrase, time: 0.0 },
-        Moment { kind: MomentKind::Build, time: duration * 0.3 },
-        Moment { kind: MomentKind::Drop, time: duration * 0.42 },
-        Moment { kind: MomentKind::Breakdown, time: duration * 0.68 },
-        Moment { kind: MomentKind::Drop, time: duration * 0.86 },
+        Moment {
+            kind: MomentKind::Phrase,
+            time: 0.0,
+        },
+        Moment {
+            kind: MomentKind::Build,
+            time: duration * 0.3,
+        },
+        Moment {
+            kind: MomentKind::Drop,
+            time: duration * 0.42,
+        },
+        Moment {
+            kind: MomentKind::Breakdown,
+            time: duration * 0.68,
+        },
+        Moment {
+            kind: MomentKind::Drop,
+            time: duration * 0.86,
+        },
     ];
     for m in &mut moments {
         m.time = (m.time / beat).round() * beat; // land on the grid
     }
 
     let hot_cues = vec![
-        HotCue { label: "A".to_string(), time: 0.0 },
-        HotCue { label: "drop".to_string(), time: moments[2].time },
-        HotCue { label: "break".to_string(), time: moments[3].time },
+        HotCue {
+            label: "A".to_string(),
+            time: 0.0,
+        },
+        HotCue {
+            label: "drop".to_string(),
+            time: moments[2].time,
+        },
+        HotCue {
+            label: "break".to_string(),
+            time: moments[3].time,
+        },
     ];
 
     ReadingListing {
@@ -474,7 +532,13 @@ fn synthetic_reading(id: &str, name: &str, bpm: f32, seed: u32) -> ReadingListin
         name: name.to_string(),
         bpm,
         reading: Reading {
-            energy: Energy { hz, low, mid, high, full },
+            energy: Energy {
+                hz,
+                low,
+                mid,
+                high,
+                full,
+            },
             moments,
             hot_cues,
             beat_grid: BeatGrid { bpm, beats },
@@ -497,7 +561,10 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
             assert!(parsed["reading"]["energy"]["low"].is_array());
             assert!(parsed["reading"]["moments"].is_array());
-            assert!(!parsed["reading"]["beat_grid"]["beats"].as_array().unwrap().is_empty());
+            assert!(!parsed["reading"]["beat_grid"]["beats"]
+                .as_array()
+                .unwrap()
+                .is_empty());
         }
     }
 
@@ -521,19 +588,37 @@ mod tests {
                     span: Span::new(1.0, 3.0),
                     look: Look {
                         viz: "loom".to_string(),
-                        patch: Patch { name: "x".to_string(), values: BTreeMap::new() },
-                        follow: Follow { by: FollowKind::Low, amount: 1.0 },
+                        patch: Patch {
+                            name: "x".to_string(),
+                            values: BTreeMap::new(),
+                        },
+                        follow: Follow {
+                            by: FollowKind::Low,
+                            amount: 1.0,
+                        },
                     },
-                    transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+                    transition: Transition {
+                        kind: TransitionKind::Cut,
+                        duration: 0.0,
+                    },
                 },
                 Section {
                     span: Span::new(3.0, 5.0),
                     look: Look {
                         viz: "wave".to_string(),
-                        patch: Patch { name: "x".to_string(), values: BTreeMap::new() },
-                        follow: Follow { by: FollowKind::Low, amount: 1.0 },
+                        patch: Patch {
+                            name: "x".to_string(),
+                            values: BTreeMap::new(),
+                        },
+                        follow: Follow {
+                            by: FollowKind::Low,
+                            amount: 1.0,
+                        },
                     },
-                    transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+                    transition: Transition {
+                        kind: TransitionKind::Cut,
+                        duration: 0.0,
+                    },
                 },
             ],
         };
@@ -541,7 +626,12 @@ mod tests {
     }
 
     /// A tiny HTTP client for the smoke test: send a request, get status + body.
-    fn request(addr: std::net::SocketAddr, method: &str, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+    fn request(
+        addr: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> (u16, Vec<u8>) {
         use std::io::{Read, Write};
         let mut stream = TcpStream::connect(addr).unwrap();
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: test\r\n");
@@ -650,5 +740,320 @@ mod tests {
         assert_eq!(response.status, 200);
         assert_eq!(response.content_type, "video/mp4");
         assert_eq!(&response.body[4..8], b"ftyp", "must start with an ftyp box");
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Shut a listener's socket so its next accept fails (std-only; the server
+    /// otherwise serves forever).
+    fn break_listener(listener: &TcpListener) {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let stream = unsafe { TcpStream::from_raw_fd(listener.as_raw_fd()) };
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        std::mem::forget(stream);
+    }
+
+    fn socket_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        (server, client)
+    }
+
+    #[test]
+    fn resolve_public_dir_honors_each_source() {
+        let base = std::env::temp_dir().join(format!("deadsh0w-pub-{}", std::process::id()));
+        let env_dir = base.join("env");
+        std::fs::create_dir_all(&env_dir).unwrap();
+        assert_eq!(
+            resolve_public_dir(Some(env_dir.to_str().unwrap().to_string()), None),
+            env_dir
+        );
+
+        let cwd_dir = base.join("cwd");
+        std::fs::create_dir_all(cwd_dir.join("public")).unwrap();
+        assert_eq!(
+            resolve_public_dir(
+                Some(base.join("nope").to_str().unwrap().to_string()),
+                Some(cwd_dir.clone()),
+            ),
+            cwd_dir.join("public")
+        );
+
+        let empty = base.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let fallback = resolve_public_dir(None, Some(empty));
+        assert!(
+            fallback.to_string_lossy().ends_with("public"),
+            "{fallback:?}"
+        );
+        let fallback2 = resolve_public_dir(None, None);
+        assert!(fallback2.to_string_lossy().ends_with("public"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reason_covers_every_status() {
+        assert_eq!(reason(200), "OK");
+        assert_eq!(reason(400), "Bad Request");
+        assert_eq!(reason(404), "Not Found");
+        assert_eq!(reason(405), "Method Not Allowed");
+        assert_eq!(reason(413), "Payload Too Large");
+        assert_eq!(reason(500), "Internal Server Error");
+        assert_eq!(reason(999), "Error");
+    }
+
+    #[test]
+    fn error_response_encodes_json() {
+        let r = Response::error(404, "nope");
+        assert_eq!(r.status, 404);
+        assert_eq!(r.reason, "Not Found");
+        assert_eq!(r.content_type, "application/json; charset=utf-8");
+        let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(v["error"], "nope");
+    }
+
+    #[test]
+    fn content_type_maps_every_extension() {
+        assert_eq!(content_type("a.html"), "text/html; charset=utf-8");
+        assert_eq!(content_type("a.css"), "text/css; charset=utf-8");
+        assert_eq!(
+            content_type("a.js"),
+            "application/javascript; charset=utf-8"
+        );
+        assert_eq!(content_type("a.json"), "application/json; charset=utf-8");
+        assert_eq!(content_type("a.png"), "image/png");
+        assert_eq!(content_type("a.jpg"), "image/jpeg");
+        assert_eq!(content_type("a.jpeg"), "image/jpeg");
+        assert_eq!(content_type("a.svg"), "image/svg+xml");
+        assert_eq!(content_type("a.mp4"), "video/mp4");
+        assert_eq!(content_type("a.woff"), "font/woff");
+        assert_eq!(content_type("a.woff2"), "font/woff2");
+        assert_eq!(content_type("a.ttf"), "font/ttf");
+        assert_eq!(content_type("a.bin"), "application/octet-stream");
+        assert_eq!(content_type("noext"), "application/octet-stream");
+    }
+
+    #[test]
+    fn route_serves_files_and_rejects_other_methods() {
+        let dir = temp_dir("deadsh0w-route");
+        std::fs::write(dir.join("app.js"), b"console.log(1)").unwrap();
+        let app = App {
+            public_dir: dir.clone(),
+        };
+        let r = app.route(&Request {
+            method: "GET".into(),
+            path: "/app.js".into(),
+            body: vec![],
+        });
+        assert_eq!(r.status, 200);
+        assert_eq!(r.body, b"console.log(1)");
+        let r = app.route(&Request {
+            method: "DELETE".into(),
+            path: "/".into(),
+            body: vec![],
+        });
+        assert_eq!(r.status, 405);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn api_lists_the_catalog_and_404s_unknown() {
+        let app = App {
+            public_dir: PathBuf::from("/nonexistent"),
+        };
+        let r = app.api(&Request {
+            method: "GET".into(),
+            path: "/api/describe".into(),
+            body: vec![],
+        });
+        assert_eq!(r.status, 200);
+        let catalog: Vec<serde_json::Value> = serde_json::from_slice(&r.body).unwrap();
+        assert!(!catalog.is_empty());
+        let r = app.api(&Request {
+            method: "GET".into(),
+            path: "/api/describe/nope".into(),
+            body: vec![],
+        });
+        assert_eq!(r.status, 404);
+        let r = app.api(&Request {
+            method: "GET".into(),
+            path: "/api/bogus".into(),
+            body: vec![],
+        });
+        assert_eq!(r.status, 404);
+    }
+
+    #[test]
+    fn static_file_rejects_escapes_and_missing() {
+        let dir = temp_dir("deadsh0w-static");
+        let app = App {
+            public_dir: dir.clone(),
+        };
+        assert_eq!(app.static_file("../secret").status, 404);
+        assert_eq!(app.static_file("missing.txt").status, 404);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_request_handles_close_mideof_and_oversize() {
+        use std::io::Write;
+        // client closes before any bytes: Ok(None)
+        let (mut server, client) = socket_pair();
+        drop(client);
+        assert!(read_request(&mut server).unwrap().is_none());
+
+        // client closes mid-request: an error
+        let (mut server, mut client) = socket_pair();
+        client.write_all(b"GET / HT").unwrap();
+        drop(client);
+        assert!(read_request(&mut server).is_err());
+
+        // headers larger than 64 KiB without a terminator: an error
+        let (mut server, mut client) = socket_pair();
+        let big = vec![b'a'; 70 * 1024];
+        client.write_all(&big).unwrap();
+        assert!(read_request(&mut server).is_err());
+
+        // a Content-Length body the client never sends: truncated to what arrived
+        let (mut server, mut client) = socket_pair();
+        client
+            .write_all(b"POST / HTTP/1.1\r\nContent-Length: 100\r\n\r\n")
+            .unwrap();
+        drop(client);
+        let req = read_request(&mut server).unwrap().unwrap();
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.path, "/");
+        assert!(req.body.is_empty());
+    }
+
+    #[test]
+    fn handle_reports_client_close_and_bad_requests() {
+        use std::io::{Read, Write};
+        let dir = temp_dir("deadsh0w-handle");
+        let app = App {
+            public_dir: dir.clone(),
+        };
+
+        // client closes before a request: handle returns Ok without a response
+        let (server, client) = socket_pair();
+        drop(client);
+        app.handle(server).unwrap();
+
+        // headers that never terminate: handle writes a 400
+        let (server, mut client) = socket_pair();
+        client.write_all(&vec![b'a'; 70 * 1024]).unwrap();
+        app.handle(server).unwrap();
+        let mut resp = Vec::new();
+        client.read_to_end(&mut resp).unwrap();
+        assert!(String::from_utf8_lossy(&resp).starts_with("HTTP/1.1 400"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_accepts_then_fails_on_a_broken_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let public = temp_dir("deadsh0w-run");
+        std::fs::write(public.join("index.html"), b"<html>ok</html>").unwrap();
+
+        let clone = listener.try_clone().unwrap();
+        let public_for_thread = public.clone();
+        let handle = std::thread::spawn(move || run(clone, public_for_thread));
+
+        let (status, body) = request(addr, "GET", "/", b"");
+        assert_eq!(status, 200);
+        assert!(String::from_utf8_lossy(&body).contains("ok"));
+
+        break_listener(&listener);
+        let err = handle.join().unwrap().unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        let _ = std::fs::remove_dir_all(&public);
+    }
+
+    #[test]
+    fn handle_render_reports_bad_requests() {
+        let sections = serde_json::json!({ "sections": [ {
+            "span": { "start": 0.0, "end": 1.0 },
+            "look": {
+                "viz": "loom",
+                "patch": { "name": "x", "values": {} },
+                "follow": { "by": "moments", "amount": 1.0 }
+            },
+            "transition": { "kind": "cut", "duration": 0.0 }
+        } ] });
+
+        assert_eq!(handle_render(b"not json").status, 400);
+
+        let no_reading = serde_json::json!({ "timeline": sections });
+        assert_eq!(
+            handle_render(serde_json::to_vec(&no_reading).unwrap().as_slice()).status,
+            400
+        );
+
+        let no_timeline = serde_json::json!({ "reading": readings()[0].reading });
+        assert_eq!(
+            handle_render(serde_json::to_vec(&no_timeline).unwrap().as_slice()).status,
+            400
+        );
+
+        let bad_shape = serde_json::json!({
+            "reading": readings()[0].reading,
+            "timeline": sections,
+            "shape": "16:9"
+        });
+        assert_eq!(
+            handle_render(serde_json::to_vec(&bad_shape).unwrap().as_slice()).status,
+            400
+        );
+
+        let empty_range = serde_json::json!({
+            "reading": readings()[0].reading,
+            "timeline": sections,
+            "shape": "1:1",
+            "start": 2.0,
+            "end": 1.0
+        });
+        assert_eq!(
+            handle_render(serde_json::to_vec(&empty_range).unwrap().as_slice()).status,
+            400
+        );
+    }
+
+    #[test]
+    fn shape_from_falls_back_for_non_strings() {
+        assert_eq!(shape_from(&serde_json::json!({ "shape": 123 })), "9:16");
+        assert_eq!(shape_from(&serde_json::json!({ "shapes": [123] })), "9:16");
+    }
+
+    #[test]
+    fn timeline_span_defaults_when_empty_or_reversed() {
+        assert_eq!(timeline_span(&Timeline { sections: vec![] }), (0.0, 2.0));
+        let reversed = Timeline {
+            sections: vec![Section {
+                span: Span::new(5.0, 3.0),
+                look: Look {
+                    viz: "loom".into(),
+                    patch: Patch {
+                        name: "x".into(),
+                        values: BTreeMap::new(),
+                    },
+                    follow: Follow {
+                        by: FollowKind::Low,
+                        amount: 1.0,
+                    },
+                },
+                transition: Transition {
+                    kind: TransitionKind::Cut,
+                    duration: 0.0,
+                },
+            }],
+        };
+        assert_eq!(timeline_span(&reversed), (0.0, 2.0));
     }
 }

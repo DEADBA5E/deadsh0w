@@ -33,14 +33,7 @@ impl Rng {
 }
 
 /// Draw a Bresenham line, one pixel per step, clipped to the frame.
-pub(crate) fn draw_line(
-    frame: &mut Frame,
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
-    color: [u8; 4],
-) {
+pub(crate) fn draw_line(frame: &mut Frame, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 4]) {
     let mut x = x0;
     let mut y = y0;
     let dx = (x1 - x0).abs();
@@ -108,7 +101,11 @@ pub(crate) fn hsla(h: f32, s: f32, l: f32, a: f32) -> [u8; 4] {
     } else {
         let s = s.clamp(0.0, 1.0);
         let l = l.clamp(0.0, 1.0);
-        let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+        let q = if l < 0.5 {
+            l * (1.0 + s)
+        } else {
+            l + s - l * s
+        };
         let p = 2.0 * l - q;
         (
             (hue2rgb(p, q, h + 1.0 / 3.0) * 255.0).round() as u8,
@@ -135,5 +132,26 @@ fn hue2rgb(p: f32, q: f32, t: f32) -> f32 {
         p + (q - p) * (2.0 / 3.0 - t) * 6.0
     } else {
         p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsla_grayscale_when_saturation_is_zero() {
+        let c = hsla(120.0, 0.0, 0.5, 1.0);
+        assert_eq!(c[0], c[1]);
+        assert_eq!(c[1], c[2]);
+        assert_eq!(c[3], 255);
+    }
+
+    #[test]
+    fn hsla_uses_the_dark_ramp_below_half_lightness() {
+        let dark = hsla(0.0, 1.0, 0.25, 1.0);
+        let bright = hsla(0.0, 1.0, 0.75, 1.0);
+        assert!(dark[0] > 0);
+        assert!(dark.iter().zip(bright.iter()).all(|(d, b)| d <= b));
     }
 }

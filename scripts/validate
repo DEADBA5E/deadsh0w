@@ -1,0 +1,26 @@
+#!/bin/sh
+# deadsh0w's validate script (repo.json's scripts.validate; ctx terms/validate.md).
+# The render API used as a person would: POST a one-frame cut to /api/render and
+# read back an mp4 (an ftyp box), the same bytes the offline renderer writes.
+# validate.json covers GET / and GET /api/describe/<viz>; this covers the binary
+# flow, which a plain HTTP check can't express.
+set -u
+site=${DEADSHOW_URL:-http://deadsh0w.ratchetswarm.io}
+url="$site/api/render"
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+
+body='{"reading":{"energy":{"hz":20.0,"low":[0.5],"mid":[0.5],"high":[0.5],"full":[0.5]},"moments":[{"kind":"drop","time":0.5}],"hot_cues":[],"beat_grid":{"bpm":126.0,"beats":[0.0,0.476]}},"timeline":{"sections":[{"span":{"start":0.0,"end":0.042},"look":{"viz":"loom","patch":{"name":"the look","values":{}},"follow":{"by":"moments","amount":1.0}},"transition":{"kind":"cut","duration":0.0}}]},"shape":"1:1","rate":24}'
+
+status=$(curl -sS -m 30 -o "$out" -w '%{http_code}' -H 'Content-Type: application/json' -d "$body" "$url" 2>/dev/null)
+magic=$(head -c 4 "$out" 2>/dev/null)
+ok=false
+said="status ${status:-no answer}"
+if [ "$status" = 200 ] && [ "$magic" = "ftyp" ]; then
+  ok=true
+  said="200, an ftyp box"
+fi
+
+printf 'name="the render API answers an mp4" ok=%s readout="POST %s: %s" query="curl -sS -o OUT -H Content-Type:application/json -d BODY %s"\n' \
+  "$ok" "$url" "$said" "$url"
+[ "$ok" = true ]

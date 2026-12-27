@@ -96,10 +96,13 @@ pub fn render_frames(reading: &Reading, timeline: &Timeline, spec: &RenderSpec) 
 pub fn render_mp4(reading: &Reading, timeline: &Timeline, spec: &RenderSpec) -> Vec<u8> {
     let size = spec.shape.size();
     let frames = render_frames(reading, timeline, spec);
-    if let Some(mp4) = encode_ffmpeg(&frames, size.width, size.height, spec.fps) {
-        return mp4;
-    }
-    encode_pure(&frames, size.width, size.height, spec.fps)
+    encode_mp4(
+        &frames,
+        size.width,
+        size.height,
+        spec.fps,
+        ffmpeg_path().as_deref(),
+    )
 }
 
 /// Render a cut to mp4 through ffmpeg, or `None` when ffmpeg is unavailable or
@@ -111,7 +114,7 @@ pub fn render_mp4_ffmpeg(
 ) -> Option<Vec<u8>> {
     let size = spec.shape.size();
     let frames = render_frames(reading, timeline, spec);
-    encode_ffmpeg(&frames, size.width, size.height, spec.fps)
+    encode_ffmpeg_with("ffmpeg", &frames, size.width, size.height, spec.fps)
 }
 
 /// Render a cut to mp4 through the pure-Rust Motion-JPEG encoder and muxer.
@@ -161,36 +164,52 @@ pub fn probe_mp4(data: &[u8]) -> Option<Mp4Info> {
 // ffmpeg path
 // ---------------------------------------------------------------------------
 
-fn ffmpeg_available() -> bool {
-    std::process::Command::new("ffmpeg")
+/// Probe a candidate ffmpeg binary: `Some(bin)` when it runs and exits 0.
+fn probe_ffmpeg(bin: &str) -> Option<String> {
+    match std::process::Command::new(bin)
         .arg("-version")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    {
+        Ok(s) if s.success() => Some(bin.to_string()),
+        _ => None,
+    }
 }
 
-fn encode_ffmpeg(frames: &[Frame], w: u32, h: u32, fps: u32) -> Option<Vec<u8>> {
-    if !ffmpeg_available() {
-        return None;
-    }
+/// The ffmpeg on `PATH`, if it runs.
+fn ffmpeg_path() -> Option<String> {
+    probe_ffmpeg("ffmpeg")
+}
+
+/// Encode frames through an explicit ffmpeg binary, or `None` on any failure.
+fn encode_ffmpeg_with(bin: &str, frames: &[Frame], w: u32, h: u32, fps: u32) -> Option<Vec<u8>> {
     let size = format!("{w}x{h}");
     let rate = fps.to_string();
-    let mut child = std::process::Command::new("ffmpeg")
+    let mut child = std::process::Command::new(bin)
         .args([
             "-y",
-            "-f", "rawvideo",
-            "-pix_fmt", "rgba",
-            "-s", &size,
-            "-r", &rate,
-            "-i", "pipe:0",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &size,
+            "-r",
+            &rate,
+            "-i",
+            "pipe:0",
             "-an",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-pix_fmt", "yuv420p",
-            "-movflags", "+frag_keyframe+empty_moov",
-            "-f", "mp4",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+frag_keyframe+empty_moov",
+            "-f",
+            "mp4",
             "pipe:1",
         ])
         .stdin(std::process::Stdio::piped())
@@ -211,9 +230,10 @@ fn encode_ffmpeg(frames: &[Frame], w: u32, h: u32, fps: u32) -> Option<Vec<u8>> 
             Ok(())
         });
         std::io::Read::read_to_end(&mut stdout, &mut out)?;
-        writer
-            .join()
-            .map_err(|_| std::io::Error::other("ffmpeg writer thread panicked"))??;
+        // The writer only does `write_all`, which returns io::Result and never
+        // panics; `thread::scope` would re-panic if it did, so the join here
+        // just unwraps the writer's io::Result.
+        writer.join().unwrap()?;
         Ok(())
     });
 
@@ -222,6 +242,16 @@ fn encode_ffmpeg(frames: &[Frame], w: u32, h: u32, fps: u32) -> Option<Vec<u8>> 
         return None;
     }
     Some(out)
+}
+
+/// Encode frames: ffmpeg when given and it succeeds, else the pure encoder.
+fn encode_mp4(frames: &[Frame], w: u32, h: u32, fps: u32, ffmpeg: Option<&str>) -> Vec<u8> {
+    if let Some(bin) = ffmpeg {
+        if let Some(mp4) = encode_ffmpeg_with(bin, frames, w, h, fps) {
+            return mp4;
+        }
+    }
+    encode_pure(frames, w, h, fps)
 }
 
 // ---------------------------------------------------------------------------
@@ -428,8 +458,14 @@ fn mux_mp4(jpegs: &[Vec<u8>], width: u32, height: u32, fps: u32) -> Vec<u8> {
     let moov_with = |data_offset: u32| -> Vec<u8> {
         let stbl = box_new(
             b"stbl",
-            &[stsd.clone(), stts.clone(), stsz.clone(), stsc.clone(), stco(data_offset, n)]
-                .concat(),
+            &[
+                stsd.clone(),
+                stts.clone(),
+                stsz.clone(),
+                stsc.clone(),
+                stco(data_offset, n),
+            ]
+            .concat(),
         );
         let minf = box_new(b"minf", &[vmhd.clone(), dinf.clone(), stbl].concat());
         let mdia = box_new(b"mdia", &[mdhd.clone(), hdlr.clone(), minf].concat());
@@ -493,21 +529,21 @@ fn child_box(data: &[u8], parent: (usize, usize), typ: &[u8; 4]) -> Option<(usiz
 // --- baseline JPEG encoder ---------------------------------------------------
 
 const ZIGZAG: [usize; 64] = [
-    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27,
-    20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58,
-    59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+    13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+    52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
 const LUMA_QUANT: [u8; 64] = [
-    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69,
-    56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104,
-    113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
+    14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113,
+    92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
 ];
 
 const CHROMA_QUANT: [u8; 64] = [
-    17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99,
-    99, 47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99,
+    47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
 ];
 
 // Standard JPEG Huffman tables (ITU-T T.81 Annex K).
@@ -519,17 +555,17 @@ const AC_LUMA_BITS: [u8; 16] = [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7
 const AC_CHROMA_BITS: [u8; 16] = [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77];
 
 const AC_VALUES: [u8; 162] = [
-    0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61,
-    0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52,
-    0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x25,
-    0x26, 0x27, 0x28, 0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45,
-    0x46, 0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64,
-    0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x83,
-    0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99,
-    0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6,
-    0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3,
-    0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8,
-    0xE9, 0xEA, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA,
+    0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
+    0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0,
+    0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x25, 0x26, 0x27, 0x28,
+    0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+    0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+    0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+    0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,
+    0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5,
+    0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2,
+    0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8,
+    0xF9, 0xFA,
 ];
 
 type HuffTable = [(u32, u32); 256];
@@ -623,9 +659,9 @@ fn write_amplitude(w: &mut BitWriter, v: i32, size: u32) {
 
 fn build_cos() -> [[f32; 8]; 8] {
     let mut t = [[0.0f32; 8]; 8];
-    for n in 0..8 {
-        for k in 0..8 {
-            t[n][k] = ((2 * n + 1) as f32 * k as f32 * std::f32::consts::PI / 16.0).cos();
+    for (n, row) in t.iter_mut().enumerate() {
+        for (k, cell) in row.iter_mut().enumerate() {
+            *cell = ((2 * n + 1) as f32 * k as f32 * std::f32::consts::PI / 16.0).cos();
         }
     }
     t
@@ -638,7 +674,11 @@ fn dct1d(src: &[f32; 8], cos: &[[f32; 8]; 8]) -> [f32; 8] {
         for n in 0..8 {
             sum += src[n] * cos[n][k];
         }
-        let c = if k == 0 { std::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
+        let c = if k == 0 {
+            std::f32::consts::FRAC_1_SQRT_2
+        } else {
+            1.0
+        };
         out[k] = 0.5 * c * sum;
     }
     out
@@ -668,17 +708,22 @@ fn fdct_block(block: &mut [f32; 64], cos: &[[f32; 8]; 8]) {
     }
 }
 
+/// The fixed tables an encoder pass shares across its 8x8 blocks.
+struct EncodeTables<'a> {
+    qtable: &'a [u8; 64],
+    dc_table: &'a HuffTable,
+    ac_table: &'a HuffTable,
+    cos: &'a [[f32; 8]; 8],
+}
+
 fn encode_block(
     plane: &[u8],
     stride: u32,
     bx: u32,
     by: u32,
-    qtable: &[u8; 64],
-    dc_table: &HuffTable,
-    ac_table: &HuffTable,
+    tables: &EncodeTables,
     prev_dc: &mut i32,
     w: &mut BitWriter,
-    cos: &[[f32; 8]; 8],
 ) {
     let x0 = (bx * 8) as usize;
     let y0 = (by * 8) as usize;
@@ -689,17 +734,17 @@ fn encode_block(
             block[y * 8 + x] = plane[idx] as f32 - 128.0;
         }
     }
-    fdct_block(&mut block, cos);
+    fdct_block(&mut block, tables.cos);
 
     let mut q = [0i32; 64];
     for i in 0..64 {
-        q[i] = (block[i] / qtable[i] as f32).round() as i32;
+        q[i] = (block[i] / tables.qtable[i] as f32).round() as i32;
     }
 
     let diff = q[0] - *prev_dc;
     *prev_dc = q[0];
     let cat = category(diff);
-    write_symbol(w, dc_table, cat as u8);
+    write_symbol(w, tables.dc_table, cat as u8);
     if cat > 0 {
         write_amplitude(w, diff, cat);
     }
@@ -712,27 +757,23 @@ fn encode_block(
             continue;
         }
         while run > 15 {
-            write_symbol(w, ac_table, 0xF0);
+            write_symbol(w, tables.ac_table, 0xF0);
             run -= 16;
         }
         let size = category(v);
         let sym = ((run << 4) | size) as u8;
-        write_symbol(w, ac_table, sym);
+        write_symbol(w, tables.ac_table, sym);
         write_amplitude(w, v, size);
         run = 0;
     }
     if run > 0 {
-        write_symbol(w, ac_table, 0x00); // EOB
+        write_symbol(w, tables.ac_table, 0x00); // EOB
     }
 }
 
-fn rgb_to_planes(
-    rgba: &[u8],
-    w: u32,
-    h: u32,
-) -> (Vec<u8>, Vec<u8>, Vec<u8>, u32, u32, u32, u32) {
-    let cw = (w + 1) / 2;
-    let ch = (h + 1) / 2;
+fn rgb_to_planes(rgba: &[u8], w: u32, h: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>, u32, u32, u32, u32) {
+    let cw = w.div_ceil(2);
+    let ch = h.div_ceil(2);
     let mut y = vec![0u8; (w * h) as usize];
     let mut cb = vec![0u8; (cw * ch) as usize];
     let mut cr = vec![0u8; (cw * ch) as usize];
@@ -808,10 +849,10 @@ fn dht_table(class_id: u8, bits: &[u8; 16], values: &[u8]) -> Vec<u8> {
 fn encode_jpeg(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     let (y, cb, cr, yw, yh, cw, ch) = rgb_to_planes(rgba, w, h);
 
-    let yw_pad = (yw + 15) / 16 * 16;
-    let yh_pad = (yh + 15) / 16 * 16;
-    let cw_pad = (cw + 7) / 8 * 8;
-    let ch_pad = (ch + 7) / 8 * 8;
+    let yw_pad = yw.div_ceil(16) * 16;
+    let yh_pad = yh.div_ceil(16) * 16;
+    let cw_pad = cw.div_ceil(8) * 8;
+    let ch_pad = ch.div_ceil(8) * 8;
 
     let y = pad_plane(&y, yw, yh, yw_pad, yh_pad);
     let cb = pad_plane(&cb, cw, ch, cw_pad, ch_pad);
@@ -823,6 +864,18 @@ fn encode_jpeg(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     let ac_chroma = build_huffman(&AC_CHROMA_BITS, &AC_VALUES);
 
     let cos = build_cos();
+    let luma = EncodeTables {
+        qtable: &LUMA_QUANT,
+        dc_table: &dc_luma,
+        ac_table: &ac_luma,
+        cos: &cos,
+    };
+    let chroma = EncodeTables {
+        qtable: &CHROMA_QUANT,
+        dc_table: &dc_chroma,
+        ac_table: &ac_chroma,
+        cos: &cos,
+    };
 
     let mut wbits = BitWriter::new();
     let mut prev_y = 0i32;
@@ -835,18 +888,17 @@ fn encode_jpeg(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
             let yby = my * 2;
             for (dx, dy) in [(0u32, 0u32), (1, 0), (0, 1), (1, 1)] {
                 encode_block(
-                    &y, yw_pad, ybx + dx, yby + dy, &LUMA_QUANT, &dc_luma, &ac_luma, &mut prev_y,
-                    &mut wbits, &cos,
+                    &y,
+                    yw_pad,
+                    ybx + dx,
+                    yby + dy,
+                    &luma,
+                    &mut prev_y,
+                    &mut wbits,
                 );
             }
-            encode_block(
-                &cb, cw_pad, mx, my, &CHROMA_QUANT, &dc_chroma, &ac_chroma, &mut prev_cb,
-                &mut wbits, &cos,
-            );
-            encode_block(
-                &cr, cw_pad, mx, my, &CHROMA_QUANT, &dc_chroma, &ac_chroma, &mut prev_cr,
-                &mut wbits, &cos,
-            );
+            encode_block(&cb, cw_pad, mx, my, &chroma, &mut prev_cb, &mut wbits);
+            encode_block(&cr, cw_pad, mx, my, &chroma, &mut prev_cr, &mut wbits);
         }
     }
     let entropy = wbits.finish();
@@ -917,17 +969,34 @@ mod tests {
         Reading {
             energy: Energy {
                 hz: 20.0,
-                low: (0..40).map(|i| 0.2 + 0.6 * (i as f32 / 20.0).sin().abs()).collect(),
-                mid: (0..40).map(|i| 0.4 + 0.4 * (i as f32 / 20.0).sin()).collect(),
-                high: (0..40).map(|i| 0.1 + 0.3 * (i as f32 / 10.0).sin().abs()).collect(),
-                full: (0..40).map(|i| 0.3 + 0.5 * (i as f32 / 8.0).sin()).collect(),
+                low: (0..40)
+                    .map(|i| 0.2 + 0.6 * (i as f32 / 20.0).sin().abs())
+                    .collect(),
+                mid: (0..40)
+                    .map(|i| 0.4 + 0.4 * (i as f32 / 20.0).sin())
+                    .collect(),
+                high: (0..40)
+                    .map(|i| 0.1 + 0.3 * (i as f32 / 10.0).sin().abs())
+                    .collect(),
+                full: (0..40)
+                    .map(|i| 0.3 + 0.5 * (i as f32 / 8.0).sin())
+                    .collect(),
             },
             moments: vec![
-                Moment { kind: MomentKind::Drop, time: 0.5 },
-                Moment { kind: MomentKind::Build, time: 1.0 },
+                Moment {
+                    kind: MomentKind::Drop,
+                    time: 0.5,
+                },
+                Moment {
+                    kind: MomentKind::Build,
+                    time: 1.0,
+                },
             ],
             hot_cues: vec![],
-            beat_grid: BeatGrid { bpm: 126.0, beats: vec![0.0, 0.47619] },
+            beat_grid: BeatGrid {
+                bpm: 126.0,
+                beats: vec![0.0, 0.47619],
+            },
         }
     }
 
@@ -936,10 +1005,19 @@ mod tests {
             span: Span::new(start, end),
             look: Look {
                 viz: viz.to_string(),
-                patch: Patch { name: viz.to_string(), values: BTreeMap::new() },
-                follow: Follow { by: FollowKind::Moments, amount: 1.0 },
+                patch: Patch {
+                    name: viz.to_string(),
+                    values: BTreeMap::new(),
+                },
+                follow: Follow {
+                    by: FollowKind::Moments,
+                    amount: 1.0,
+                },
             },
-            transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+            transition: Transition {
+                kind: TransitionKind::Cut,
+                duration: 0.0,
+            },
         }
     }
 
@@ -966,12 +1044,22 @@ mod tests {
 
     #[test]
     fn frame_count_is_range_times_rate() {
-        let spec = |fps| RenderSpec { shape: Shape::Square, fps, start: 0.0, end: 0.5 };
+        let spec = |fps| RenderSpec {
+            shape: Shape::Square,
+            fps,
+            start: 0.0,
+            end: 0.5,
+        };
         assert_eq!(spec(24).frame_count(), 12);
         assert_eq!(spec(30).frame_count(), 15);
         assert_eq!(spec(60).frame_count(), 30);
         // a range offset by a beat start still counts the same length
-        let shifted = RenderSpec { shape: Shape::Square, fps: 30, start: 0.25, end: 0.75 };
+        let shifted = RenderSpec {
+            shape: Shape::Square,
+            fps: 30,
+            start: 0.25,
+            end: 0.75,
+        };
         assert_eq!(shifted.frame_count(), 15);
     }
 
@@ -1002,7 +1090,12 @@ mod tests {
             (Shape::Portrait4x5, 1080, 1350),
             (Shape::Portrait9x16, 1080, 1920),
         ] {
-            let spec = RenderSpec { shape, fps: 24, start: 0.0, end: 1.0 / 24.0 };
+            let spec = RenderSpec {
+                shape,
+                fps: 24,
+                start: 0.0,
+                end: 1.0 / 24.0,
+            };
             let mp4 = render_mp4_pure(&r, &tl, &spec);
             let info = probe_mp4(&mp4).expect("mp4 should be parseable");
             assert_eq!((info.width, info.height), (w, h), "shape {shape:?}");
@@ -1026,5 +1119,131 @@ mod tests {
         let info = probe_mp4(&mp4).expect("mp4 should be parseable");
         assert_eq!((info.width, info.height), (1080, 1920));
     }
-}
 
+    #[test]
+    fn shape_name_matches_its_spelling() {
+        assert_eq!(Shape::Square.name(), "1:1");
+        assert_eq!(Shape::Portrait4x5.name(), "4:5");
+        assert_eq!(Shape::Portrait9x16.name(), "9:16");
+    }
+
+    #[test]
+    fn probe_ffmpeg_accepts_running_binaries_and_rejects_others() {
+        assert_eq!(probe_ffmpeg("true").as_deref(), Some("true"));
+        assert_eq!(probe_ffmpeg("false"), None);
+        assert_eq!(probe_ffmpeg("/definitely/not/a/binary"), None);
+    }
+
+    #[test]
+    fn render_mp4_ffmpeg_runs() {
+        let r = reading();
+        let tl = timeline();
+        let spec = RenderSpec {
+            shape: Shape::Square,
+            fps: 24,
+            start: 0.0,
+            end: 1.0 / 24.0,
+        };
+        // ffmpeg may or may not be installed; the function must run either way.
+        let mp4 = render_mp4_ffmpeg(&r, &tl, &spec);
+        assert!(mp4.as_deref().is_none_or(|m| &m[4..8] == b"ftyp"));
+    }
+
+    #[test]
+    fn encode_mp4_picks_pure_when_no_or_broken_ffmpeg() {
+        let r = reading();
+        let tl = timeline();
+        let spec = RenderSpec {
+            shape: Shape::Square,
+            fps: 24,
+            start: 0.0,
+            end: 1.0 / 24.0,
+        };
+        let frames = render_frames(&r, &tl, &spec);
+        let size = spec.shape.size();
+
+        let no_ffmpeg = encode_mp4(&frames, size.width, size.height, spec.fps, None);
+        assert_eq!(&no_ffmpeg[4..8], b"ftyp");
+        let broken = encode_mp4(
+            &frames,
+            size.width,
+            size.height,
+            spec.fps,
+            Some("/nonexistent"),
+        );
+        assert_eq!(&broken[4..8], b"ftyp");
+        assert_eq!(no_ffmpeg, broken);
+    }
+
+    #[test]
+    fn encode_ffmpeg_with_returns_none_when_the_encoder_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("deadsh0w-ffmpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("fake-ffmpeg");
+        // Reads its input to EOF, then exits non-zero: the encode reports failure.
+        std::fs::write(&fake, "#!/bin/sh\ncat > /dev/null\nexit 1\n").unwrap();
+        let mut perms = std::fs::metadata(&fake).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake, perms).unwrap();
+
+        let r = reading();
+        let tl = timeline();
+        let spec = RenderSpec {
+            shape: Shape::Square,
+            fps: 24,
+            start: 0.0,
+            end: 1.0 / 24.0,
+        };
+        let frames = render_frames(&r, &tl, &spec);
+        let size = spec.shape.size();
+        let out = encode_ffmpeg_with(
+            fake.to_str().unwrap(),
+            &frames,
+            size.width,
+            size.height,
+            spec.fps,
+        );
+        assert_eq!(out, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mux_mp4_handles_no_frames() {
+        let mp4 = mux_mp4(&[], 1080, 1920, 24);
+        assert_eq!(&mp4[4..8], b"ftyp");
+        let info = probe_mp4(&mp4).expect("empty muxer is still parseable");
+        assert_eq!((info.width, info.height), (1080, 1920));
+        assert_eq!(info.frame_count, 0);
+    }
+
+    #[test]
+    fn box_walking_rejects_malformed_input() {
+        assert_eq!(read_u32(&[1, 2, 3], 0), None);
+        assert_eq!(top_box(b"", b"moov"), None);
+        assert_eq!(top_box(&[0, 0, 0, 4, 0, 0, 0, 0], b"moov"), None);
+        assert_eq!(top_box(&[0, 0, 0, 200, 0, 0, 0, 0], b"moov"), None);
+        assert_eq!(
+            top_box(&[0, 0, 0, 8, b'f', b't', b'y', b'p'], b"moov"),
+            None
+        );
+        let parent = (0usize, 8usize);
+        assert_eq!(child_box(b"", parent, b"trak"), None);
+        assert_eq!(
+            child_box(&[0, 0, 0, 200, 0, 0, 0, 0], parent, b"trak"),
+            None
+        );
+        assert_eq!(
+            child_box(&[0, 0, 0, 8, b'm', b'd', b'i', b'a'], parent, b"trak"),
+            None
+        );
+    }
+
+    #[test]
+    fn bit_writer_finish_stuffs_a_trailing_0xff() {
+        let mut w = BitWriter::new();
+        w.write_bits(0b1111, 4);
+        let out = w.finish();
+        assert_eq!(out, vec![0xFF, 0x00]);
+    }
+}

@@ -11,14 +11,14 @@ pub mod paint;
 pub mod viz;
 
 pub use model::{
-    describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Lane, Look, Moment,
-    MomentKind, Param, Patch, Reading, Section, Span, Timeline, Transition, TransitionKind, Viz,
+    describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Lane, Look, Moment, MomentKind,
+    Param, Patch, Reading, Section, Span, Timeline, Transition, TransitionKind, Viz,
     VizDescription,
 };
 
 pub use export::{
-    probe_mp4, render_frames, render_mp4, render_mp4_ffmpeg, render_mp4_pure, Mp4Info,
-    RenderSpec, Shape,
+    probe_mp4, render_frames, render_mp4, render_mp4_ffmpeg, render_mp4_pure, Mp4Info, RenderSpec,
+    Shape,
 };
 pub use viz::{catalog, draw, find, Draw, DrawCtx, Loom, Sand, Wave};
 
@@ -95,7 +95,7 @@ impl VizKind {
     }
 }
 
-use crate::paint::{draw_line, ACCENT, BG, Rng};
+use crate::paint::{draw_line, Rng, ACCENT, BG};
 
 /// Render one deterministic frame. CPU-only; no state beyond the seed.
 pub fn render(kind: VizKind, size: Size, seed: u32) -> Frame {
@@ -192,7 +192,6 @@ pub fn render(kind: VizKind, size: Size, seed: u32) -> Frame {
     frame
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,7 +201,10 @@ mod tests {
         let mut f = Frame::new(Size::new(3, 2));
         assert_eq!(f.pixels.len(), 3 * 2 * 4);
         f.fill([0x0B, 0x0B, 0x0B, 0xFF]);
-        assert!(f.pixels.chunks_exact(4).all(|px| px == [0x0B, 0x0B, 0x0B, 0xFF]));
+        assert!(f
+            .pixels
+            .chunks_exact(4)
+            .all(|px| px == [0x0B, 0x0B, 0x0B, 0xFF]));
     }
 
     #[test]
@@ -223,7 +225,13 @@ mod tests {
 
     #[test]
     fn render_produces_non_empty_pixels_for_every_viz() {
-        for viz in [VizKind::Loom, VizKind::Landscape, VizKind::E8, VizKind::Sand, VizKind::Clip] {
+        for viz in [
+            VizKind::Loom,
+            VizKind::Landscape,
+            VizKind::E8,
+            VizKind::Sand,
+            VizKind::Clip,
+        ] {
             let f = render(viz, Size::new(32, 32), 7);
             assert!(f.pixels.iter().any(|&p| p != 0), "{viz:?} was blank");
         }
@@ -237,5 +245,17 @@ mod tests {
         assert_eq!(VizKind::from_name("clip"), VizKind::Clip);
         assert_eq!(VizKind::from_name("loom"), VizKind::Loom);
         assert_eq!(VizKind::from_name("nope"), VizKind::Loom);
+    }
+
+    #[test]
+    fn landscape_draws_bars_at_export_size() {
+        // At the 32px test size the mockup's bars are sub-pixel (zero width);
+        // at export width they draw the accent color.
+        let f = render(VizKind::Landscape, Size::new(1080, 1920), 1);
+        let accent = [0x0A, 0x84, 0xFF, 0xFF];
+        assert!(
+            f.pixels.chunks_exact(4).any(|px| px == accent),
+            "landscape drew no accent bars"
+        );
     }
 }

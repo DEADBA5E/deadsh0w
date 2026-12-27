@@ -12,7 +12,9 @@ use crate::model::{Choice, Lane, Param, Patch, Viz};
 fn lanes() -> Vec<Lane> {
     ["low", "mid", "high", "moments"]
         .into_iter()
-        .map(|name| Lane { name: name.to_string() })
+        .map(|name| Lane {
+            name: name.to_string(),
+        })
         .collect()
 }
 
@@ -114,7 +116,10 @@ mod tests {
         for viz in catalog() {
             assert!(!viz.params.is_empty(), "{} has no params", viz.name);
             assert_eq!(
-                viz.lanes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
+                viz.lanes
+                    .iter()
+                    .map(|l| l.name.as_str())
+                    .collect::<Vec<_>>(),
                 vec!["low", "mid", "high", "moments"],
                 "{} lanes",
                 viz.name
@@ -124,25 +129,41 @@ mod tests {
         }
     }
 
+    /// Every patch value names a known param and sits within its range.
+    fn patch_in_range(viz: &Viz, patch: &Patch) -> bool {
+        for (key, value) in &patch.values {
+            let Some(param) = viz.params.iter().find(|q| q.key == *key) else {
+                return false;
+            };
+            if !(value >= &param.min && value <= &param.max) {
+                return false;
+            }
+        }
+        true
+    }
+
     #[test]
     fn patch_values_fall_within_param_ranges() {
         for viz in catalog() {
             for p in &viz.patches {
-                for (key, value) in &p.values {
-                    let Some(param) = viz.params.iter().find(|q| q.key == *key) else {
-                        panic!("{} patch {} sets unknown param {key}", viz.name, p.name);
-                    };
-                    assert!(
-                        value >= &param.min && value <= &param.max,
-                        "{} patch {} sets {key}={value} outside [{}, {}]",
-                        viz.name,
-                        p.name,
-                        param.min,
-                        param.max
-                    );
-                }
+                assert!(patch_in_range(&viz, p), "{} patch {}", viz.name, p.name);
             }
         }
+    }
+
+    #[test]
+    fn patch_in_range_rejects_unknown_and_out_of_range() {
+        let loom = find("loom").unwrap();
+        let unknown = Patch {
+            name: "x".to_string(),
+            values: BTreeMap::from([("nope".to_string(), 0.5)]),
+        };
+        assert!(!patch_in_range(&loom, &unknown));
+        let out_of_range = Patch {
+            name: "x".to_string(),
+            values: BTreeMap::from([("density".to_string(), 2.0)]),
+        };
+        assert!(!patch_in_range(&loom, &out_of_range));
     }
 
     #[test]

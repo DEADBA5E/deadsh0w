@@ -146,7 +146,10 @@ fn band_at(series: &[f32], hz: f32, t: f32) -> f32 {
     let pos = t * hz;
     let i = pos as usize;
     let frac = pos - i as f32;
-    let a = series.get(i).copied().unwrap_or_else(|| *series.last().unwrap());
+    let a = series
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| *series.last().unwrap());
     let b = series.get(i + 1).copied().unwrap_or(a);
     (a + (b - a) * frac).clamp(0.0, 1.0)
 }
@@ -155,7 +158,11 @@ fn band_at(series: &[f32], hz: f32, t: f32) -> f32 {
 fn moment_pulse(moments: &[Moment], t: f32) -> f32 {
     let mut best = 0.0_f32;
     for m in moments {
-        let lead = if t <= m.time { m.time - t } else { (t - m.time) * 0.5 };
+        let lead = if t <= m.time {
+            m.time - t
+        } else {
+            (t - m.time) * 0.5
+        };
         let v = (1.0 - lead / 2.0).clamp(0.0, 1.0);
         best = best.max(v);
     }
@@ -172,27 +179,56 @@ mod tests {
         Reading {
             energy: Energy {
                 hz: 20.0,
-                low: (0..400).map(|i| 0.2 + 0.6 * (i as f32 / 20.0).sin().abs()).collect(),
-                mid: (0..400).map(|i| 0.4 + 0.4 * (i as f32 / 20.0).sin()).collect(),
-                high: (0..400).map(|i| 0.1 + 0.3 * (i as f32 / 10.0).sin().abs()).collect(),
-                full: (0..400).map(|i| 0.3 + 0.5 * (i as f32 / 8.0).sin()).collect(),
+                low: (0..400)
+                    .map(|i| 0.2 + 0.6 * (i as f32 / 20.0).sin().abs())
+                    .collect(),
+                mid: (0..400)
+                    .map(|i| 0.4 + 0.4 * (i as f32 / 20.0).sin())
+                    .collect(),
+                high: (0..400)
+                    .map(|i| 0.1 + 0.3 * (i as f32 / 10.0).sin().abs())
+                    .collect(),
+                full: (0..400)
+                    .map(|i| 0.3 + 0.5 * (i as f32 / 8.0).sin())
+                    .collect(),
             },
             moments: vec![
-                crate::model::Moment { kind: MomentKind::Drop, time: 30.0 },
-                crate::model::Moment { kind: MomentKind::Build, time: 15.0 },
-                crate::model::Moment { kind: MomentKind::Breakdown, time: 60.0 },
-                crate::model::Moment { kind: MomentKind::Phrase, time: 45.0 },
+                crate::model::Moment {
+                    kind: MomentKind::Drop,
+                    time: 30.0,
+                },
+                crate::model::Moment {
+                    kind: MomentKind::Build,
+                    time: 15.0,
+                },
+                crate::model::Moment {
+                    kind: MomentKind::Breakdown,
+                    time: 60.0,
+                },
+                crate::model::Moment {
+                    kind: MomentKind::Phrase,
+                    time: 45.0,
+                },
             ],
             hot_cues: vec![],
-            beat_grid: BeatGrid { bpm: 126.0, beats: vec![0.0, 0.47619] },
+            beat_grid: BeatGrid {
+                bpm: 126.0,
+                beats: vec![0.0, 0.47619],
+            },
         }
     }
 
     fn look(viz: &str) -> Look {
         Look {
             viz: viz.to_string(),
-            patch: crate::model::Patch { name: viz.to_string(), values: BTreeMap::new() },
-            follow: Follow { by: FollowKind::Moments, amount: 1.0 },
+            patch: crate::model::Patch {
+                name: viz.to_string(),
+                values: BTreeMap::new(),
+            },
+            follow: Follow {
+                by: FollowKind::Moments,
+                amount: 1.0,
+            },
         }
     }
 
@@ -202,12 +238,18 @@ mod tests {
                 crate::model::Section {
                     span: Span::new(0.0, 20.0),
                     look: look("loom"),
-                    transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+                    transition: Transition {
+                        kind: TransitionKind::Cut,
+                        duration: 0.0,
+                    },
                 },
                 crate::model::Section {
                     span: Span::new(20.0, 40.0),
                     look: look(viz),
-                    transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+                    transition: Transition {
+                        kind: TransitionKind::Cut,
+                        duration: 0.0,
+                    },
                 },
             ],
         }
@@ -241,6 +283,8 @@ mod tests {
     #[test]
     fn active_section_resolves_before_during_and_after() {
         let tl = timeline("sand");
+        // before the first section: falls back to the first section
+        assert_eq!(active_section(&tl, -5.0).unwrap().look.viz, "loom");
         assert_eq!(active_section(&tl, 5.0).unwrap().look.viz, "loom");
         assert_eq!(active_section(&tl, 25.0).unwrap().look.viz, "sand");
         assert_eq!(active_section(&tl, 100.0).unwrap().look.viz, "sand");
@@ -273,5 +317,33 @@ mod tests {
         stepped.step(1.0);
         let b = stepped.draw(3.0, &ctx);
         assert_eq!(a.pixels, b.pixels);
+    }
+
+    #[test]
+    fn follow_signal_reads_each_band() {
+        let r = reading();
+        let mut lk = look("loom");
+        for by in [FollowKind::Low, FollowKind::Mid, FollowKind::High] {
+            lk.follow.by = by;
+            let v = follow_signal(&r, &lk, 1.0);
+            assert!((0.0..=1.0).contains(&v), "{by:?}");
+        }
+        lk.follow.by = FollowKind::Moments;
+        let v = follow_signal(&r, &lk, 1.0);
+        assert!((0.0..=1.0).contains(&v));
+    }
+
+    #[test]
+    fn band_at_interpolates_and_clamps() {
+        assert_eq!(band_at(&[], 20.0, 1.0), 0.0);
+        assert_eq!(band_at(&[0.5, 0.5], 0.0, 1.0), 0.0);
+        assert_eq!(band_at(&[0.0, 1.0], 1.0, 0.5), 0.5);
+        // past the end clamps to the last sample
+        assert_eq!(band_at(&[0.5], 1.0, 5.0), 0.5);
+        // i + 1 past the end clamps to the last sample
+        assert_eq!(band_at(&[0.5, 1.0], 1.0, 1.5), 1.0);
+        // values outside [0, 1] clamp into range
+        assert_eq!(band_at(&[2.0, 2.0], 1.0, 0.5), 1.0);
+        assert_eq!(band_at(&[-1.0, -1.0], 1.0, 0.5), 0.0);
     }
 }

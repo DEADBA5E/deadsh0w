@@ -229,14 +229,32 @@ mod tests {
                 full: vec![1.0, 1.1, 1.2],
             },
             moments: vec![
-                Moment { kind: MomentKind::Drop, time: 32.0 },
-                Moment { kind: MomentKind::Build, time: 24.0 },
-                Moment { kind: MomentKind::Breakdown, time: 60.0 },
-                Moment { kind: MomentKind::Phrase, time: 16.0 },
+                Moment {
+                    kind: MomentKind::Drop,
+                    time: 32.0,
+                },
+                Moment {
+                    kind: MomentKind::Build,
+                    time: 24.0,
+                },
+                Moment {
+                    kind: MomentKind::Breakdown,
+                    time: 60.0,
+                },
+                Moment {
+                    kind: MomentKind::Phrase,
+                    time: 16.0,
+                },
             ],
             hot_cues: vec![
-                HotCue { label: "A".to_string(), time: 0.0 },
-                HotCue { label: "drop".to_string(), time: 32.0 },
+                HotCue {
+                    label: "A".to_string(),
+                    time: 0.0,
+                },
+                HotCue {
+                    label: "drop".to_string(),
+                    time: 32.0,
+                },
             ],
             beat_grid: BeatGrid {
                 bpm: 126.0,
@@ -255,10 +273,18 @@ mod tests {
                 default: 0.5,
             }],
             lanes: vec![
-                Lane { name: "low".to_string() },
-                Lane { name: "mid".to_string() },
-                Lane { name: "high".to_string() },
-                Lane { name: "moments".to_string() },
+                Lane {
+                    name: "low".to_string(),
+                },
+                Lane {
+                    name: "mid".to_string(),
+                },
+                Lane {
+                    name: "high".to_string(),
+                },
+                Lane {
+                    name: "moments".to_string(),
+                },
             ],
             choices: vec![Choice {
                 key: "shape".to_string(),
@@ -283,9 +309,15 @@ mod tests {
                             name: "the look".to_string(),
                             values: BTreeMap::from([("density".to_string(), 0.75)]),
                         },
-                        follow: Follow { by: FollowKind::Moments, amount: 1.0 },
+                        follow: Follow {
+                            by: FollowKind::Moments,
+                            amount: 1.0,
+                        },
                     },
-                    transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+                    transition: Transition {
+                        kind: TransitionKind::Cut,
+                        duration: 0.0,
+                    },
                 },
                 Section {
                     span: Span::new(30.0, 45.0),
@@ -295,9 +327,15 @@ mod tests {
                             name: "a film".to_string(),
                             values: BTreeMap::new(),
                         },
-                        follow: Follow { by: FollowKind::High, amount: 0.5 },
+                        follow: Follow {
+                            by: FollowKind::High,
+                            amount: 0.5,
+                        },
                     },
-                    transition: Transition { kind: TransitionKind::Crossfade, duration: 1.0 },
+                    transition: Transition {
+                        kind: TransitionKind::Crossfade,
+                        duration: 1.0,
+                    },
                 },
             ],
         }
@@ -376,22 +414,46 @@ mod tests {
     fn follow_kinds_serialize_lowercase() {
         assert_eq!(serde_json::to_string(&FollowKind::Low).unwrap(), "\"low\"");
         assert_eq!(serde_json::to_string(&FollowKind::Mid).unwrap(), "\"mid\"");
-        assert_eq!(serde_json::to_string(&FollowKind::High).unwrap(), "\"high\"");
-        assert_eq!(serde_json::to_string(&FollowKind::Moments).unwrap(), "\"moments\"");
+        assert_eq!(
+            serde_json::to_string(&FollowKind::High).unwrap(),
+            "\"high\""
+        );
+        assert_eq!(
+            serde_json::to_string(&FollowKind::Moments).unwrap(),
+            "\"moments\""
+        );
     }
 
     #[test]
     fn moment_kinds_serialize_lowercase() {
-        assert_eq!(serde_json::to_string(&MomentKind::Drop).unwrap(), "\"drop\"");
-        assert_eq!(serde_json::to_string(&MomentKind::Build).unwrap(), "\"build\"");
-        assert_eq!(serde_json::to_string(&MomentKind::Breakdown).unwrap(), "\"breakdown\"");
-        assert_eq!(serde_json::to_string(&MomentKind::Phrase).unwrap(), "\"phrase\"");
+        assert_eq!(
+            serde_json::to_string(&MomentKind::Drop).unwrap(),
+            "\"drop\""
+        );
+        assert_eq!(
+            serde_json::to_string(&MomentKind::Build).unwrap(),
+            "\"build\""
+        );
+        assert_eq!(
+            serde_json::to_string(&MomentKind::Breakdown).unwrap(),
+            "\"breakdown\""
+        );
+        assert_eq!(
+            serde_json::to_string(&MomentKind::Phrase).unwrap(),
+            "\"phrase\""
+        );
     }
 
     #[test]
     fn transition_kinds_serialize_lowercase() {
-        assert_eq!(serde_json::to_string(&TransitionKind::Cut).unwrap(), "\"cut\"");
-        assert_eq!(serde_json::to_string(&TransitionKind::Crossfade).unwrap(), "\"crossfade\"");
+        assert_eq!(
+            serde_json::to_string(&TransitionKind::Cut).unwrap(),
+            "\"cut\""
+        );
+        assert_eq!(
+            serde_json::to_string(&TransitionKind::Crossfade).unwrap(),
+            "\"crossfade\""
+        );
     }
 
     #[test]

@@ -30,8 +30,7 @@ impl Draw for Loom {
         // Cross-threads: density maps 0..1 to a sparse..tight weft.
         let wefts = (4.0 + density * 20.0).round() as usize;
         let hue = |i: usize, n: usize, phase: f32| {
-            (i as f32 / n.max(1) as f32 * hue_drift * 360.0 + t * 40.0 * hue_drift + phase)
-                % 360.0
+            (i as f32 / n.max(1) as f32 * hue_drift * 360.0 + t * 40.0 * hue_drift + phase) % 360.0
         };
 
         // Warp: vertical threads waving left and right.
@@ -44,7 +43,11 @@ impl Draw for Loom {
                 let x = x0 + amp * (y / h * std::f32::consts::TAU * 2.0 + phase).sin();
                 pts.push((x, y));
             }
-            polyline(&mut frame, &pts, hsla(hue(i, threads, 0.0), 0.7, 0.62, 0.85));
+            polyline(
+                &mut frame,
+                &pts,
+                hsla(hue(i, threads, 0.0), 0.7, 0.62, 0.85),
+            );
         }
 
         // Weft: horizontal threads waving up and down.

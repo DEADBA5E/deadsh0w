@@ -94,9 +94,9 @@ impl Draw for Sand {
             // Brightness lifts with the follow signal: the field glows on a drop.
             let v = (g.bright * (0.6 + 0.4 * lift)).clamp(0.0, 1.0);
             let color = [
-                (96.0 + 119.0 * v).round() as u8,  // r: 0x60..0xD7
-                (80.0 + 105.0 * v).round() as u8,  // g: 0x50..0xB9
-                (56.0 + 82.0 * v).round() as u8,   // b: 0x38..0x8A
+                (96.0 + 119.0 * v).round() as u8, // r: 0x60..0xD7
+                (80.0 + 105.0 * v).round() as u8, // g: 0x50..0xB9
+                (56.0 + 82.0 * v).round() as u8,  // b: 0x38..0x8A
                 0xFF,
             ];
             fill_rect(&mut frame, x, y, s, s, color);
@@ -149,6 +149,10 @@ mod tests {
         s.step_to(5.0);
         let at5 = s.grains.clone();
         s.step_to(1.0);
-        assert!(s.grains.iter().zip(at5.iter()).any(|(g, h)| (g.x - h.x).abs() > 1e-5));
+        assert!(s
+            .grains
+            .iter()
+            .zip(at5.iter())
+            .any(|(g, h)| (g.x - h.x).abs() > 1e-5));
     }
 }

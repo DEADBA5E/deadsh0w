@@ -11,17 +11,34 @@ fn reading() -> Reading {
     Reading {
         energy: Energy {
             hz: 20.0,
-            low: (0..400).map(|i| 0.2 + 0.6 * (i as f32 / 20.0).sin().abs()).collect(),
-            mid: (0..400).map(|i| 0.4 + 0.4 * (i as f32 / 20.0).sin()).collect(),
-            high: (0..400).map(|i| 0.1 + 0.3 * (i as f32 / 10.0).sin().abs()).collect(),
-            full: (0..400).map(|i| 0.3 + 0.5 * (i as f32 / 8.0).sin()).collect(),
+            low: (0..400)
+                .map(|i| 0.2 + 0.6 * (i as f32 / 20.0).sin().abs())
+                .collect(),
+            mid: (0..400)
+                .map(|i| 0.4 + 0.4 * (i as f32 / 20.0).sin())
+                .collect(),
+            high: (0..400)
+                .map(|i| 0.1 + 0.3 * (i as f32 / 10.0).sin().abs())
+                .collect(),
+            full: (0..400)
+                .map(|i| 0.3 + 0.5 * (i as f32 / 8.0).sin())
+                .collect(),
         },
         moments: vec![
-            Moment { kind: MomentKind::Drop, time: 12.0 },
-            Moment { kind: MomentKind::Build, time: 22.0 },
+            Moment {
+                kind: MomentKind::Drop,
+                time: 12.0,
+            },
+            Moment {
+                kind: MomentKind::Build,
+                time: 22.0,
+            },
         ],
         hot_cues: vec![],
-        beat_grid: BeatGrid { bpm: 126.0, beats: vec![0.0, 0.47619] },
+        beat_grid: BeatGrid {
+            bpm: 126.0,
+            beats: vec![0.0, 0.47619],
+        },
     }
 }
 
@@ -30,10 +47,19 @@ fn section(start: f32, end: f32, viz: &str) -> Section {
         span: Span::new(start, end),
         look: Look {
             viz: viz.to_string(),
-            patch: Patch { name: viz.to_string(), values: BTreeMap::new() },
-            follow: Follow { by: FollowKind::Moments, amount: 1.0 },
+            patch: Patch {
+                name: viz.to_string(),
+                values: BTreeMap::new(),
+            },
+            follow: Follow {
+                by: FollowKind::Moments,
+                amount: 1.0,
+            },
         },
-        transition: Transition { kind: TransitionKind::Cut, duration: 0.0 },
+        transition: Transition {
+            kind: TransitionKind::Cut,
+            duration: 0.0,
+        },
     }
 }
 

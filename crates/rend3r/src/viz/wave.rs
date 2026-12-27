@@ -18,8 +18,8 @@ impl Draw for Wave {
         let w = ctx.size.width as f32;
         let h = ctx.size.height as f32;
 
-        let bars = (param(ctx.patch, "bars", 64.0).round() as usize)
-            .clamp(1, ctx.size.width as usize);
+        let bars =
+            (param(ctx.patch, "bars", 64.0).round() as usize).clamp(1, ctx.size.width as usize);
         let span = param(ctx.patch, "span", 2.0).clamp(0.1, 8.0);
         let bw = w / bars as f32;
         let bar_w = (bw * 0.75).round().max(1.0) as i32;
@@ -56,7 +56,25 @@ fn sample_wave(full: &[f32], hz: f32, t: f32) -> f32 {
     let pos = t * hz;
     let i = pos as usize;
     let frac = pos - i as f32;
-    let a = full.get(i).copied().unwrap_or_else(|| *full.last().unwrap());
+    let a = full
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| *full.last().unwrap());
     let b = full.get(i + 1).copied().unwrap_or(a);
     (a + (b - a) * frac).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_wave_falls_back_to_a_sine() {
+        let v = sample_wave(&[], 20.0, 0.25);
+        assert!((0.0..=1.0).contains(&v));
+        assert!((v - (0.5 + 0.5 * (0.5_f32).sin())).abs() < 1e-6);
+        // hz <= 0 also falls back, even with data present
+        let w = sample_wave(&[0.9], 0.0, 0.0);
+        assert!((0.0..=1.0).contains(&w));
+    }
 }

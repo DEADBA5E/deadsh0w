@@ -7,6 +7,18 @@ The served app (`public/index.html`, at `/` when you run `deadsh0w serve`) is th
 cut + render editor: pick a reading, build a timeline of sections (viz + patch),
 render to mp4.
 
+**v0 is the offline renderer: a reading + a timeline → an mp4.** That is what
+ships and what the gate tests. The other screens are the target, not built yet.
+
+## not yet
+
+- **ProDJLink** — the `sources` screen's deck view (tracks, waveforms, BPM, the
+  beat clock), reading the players over the network.
+- **the live show** — the `show` screen's auto-pilot: a 60 fps frame on air,
+  following the deck and firing the queue on moments, never the clock.
+- **the iOS hand** — the phone in the `show` screen: queue looks and take them on
+  air, shot/band/opacity hands, blackout, from the phone.
+
 ## v0 — the Rust skeleton
 
 v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
@@ -46,7 +58,7 @@ framework):
   `rate` is the fps (24/30/60), and the render range defaults to the timeline's
   span unless `start`/`end` are given.
 
-Build and test with cargo: `cargo build` and `cargo test`. The gate is `sh test.sh`,
-which runs both and fails on a missing file. The serde stack (serde, serde_json, and
-their transitive deps) is vendored under `vendor/` and pinned in `[patch.crates-io]`,
-so the build still needs no network.
+The gate is `sh test.sh`: `cargo fmt --check`, `cargo clippy -D warnings`, and
+`cargo test` at 100% line and function coverage (`cargo llvm-cov`). The serde
+stack (serde, serde_json, and their transitive deps) is vendored under `vendor/`
+and pinned in `[patch.crates-io]`, so the build still needs no network.
