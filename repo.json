@@ -1,6 +1,6 @@
 {
   "name": "deadsh0w",
-  "about": "",
+  "about": "the deadguild renderer: one renderer, two renders (the live show, the insta export)",
   "platforms": [
     "linux"
   ],
