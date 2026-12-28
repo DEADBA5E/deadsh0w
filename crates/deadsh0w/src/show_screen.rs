@@ -452,7 +452,9 @@ fn action_name(action: &Action) -> String {
 fn frame_image(frame: &Frame) -> egui::ColorImage {
     let pixels = frame
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|px| egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], px[3]))
         .collect();
     egui::ColorImage {

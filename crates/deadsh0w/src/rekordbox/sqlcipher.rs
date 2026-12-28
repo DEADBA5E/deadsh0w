@@ -118,7 +118,7 @@ pub fn decrypt(db: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     }
     let keys = keys(passphrase, &salt);
     let mut out = vec![0u8; db.len()];
-    for (n, plain) in out.chunks_exact_mut(PAGE_SIZE).enumerate() {
+    for (n, plain) in out.as_chunks_mut::<PAGE_SIZE>().0.iter_mut().enumerate() {
         let page: &[u8; PAGE_SIZE] = db[n * PAGE_SIZE..n * PAGE_SIZE + PAGE_SIZE]
             .try_into()
             .unwrap();

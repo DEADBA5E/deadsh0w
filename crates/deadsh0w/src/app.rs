@@ -746,7 +746,9 @@ fn mark(ui: &mut egui::Ui, section: &str) {
 fn frame_image(frame: &Frame) -> egui::ColorImage {
     let pixels = frame
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|px| egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], px[3]))
         .collect();
     egui::ColorImage {
@@ -904,7 +906,9 @@ mod tests {
         assert_eq!(frame.size, app.preview_size());
         assert!(frame
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .all(|px| px[..3] == [0x0B, 0x0B, 0x0B]));
     }
 

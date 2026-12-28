@@ -140,7 +140,7 @@ fn widget(
         weak_bg_fill: weak_fill,
         bg_stroke: stroke,
         corner_radius: CornerRadius::same(radius),
-        fg_stroke: Stroke::new(1.0, fg),
+        fg_stroke: Stroke::new(1.0_f32, fg),
         expansion: 0.0,
     }
 }
@@ -150,9 +150,9 @@ fn widget(
 pub fn visuals() -> Visuals {
     let mut v = Visuals::dark();
 
-    let rule = Stroke::new(1.0, RULE);
-    let rule2 = Stroke::new(1.0, RULE2);
-    let accent = Stroke::new(1.0, ACCENT);
+    let rule = Stroke::new(1.0_f32, RULE);
+    let rule2 = Stroke::new(1.0_f32, RULE2);
+    let accent = Stroke::new(1.0_f32, ACCENT);
 
     v.widgets.noninteractive = widget(FG, PANEL2, PANEL, rule, 4);
     v.widgets.inactive = widget(DIM, INK, PANEL, rule2, 4);

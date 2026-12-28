@@ -13,7 +13,7 @@ pub const AGENT_MAGIC: &[u8; 16] = b"ZOwUlUZYqe9Rdm6j";
 pub fn decrypt_ecb(data: &[u8], key: &[u8]) -> Vec<u8> {
     let ctx = Context::new(key);
     let mut out = Vec::with_capacity(data.len());
-    for chunk in data.chunks_exact(8) {
+    for chunk in data.as_chunks::<8>().0 {
         let l = be32(chunk, 0);
         let r = be32(chunk, 4);
         let (l, r) = ctx.decrypt(l, r);

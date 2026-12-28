@@ -600,7 +600,7 @@ fn apply_opacity(frame: &mut Frame, opacity: f32) {
         return;
     }
     let k = opacity.clamp(0.0, 1.0);
-    for px in frame.pixels.chunks_exact_mut(4) {
+    for px in frame.pixels.as_chunks_mut::<4>().0 {
         px[0] = (px[0] as f32 * k).round() as u8;
         px[1] = (px[1] as f32 * k).round() as u8;
         px[2] = (px[2] as f32 * k).round() as u8;
@@ -860,7 +860,12 @@ mod tests {
         show.take_now(Action::Blackout);
         assert_eq!(show.state().on_air, Action::Blackout);
         let frame = show.frame();
-        assert!(frame.pixels.chunks_exact(4).all(|px| px[..3] == [0, 0, 0]));
+        assert!(frame
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| px[..3] == [0, 0, 0]));
 
         let look = Action::Look {
             viz: "sand".to_string(),

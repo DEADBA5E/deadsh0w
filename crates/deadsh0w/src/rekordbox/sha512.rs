@@ -105,11 +105,13 @@ const H: [u64; 8] = [
 /// SHA-512 of `data`, as 64 bytes.
 pub fn sha512(data: &[u8]) -> [u8; 64] {
     let mut state = H;
-    let mut chunks = data.chunks_exact(128);
-    for chunk in chunks.by_ref() {
+    let mut rest = data;
+    while rest.len() >= 128 {
+        let (chunk, tail) = rest.split_at(128);
         compress(&mut state, chunk);
+        rest = tail;
     }
-    let tail = chunks.remainder();
+    let tail = rest;
 
     let mut block = [0u8; 128];
     block[..tail.len()].copy_from_slice(tail);

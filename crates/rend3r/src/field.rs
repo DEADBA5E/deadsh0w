@@ -98,9 +98,7 @@ pub fn lap(f: &Field, ch: usize, out: &mut [f64], opts: LapOpts) {
     let (w, h) = (f.w, f.h);
     let p = ch * w * h;
     let periodic = f.wrap == Wrap::Periodic;
-    let cc = opts
-        .center
-        .unwrap_or_else(|| -(4.0 * opts.ortho + 4.0 * opts.diag));
+    let cc = opts.center.unwrap_or(-(4.0 * opts.ortho + 4.0 * opts.diag));
     for y in 0..h {
         let ym = if y == 0 {
             if periodic {
@@ -893,8 +891,8 @@ mod tests {
         let mut f = Field::new(w, 1, 1, Wrap::Periodic);
         let m = 1;
         let k = 2.0 * PI * m as f64 / w as f64;
-        for x in 0..w {
-            f.data[x] = (k * x as f64).sin();
+        for (x, slot) in f.data.iter_mut().enumerate() {
+            *slot = (k * x as f64).sin();
         }
         let d_dt = 0.01;
         let before = f.data[w / 4];
@@ -912,8 +910,8 @@ mod tests {
     fn gradient_is_central_difference() {
         let w = 4;
         let mut f = Field::new(w, 1, 1, Wrap::Wall);
-        for x in 0..w {
-            f.data[x] = x as f64;
+        for (x, slot) in f.data.iter_mut().enumerate() {
+            *slot = x as f64;
         }
         let mut g = vec![0.0; w * 2];
         gradient(&f, 0, &mut g);
@@ -939,8 +937,8 @@ mod tests {
     fn advect_moves_a_linear_field_exactly() {
         let w = 16;
         let mut f = Field::new(w, 1, 1, Wrap::Wall);
-        for x in 0..w {
-            f.data[x] = x as f64;
+        for (x, slot) in f.data.iter_mut().enumerate() {
+            *slot = x as f64;
         }
         let out = advect(&f, 0, Velocity::Uniform(1.0), Velocity::Uniform(0.0), 0.5);
         assert!((out[10] - 9.5).abs() < 1e-12);
@@ -999,11 +997,11 @@ mod tests {
             *v = 1.0;
         }
         wipe(&mut f, 0, Half::Left);
-        for x in 0..w {
+        for (x, &v) in f.data.iter().enumerate() {
             if x < w / 2 {
-                assert_eq!(f.data[x], 0.0);
+                assert_eq!(v, 0.0);
             } else {
-                assert_eq!(f.data[x], 1.0);
+                assert_eq!(v, 1.0);
             }
         }
     }

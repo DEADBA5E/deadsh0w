@@ -63,7 +63,7 @@ impl Frame {
 
     /// Fill the whole frame with one color.
     pub fn fill(&mut self, color: [u8; 4]) {
-        for px in self.pixels.chunks_exact_mut(4) {
+        for px in self.pixels.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&color);
         }
     }
@@ -207,10 +207,7 @@ mod tests {
         let mut f = Frame::new(Size::new(3, 2));
         assert_eq!(f.pixels.len(), 3 * 2 * 4);
         f.fill([0x0B, 0x0B, 0x0B, 0xFF]);
-        assert!(f
-            .pixels
-            .chunks_exact(4)
-            .all(|px| px == [0x0B, 0x0B, 0x0B, 0xFF]));
+        assert!(f.pixels.chunks(4).all(|px| px == [0x0B, 0x0B, 0x0B, 0xFF]));
     }
 
     #[test]
@@ -260,7 +257,7 @@ mod tests {
         let f = render(VizKind::Landscape, Size::new(1080, 1920), 1);
         let accent = [0x0A, 0x84, 0xFF, 0xFF];
         assert!(
-            f.pixels.chunks_exact(4).any(|px| px == accent),
+            f.pixels.chunks(4).any(|px| px == accent),
             "landscape drew no accent bars"
         );
     }
