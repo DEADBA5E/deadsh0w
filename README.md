@@ -8,16 +8,18 @@ cut + render editor: pick a reading, build a timeline of sections (viz + patch),
 render to mp4.
 
 **v0 is the offline renderer: a reading + a timeline → an mp4.** That is what
-ships and what the gate tests. The other screens are the target, not built yet.
+ships and what the gate tests. The other screens are the target; the show's
+auto-pilot service is built as `deadsh0w::show`.
 
 ## not yet
 
 - **ProDJLink** — the `sources` screen's deck view (tracks, waveforms, BPM, the
   beat clock), reading the players over the network.
-- **the live show** — the `show` screen's auto-pilot: a 60 fps frame on air,
-  following the deck and firing the queue on moments, never the clock.
+- **the show screen** — the `show` screen's 60 fps on-air loop. The auto-pilot
+  service behind it (`deadsh0w::show`) is built; the screen is not.
 - **the iOS hand** — the phone in the `show` screen: queue looks and take them on
-  air, shot/band/opacity hands, blackout, from the phone.
+  air, shot/band/opacity hands, blackout, from the phone. The hands are commands
+  on the show service; the phone is not yet.
 
 ## v0 — the Rust skeleton
 
@@ -54,10 +56,18 @@ v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
   screens) and its JSON API on `http://127.0.0.1:N`.
 
 The deck source lives in `deadsh0w::deck`: a `DeckWatcher` trait giving live
-state (track id, position, bpm, grid), with a fully-tested `Simulated` scripted
-deck (position advances, moments fire) and a best-effort `ProDJLink` that reads
-cdj10k's `follow` lines — tested against a recorded capture, since the real
-players are not on the VPN.
+state (track id, position, bpm, grid, track identity), with a fully-tested
+`Simulated` scripted deck (position advances, moments fire) and a best-effort
+`ProDJLink` that reads cdj10k's `follow` lines — tested against a recorded
+capture, since the real players are not on the VPN.
+
+The live show lives in `deadsh0w::show`: a `Show` service that tracks a
+`DeckWatcher`, matches the playing track to a `Set`, resolves the active cut (a
+reading + timeline), draws the frame on air, and fires queued cues when the
+deck crosses their moment anchors. It exposes a `ShowState` snapshot (on air,
+queue, matched, next, hands) and the commands — `queue`, `take_now`, and the
+hands (shot / band / opacity) — so a simulated deck drives the whole show end
+to end.
 
 ## the web app
 

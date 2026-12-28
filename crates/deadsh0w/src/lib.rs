@@ -7,6 +7,7 @@
 pub mod cli;
 pub mod deck;
 pub mod server;
+pub mod show;
 
 /// The binary's entry point: dispatch the process arguments to the CLI.
 ///
