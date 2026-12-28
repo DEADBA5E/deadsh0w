@@ -83,11 +83,14 @@ impl Kind {
 
 /// L1NK's `kindOf` (l1nk.go), byte for byte in intent.
 pub fn kind_of(device_type: u8, number: u8) -> Kind {
-    match () {
-        _ if device_type == 2 || device_type == 3 => Kind::Mixer,
-        _ if device_type == 4 || (0x11..=0x1f).contains(&number) => Kind::Computer,
-        _ if device_type == 1 && (1..=6).contains(&number) => Kind::Player,
-        _ => Kind::Unknown,
+    if device_type == 2 || device_type == 3 {
+        Kind::Mixer
+    } else if device_type == 4 || (0x11..=0x1f).contains(&number) {
+        Kind::Computer
+    } else if device_type == 1 && (1..=6).contains(&number) {
+        Kind::Player
+    } else {
+        Kind::Unknown
     }
 }
 

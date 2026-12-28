@@ -669,7 +669,7 @@ fn build_cos() -> [[f32; 8]; 8] {
 
 fn dct1d(src: &[f32; 8], cos: &[[f32; 8]; 8]) -> [f32; 8] {
     let mut out = [0.0f32; 8];
-    for k in 0..8 {
+    for (k, cell) in out.iter_mut().enumerate() {
         let mut sum = 0.0f32;
         for n in 0..8 {
             sum += src[n] * cos[n][k];
@@ -679,7 +679,7 @@ fn dct1d(src: &[f32; 8], cos: &[[f32; 8]; 8]) -> [f32; 8] {
         } else {
             1.0
         };
-        out[k] = 0.5 * c * sum;
+        *cell = 0.5 * c * sum;
     }
     out
 }
