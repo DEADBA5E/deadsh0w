@@ -17,6 +17,7 @@ use rend3r::{
 };
 
 use crate::readings::{readings, ReadingListing};
+use crate::theme;
 
 /// The viz choices the editor offers: the v0 core set, in catalog order.
 fn viz_choices() -> Vec<Viz> {
@@ -252,6 +253,9 @@ impl DeadshowApp {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            mark(ui, "CUT");
+            ui.separator();
+
             ui.label("reading");
             let selected_name = self.readings[self.reading_index].name.clone();
             egui::ComboBox::from_id_salt("reading")
@@ -286,10 +290,10 @@ impl DeadshowApp {
             ui.separator();
 
             let enabled = self.end > self.start && self.render_rx.is_none();
-            if ui
-                .add_enabled(enabled, egui::Button::new("render → mp4"))
-                .clicked()
-            {
+            let render_btn =
+                egui::Button::new(egui::RichText::new("render → mp4").color(theme::BLACK))
+                    .fill(theme::ACCENT);
+            if ui.add_enabled(enabled, render_btn).clicked() {
                 self.queue_render();
             }
         });
@@ -404,6 +408,32 @@ fn follow_name(kind: FollowKind) -> &'static str {
     }
 }
 
+/// The DEADSHOW wordmark: Orbitron, uppercase, letter-spaced, with the
+/// separator dot in the system accent — the mockup's `.mark` + `.x`.
+fn mark(ui: &mut egui::Ui, section: &str) {
+    let face = theme::mark_font(14.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("DEADSHOW")
+                .font(face.clone())
+                .color(theme::FG)
+                .extra_letter_spacing(4.0),
+        );
+        ui.label(
+            egui::RichText::new("·")
+                .font(face.clone())
+                .color(theme::ACCENT)
+                .extra_letter_spacing(4.0),
+        );
+        ui.label(
+            egui::RichText::new(section)
+                .font(face)
+                .color(theme::FG)
+                .extra_letter_spacing(4.0),
+        );
+    });
+}
+
 /// A rendered frame as an egui color image (straight RGBA8 → premultiplied).
 fn frame_image(frame: &Frame) -> egui::ColorImage {
     let pixels = frame
@@ -456,7 +486,10 @@ pub fn run() -> eframe::Result<()> {
     eframe::run_native(
         "deadsh0w",
         options,
-        Box::new(|_cc| Ok(Box::<DeadshowApp>::default())),
+        Box::new(|cc| {
+            theme::apply(&cc.egui_ctx);
+            Ok(Box::<DeadshowApp>::default())
+        }),
     )
 }
 
