@@ -6,7 +6,7 @@
     "mac"
   ],
   "queue": "default",
-  "host": "wing1",
+  "host": "laptop",
   "public": "public",
   "scripts": {
     "build": "",
