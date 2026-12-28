@@ -1,9 +1,12 @@
 //! The window: deadsh0w as a native app (winit + wgpu + egui, via eframe).
 //!
-//! The renderer draws live into the window — [`rend3r::draw`] over the active
-//! reading + timeline — while egui draws the cut + render controls: pick a
-//! reading, build the timeline (sections → viz + patch), and render the cut
-//! offline to an mp4 at 1:1 / 4:5 / 9:16 through [`rend3r::render_mp4`].
+//! The app opens on the sources screen — browse a cdb library (playlists →
+//! tracks), a rekordbox USB export, the deck, or the input — and picking a
+//! track hands its parsed `Reading` to the cut editor. The cut screen draws
+//! the renderer live into the window ([`rend3r::draw`] over the active
+//! reading + timeline) while egui draws the cut + render controls, and
+//! renders the cut offline to an mp4 at 1:1 / 4:5 / 9:16 through
+//! [`rend3r::render_mp4`].
 //!
 //! The app state and the cut/render logic are plain functions and fields, so
 //! the whole editor is testable without a window; only [`run`] opens one.
@@ -16,8 +19,28 @@ use rend3r::{
     Section, Shape, Size, Span, Timeline, Transition, TransitionKind, Viz,
 };
 
-use crate::readings::{readings, ReadingListing};
+use crate::deck::{DeckState, DeckWatcher};
+use crate::readings::ReadingListing;
+use crate::sources::{DeckSource, SourceTab, SourceTrack, Sources};
 use crate::theme;
+
+/// The app's two screens, in the mockup's order (render folds into cut; show
+/// is not yet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Sources,
+    Cut,
+}
+
+impl Screen {
+    /// The mark's section word.
+    fn word(self) -> &'static str {
+        match self {
+            Screen::Sources => "SOURCES",
+            Screen::Cut => "CUT",
+        }
+    }
+}
 
 /// The viz choices the editor offers: the v0 core set, in catalog order.
 fn viz_choices() -> Vec<Viz> {
@@ -77,6 +100,10 @@ fn default_sections() -> Vec<EditableSection> {
 
 /// The editor: a reading, a timeline of sections, and the export settings.
 pub struct DeadshowApp {
+    screen: Screen,
+    sources: Sources,
+    src_tab: SourceTab,
+    src_playlist: usize,
     readings: Vec<ReadingListing>,
     reading_index: usize,
     sections: Vec<EditableSection>,
@@ -96,7 +123,11 @@ impl Default for DeadshowApp {
         let sections = default_sections();
         let (start, end) = sections_span(&sections);
         DeadshowApp {
-            readings: readings(),
+            screen: Screen::Sources,
+            sources: Sources::empty(),
+            src_tab: SourceTab::Cdb,
+            src_playlist: 0,
+            readings: Vec::new(),
             reading_index: 0,
             sections,
             selected: 0,
@@ -113,9 +144,21 @@ impl Default for DeadshowApp {
 }
 
 impl DeadshowApp {
-    /// The active reading.
-    pub fn reading(&self) -> &Reading {
-        &self.readings[self.reading_index].reading
+    /// The active reading, `None` until a track is picked in sources.
+    pub fn reading(&self) -> Option<&Reading> {
+        self.readings.get(self.reading_index).map(|r| &r.reading)
+    }
+
+    /// Open a track into the cut editor (selecting it when it is already
+    /// open) and switch to the cut screen.
+    pub fn open_track(&mut self, listing: ReadingListing) {
+        if let Some(i) = self.readings.iter().position(|r| r.id == listing.id) {
+            self.reading_index = i;
+        } else {
+            self.readings.push(listing);
+            self.reading_index = self.readings.len() - 1;
+        }
+        self.screen = Screen::Cut;
     }
 
     /// The timeline built from the editor's sections, each as a `Look`.
@@ -156,14 +199,17 @@ impl DeadshowApp {
         }
     }
 
-    /// Draw the live frame at the current playback time.
+    /// Draw the live frame at the current playback time; a near-black frame
+    /// before a reading is loaded.
     pub fn draw_frame(&self) -> Frame {
-        draw(
-            self.t,
-            self.reading(),
-            &self.timeline(),
-            self.preview_size(),
-        )
+        match self.reading() {
+            Some(reading) => draw(self.t, reading, &self.timeline(), self.preview_size()),
+            None => {
+                let mut frame = Frame::new(self.preview_size());
+                frame.fill([0x0B, 0x0B, 0x0B, 0xFF]);
+                frame
+            }
+        }
     }
 
     /// The preview's pixel size: the export shape at a third, so the live
@@ -173,13 +219,20 @@ impl DeadshowApp {
         Size::new(s.width / 3, s.height / 3)
     }
 
-    /// Render the cut to mp4 bytes (the offline export path).
+    /// Render the cut to mp4 bytes (the offline export path); empty until a
+    /// reading is loaded.
     pub fn render_mp4_bytes(&self) -> Vec<u8> {
-        render_mp4(self.reading(), &self.timeline(), &self.spec())
+        match self.reading() {
+            Some(reading) => render_mp4(reading, &self.timeline(), &self.spec()),
+            None => Vec::new(),
+        }
     }
 
     /// Render the cut and write it to `path`; returns a summary line.
     pub fn render_to(&self, path: &Path) -> Result<String, String> {
+        if self.reading().is_none() {
+            return Err("no reading loaded — pick a track in sources".to_string());
+        }
         let mp4 = self.render_mp4_bytes();
         std::fs::write(path, &mp4).map_err(|e| e.to_string())?;
         Ok(format!("{} bytes → {}", mp4.len(), path.display()))
@@ -187,13 +240,15 @@ impl DeadshowApp {
 
     /// The default output path for the render button.
     pub fn output_path(&self) -> PathBuf {
-        let reading = &self.readings[self.reading_index];
-        let name = format!(
-            "deadshow-{}-{}-{}fps.mp4",
-            reading.id,
-            self.shape.name(),
-            self.fps
-        );
+        let name = match self.readings.get(self.reading_index) {
+            Some(reading) => format!(
+                "deadshow-{}-{}-{}fps.mp4",
+                reading.id,
+                self.shape.name(),
+                self.fps
+            ),
+            None => format!("deadshow-{}-{}fps.mp4", self.shape.name(), self.fps),
+        };
         std::env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(name)
@@ -221,7 +276,9 @@ impl DeadshowApp {
         if self.render_rx.is_some() {
             return; // a render is already running
         }
-        let reading = self.reading().clone();
+        let Some(reading) = self.reading().cloned() else {
+            return;
+        };
         let timeline = self.timeline();
         let spec = self.spec();
         let path = self.output_path();
@@ -251,20 +308,62 @@ impl DeadshowApp {
         }
     }
 
+    fn switcher_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            mark(ui, self.screen.word());
+            ui.separator();
+            ui.selectable_value(&mut self.screen, Screen::Sources, "sources");
+            ui.selectable_value(&mut self.screen, Screen::Cut, "cut");
+        });
+    }
+
+    fn sources_screen(&mut self, ui: &mut egui::Ui) {
+        let mut tab = self.src_tab;
+        ui.horizontal(|ui| {
+            for t in SourceTab::ALL {
+                if ui.selectable_label(tab == t, t.name()).clicked() {
+                    tab = t;
+                }
+            }
+        });
+        self.src_tab = tab;
+        ui.separator();
+
+        let mut picked = None;
+        let mut playlist = self.src_playlist;
+        match self.src_tab {
+            SourceTab::Cdb => picked = cdb_tab(ui, &self.sources, &mut playlist),
+            SourceTab::Usb => picked = usb_tab(ui, &self.sources),
+            SourceTab::Deck => deck_tab(ui, &self.sources.deck),
+            SourceTab::Input => input_tab(ui),
+        }
+        self.src_playlist = playlist;
+        if let Some(listing) = picked {
+            self.open_track(listing);
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             mark(ui, "CUT");
             ui.separator();
 
             ui.label("reading");
-            let selected_name = self.readings[self.reading_index].name.clone();
-            egui::ComboBox::from_id_salt("reading")
-                .selected_text(selected_name)
-                .show_ui(ui, |ui| {
-                    for (i, r) in self.readings.iter().enumerate() {
-                        ui.selectable_value(&mut self.reading_index, i, &r.name);
-                    }
-                });
+            if self.readings.is_empty() {
+                ui.colored_label(theme::DIM, "none — pick a track in sources");
+            } else {
+                let selected_name = self.readings[self.reading_index].name.clone();
+                egui::ComboBox::from_id_salt("reading")
+                    .selected_text(selected_name)
+                    .show_ui(ui, |ui| {
+                        for (i, r) in self.readings.iter().enumerate() {
+                            ui.selectable_value(&mut self.reading_index, i, &r.name);
+                        }
+                    });
+            }
+            if ui.button("sources").clicked() {
+                self.screen = Screen::Sources;
+            }
 
             ui.separator();
 
@@ -289,7 +388,8 @@ impl DeadshowApp {
 
             ui.separator();
 
-            let enabled = self.end > self.start && self.render_rx.is_none();
+            let enabled =
+                self.end > self.start && self.render_rx.is_none() && self.reading().is_some();
             let render_btn =
                 egui::Button::new(egui::RichText::new("render → mp4").color(theme::BLACK))
                     .fill(theme::ACCENT);
@@ -368,6 +468,213 @@ impl DeadshowApp {
             ui.label(message);
         }
     }
+}
+
+/// The cdb tab: playlists on the left, the selected playlist's tracks on the
+/// right. Clicking a track returns the listing to open in the cut editor.
+fn cdb_tab(
+    ui: &mut egui::Ui,
+    sources: &Sources,
+    playlist_index: &mut usize,
+) -> Option<ReadingListing> {
+    let Some(lib) = &sources.cdb else {
+        ui.colored_label(
+            theme::DIM,
+            "no cdb library — set DEADSH0W_CDB or put main.cdb in ~/Music",
+        );
+        return None;
+    };
+
+    if lib.playlists.is_empty() {
+        ui.colored_label(theme::DIM, "this library has no playlists");
+        return None;
+    }
+    *playlist_index = (*playlist_index).min(lib.playlists.len() - 1);
+
+    let mut picked = None;
+    ui.columns(2, |cols| {
+        egui::ScrollArea::vertical().show(&mut cols[0], |ui| {
+            ui.label(
+                egui::RichText::new("PLAYLISTS")
+                    .size(10.0)
+                    .color(theme::DIM2),
+            );
+            for (i, playlist) in lib.playlists.iter().enumerate() {
+                if ui
+                    .selectable_label(*playlist_index == i, &playlist.name)
+                    .clicked()
+                {
+                    *playlist_index = i;
+                }
+            }
+        });
+
+        egui::ScrollArea::vertical().show(&mut cols[1], |ui| {
+            let playlist = &lib.playlists[*playlist_index];
+            match lib.tracks(&playlist.uuid) {
+                Ok(tracks) => {
+                    for track in &tracks {
+                        if track_row(ui, track).clicked() {
+                            picked = lib.reading(&track.id).ok().flatten().map(|reading| {
+                                ReadingListing {
+                                    id: track.id.clone(),
+                                    name: track.title.clone(),
+                                    bpm: track.bpm,
+                                    reading,
+                                }
+                            });
+                        }
+                    }
+                    if tracks.is_empty() {
+                        ui.colored_label(theme::DIM, "this playlist is empty");
+                    }
+                }
+                Err(e) => {
+                    ui.colored_label(theme::RED, format!("could not read playlist: {e}"));
+                }
+            }
+        });
+    });
+    picked
+}
+
+/// The USB tab: the export's tracks, in `rekordbox.xml` order.
+fn usb_tab(ui: &mut egui::Ui, sources: &Sources) -> Option<ReadingListing> {
+    let Some(lib) = &sources.usb else {
+        ui.colored_label(
+            theme::DIM,
+            "no rekordbox USB — set DEADSH0W_USB to a PIONEER export, or plug in a stick",
+        );
+        return None;
+    };
+
+    let mut picked = None;
+    let tracks = lib.tracks();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        ui.label(
+            egui::RichText::new("STICK · PIONEER")
+                .size(10.0)
+                .color(theme::DIM2),
+        );
+        for (i, track) in tracks.iter().enumerate() {
+            if track_row(ui, track).clicked() {
+                if let Some(reading) = lib.reading(i) {
+                    picked = Some(ReadingListing {
+                        id: track.id.clone(),
+                        name: track.title.clone(),
+                        bpm: track.bpm,
+                        reading,
+                    });
+                }
+            }
+        }
+    });
+    picked
+}
+
+/// One track row in the library browser: title, artist · length, tempo · key,
+/// and the mockup's "open in cut →".
+fn track_row(ui: &mut egui::Ui, track: &SourceTrack) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(&track.title).color(theme::FG).strong());
+        ui.label(
+            egui::RichText::new(format!("{} · {}", track.artist, track.duration_label()))
+                .color(theme::DIM),
+        );
+        ui.label(
+            egui::RichText::new(format!("{:.0} · {}", track.bpm, track.key))
+                .monospace()
+                .color(theme::DIM),
+        );
+        ui.colored_label(theme::ACCENT, "open in cut →");
+    })
+    .response
+}
+
+/// The ProDJLink tab: the decks, read off the wire. The live listener is not
+/// wired in yet, so every deck reads empty until one feeds it packets.
+fn deck_tab(ui: &mut egui::Ui, deck: &DeckSource) {
+    ui.colored_label(
+        theme::DIM2,
+        "ProDJLink · the players, read live off the wire",
+    );
+    ui.add_space(8.0);
+    let state = deck.link.state();
+    deck_row(ui, 1, Some(&state));
+    for number in 2..=4u8 {
+        deck_row(ui, number, None);
+    }
+    ui.add_space(8.0);
+    ui.colored_label(theme::DIM2, "no listener wired yet — the decks read empty");
+}
+
+/// One deck row: its number (red when a track is loaded), title, and position.
+fn deck_row(ui: &mut egui::Ui, number: u8, state: Option<&DeckState>) {
+    ui.horizontal(|ui| {
+        let live = state.is_some_and(|s| s.track_id.is_some());
+        ui.label(
+            egui::RichText::new(format!("DECK {number}"))
+                .monospace()
+                .strong()
+                .color(if live { theme::RED } else { theme::DIM2 }),
+        );
+        match state.and_then(|s| s.track.as_ref()) {
+            Some(track) => {
+                ui.label(egui::RichText::new(&track.title).color(theme::FG));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} · {}",
+                        track.key,
+                        format_position(state.map_or(0.0, |s| s.position))
+                    ))
+                    .monospace()
+                    .color(theme::DIM),
+                );
+            }
+            None => {
+                ui.label(egui::RichText::new("empty").color(theme::DIM2));
+            }
+        }
+    });
+}
+
+/// The input tab: the room meter (mic / line-in). Not wired yet — nothing to
+/// open in cut.
+fn input_tab(ui: &mut egui::Ui) {
+    ui.colored_label(theme::DIM2, "input · the mic / line-in");
+    ui.add_space(8.0);
+    meter_band(ui, "LOW", 0.0);
+    meter_band(ui, "MID", 0.0);
+    meter_band(ui, "HIGH", 0.0);
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new("beat · — bpm · 4/4 · line-in")
+            .monospace()
+            .color(theme::DIM),
+    );
+    ui.add_space(8.0);
+    ui.colored_label(theme::DIM2, "the room meter is not wired yet");
+}
+
+/// One input meter band: a label and a level bar.
+fn meter_band(ui: &mut egui::Ui, label: &str, value: f32) {
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [48.0, 0.0],
+            egui::Label::new(egui::RichText::new(label).size(10.0).color(theme::DIM2)),
+        );
+        ui.add(
+            egui::ProgressBar::new(value.clamp(0.0, 1.0))
+                .fill(theme::ACCENT)
+                .desired_width(ui.available_width()),
+        );
+    });
+}
+
+/// A position in seconds as the mockup's `m:ss`.
+fn format_position(secs: f32) -> String {
+    let secs = secs.max(0.0) as u32;
+    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 /// The span a list of sections covers (start of the first, end of the last).
@@ -452,24 +759,33 @@ impl eframe::App for DeadshowApp {
         self.t = ctx.input(|i| i.time) as f32;
         self.poll_render();
 
-        // Draw the live frame and load it as a texture.
-        let image = frame_image(&self.draw_frame());
-        let texture = ctx.load_texture("live-frame", image, egui::TextureOptions::LINEAR);
-        self.texture = Some(texture.clone());
+        egui::TopBottomPanel::top("switcher").show(ctx, |ui| self.switcher_bar(ui));
 
-        egui::TopBottomPanel::top("controls").show(ctx, |ui| self.top_bar(ui));
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_line(ui));
-        egui::TopBottomPanel::bottom("timeline").show(ctx, |ui| self.timeline_bar(ui));
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if let Some(tex) = &self.texture {
-                let avail = ui.available_size();
-                let tex_size = tex.size_vec2();
-                let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y).min(1.0);
-                ui.centered_and_justified(|ui| {
-                    ui.add(egui::Image::new(tex).fit_to_exact_size(tex_size * scale));
+        match self.screen {
+            Screen::Sources => {
+                egui::CentralPanel::default().show(ctx, |ui| self.sources_screen(ui));
+            }
+            Screen::Cut => {
+                // Draw the live frame and load it as a texture.
+                let image = frame_image(&self.draw_frame());
+                let texture = ctx.load_texture("live-frame", image, egui::TextureOptions::LINEAR);
+                self.texture = Some(texture.clone());
+
+                egui::TopBottomPanel::top("controls").show(ctx, |ui| self.top_bar(ui));
+                egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_line(ui));
+                egui::TopBottomPanel::bottom("timeline").show(ctx, |ui| self.timeline_bar(ui));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(tex) = &self.texture {
+                        let avail = ui.available_size();
+                        let tex_size = tex.size_vec2();
+                        let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y).min(1.0);
+                        ui.centered_and_justified(|ui| {
+                            ui.add(egui::Image::new(tex).fit_to_exact_size(tex_size * scale));
+                        });
+                    }
                 });
             }
-        });
+        }
 
         // The live frame changes every tick; keep the window repainting.
         ctx.request_repaint();
@@ -488,7 +804,11 @@ pub fn run() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
-            Ok(Box::<DeadshowApp>::default())
+            let app = DeadshowApp {
+                sources: Sources::discover(),
+                ..Default::default()
+            };
+            Ok(Box::new(app))
         }),
     )
 }
@@ -496,6 +816,36 @@ pub fn run() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An app with the mockup's first synthetic fixture opened in the cut
+    /// editor (the synthetic readings are test fixtures, never the app's
+    /// source, so they only enter the editor here).
+    fn app_with_reading() -> DeadshowApp {
+        let mut app = DeadshowApp::default();
+        app.open_track(crate::readings::synthetic_readings()[0].clone());
+        app
+    }
+
+    #[test]
+    fn default_opens_on_sources_with_no_reading() {
+        let app = DeadshowApp::default();
+        assert_eq!(app.screen, Screen::Sources);
+        assert!(app.reading().is_none());
+        assert!(app.render_mp4_bytes().is_empty());
+    }
+
+    #[test]
+    fn open_track_loads_the_reading_into_the_cut_editor() {
+        let mut app = DeadshowApp::default();
+        let listing = crate::readings::synthetic_readings()[0].clone();
+        app.open_track(listing.clone());
+        assert_eq!(app.screen, Screen::Cut);
+        assert_eq!(app.reading().unwrap(), &listing.reading);
+        // Opening the same track again selects it, not a duplicate.
+        app.open_track(listing);
+        assert_eq!(app.readings.len(), 1);
+        assert_eq!(app.reading_index, 0);
+    }
 
     #[test]
     fn default_sections_cover_the_core_vizzes() {
@@ -539,21 +889,30 @@ mod tests {
 
     #[test]
     fn draw_frame_draws_the_live_frame() {
-        let app = DeadshowApp::default();
+        let app = app_with_reading();
         let frame = app.draw_frame();
         assert_eq!(frame.size, app.preview_size());
         assert!(frame.pixels.iter().any(|&p| p != 0));
     }
 
     #[test]
+    fn draw_frame_is_near_black_before_a_reading() {
+        let app = DeadshowApp::default();
+        let frame = app.draw_frame();
+        assert_eq!(frame.size, app.preview_size());
+        assert!(frame
+            .pixels
+            .chunks_exact(4)
+            .all(|px| px[..3] == [0x0B, 0x0B, 0x0B]));
+    }
+
+    #[test]
     fn render_mp4_bytes_produces_a_playable_file() {
         // A one-frame cut keeps the test quick.
-        let app = DeadshowApp {
-            start: 0.0,
-            end: 1.0 / 24.0,
-            fps: 24,
-            ..Default::default()
-        };
+        let mut app = app_with_reading();
+        app.start = 0.0;
+        app.end = 1.0 / 24.0;
+        app.fps = 24;
         let mp4 = app.render_mp4_bytes();
         assert_eq!(&mp4[4..8], b"ftyp");
         assert!(!mp4.is_empty());
@@ -561,12 +920,10 @@ mod tests {
 
     #[test]
     fn render_to_writes_a_file() {
-        let app = DeadshowApp {
-            start: 0.0,
-            end: 1.0 / 24.0,
-            fps: 24,
-            ..Default::default()
-        };
+        let mut app = app_with_reading();
+        app.start = 0.0;
+        app.end = 1.0 / 24.0;
+        app.fps = 24;
         let dir = std::env::temp_dir().join(format!("deadsh0w-app-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("cut.mp4");
@@ -575,6 +932,13 @@ mod tests {
         let bytes = std::fs::read(&out).unwrap();
         assert_eq!(&bytes[4..8], b"ftyp");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_to_errors_without_a_reading() {
+        let app = DeadshowApp::default();
+        let out = std::env::temp_dir().join(format!("deadsh0w-none-{}", std::process::id()));
+        assert!(app.render_to(&out).is_err());
     }
 
     #[test]
@@ -608,7 +972,7 @@ mod tests {
 
     #[test]
     fn output_path_names_the_reading_shape_and_fps() {
-        let app = DeadshowApp::default();
+        let app = app_with_reading();
         let path = app.output_path();
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         assert!(name.contains("boogie"), "{name}");

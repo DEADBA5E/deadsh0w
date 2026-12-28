@@ -14,6 +14,7 @@ pub mod prodjlink;
 pub mod readings;
 pub mod rekordbox;
 pub mod show;
+pub mod sources;
 pub mod theme;
 
 /// The binary's entry point: a bare `deadsh0w` opens the window; a subcommand

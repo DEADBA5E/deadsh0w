@@ -3,7 +3,9 @@
 deadsh0w (DEADSHOW): the deadguild renderer — one renderer, two renders (the live show, the insta export).
 
 The UI mockup at `public/mockups.html` describes the app: sources → cut → render · show.
-The window is the cut + render editor: pick a reading, build a timeline of
+The window opens on the sources screen — browse a cdb library (playlists →
+tracks), a rekordbox USB export, the deck, or the input — and picking a track
+loads its parsed reading into the cut editor, where you build a timeline of
 sections (viz + patch), watch the renderer draw live, and render offline to mp4.
 
 **v0 is the native window + the offline renderer: a reading + a timeline → an
@@ -12,10 +14,10 @@ target; the show's auto-pilot service is built as `deadsh0w::show`.
 
 ## not yet
 
-- **the sources screen's deck view** — tracks, waveforms, BPM and the beat
-  clock on screen, reading the players live over the network. The ProDJLink
-  packet client is ported (`deadsh0w::prodjlink` reads a deck's state from
-  the wire or a recorded capture); the live listener and the screen are not.
+- **the sources screen's live deck feed** — the deck view is drawn, but it
+  reads empty: the live listener that feeds a `ProDJLink` watcher from the
+  network is not wired yet. The packet client is ported (`deadsh0w::prodjlink`
+  reads a deck's state from the wire or a recorded capture).
 - **the show screen** — the `show` screen's 60 fps on-air loop. The auto-pilot
   service behind it (`deadsh0w::show`) is built; the screen is not.
 - **the iOS hand** — built (see below): the phone remote for the show service.
@@ -53,7 +55,10 @@ v0 is a Cargo workspace with two crates:
   into the window (`rend3r::draw`), and egui draws the cut + render controls —
   pick a reading, build the timeline (sections → viz + patch), and render the
   cut offline to mp4 at 1:1 / 4:5 / 9:16. The editor lives in `deadsh0w::app`
-  (testable without a window) and the readings in `deadsh0w::readings`.
+  (testable without a window), the sources browser in `deadsh0w::sources` (a
+  cdb library via `deadsh0w::cdb`, a rekordbox USB via `deadsh0w::rekordbox`,
+  the deck via `deadsh0w::deck`), and the editor-facing `ReadingListing` in
+  `deadsh0w::readings` (whose synthetic tracks are test fixtures only).
   `deadsh0w render OUT.mp4 [--shape 1:1|4:5|9:16] [--fps 24|30|60] [--start S]
   [--end E]` renders the same cut headlessly to a playable mp4; a bare viz name
   renders one default frame through `rend3r`.
@@ -78,15 +83,22 @@ to end.
 
 ## the window
 
-`deadsh0w` opens one window with two halves:
+`deadsh0w` opens one window with two screens:
 
-- **the frame** — `rend3r::draw(t, reading, timeline, size)` drawn live, every
-  frame, into the central panel at the export shape's aspect.
-- **the cut + render controls** — a reading picker (the mockup's four tracks),
-  the timeline (a list of sections; each a viz + patch + follow + span, add and
-  remove), the export shape (1:1 / 4:5 / 9:16), the fps, and the render range.
-  `render → mp4` runs the offline export on a background thread and writes an
-  mp4 to the working directory.
+- **sources** — the mockup's four tabs. `cdb` browses a library's playlists and
+  tracks, `USB` browses a mounted rekordbox export, and `ProDJLink` and `input`
+  show the deck and the room meter (both read empty until their live feeds are
+  wired). Picking a track loads its parsed reading and switches to cut.
+- **cut** — `rend3r::draw(t, reading, timeline, size)` drawn live into the
+  central panel at the export shape's aspect, plus the reading picker (the
+  tracks opened from sources), the timeline (a list of sections; each a viz +
+  patch + follow + span, add and remove), the export shape (1:1 / 4:5 / 9:16),
+  the fps, and the render range. `render → mp4` runs the offline export on a
+  background thread and writes an mp4 to the working directory.
+
+The sources the app browses are discovered at startup: the cdb library from
+`DEADSH0W_CDB` (else `~/Music/main.cdb`) and the rekordbox USB from
+`DEADSH0W_USB` (else the first `PIONEER/rekordbox.xml` on a mounted volume).
 
 ## the iOS hand
 

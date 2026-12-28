@@ -1,9 +1,10 @@
-//! The readings the editor can cut from: the mockup's four tracks, each with
-//! a deterministic synthetic analysis (no wall clock, no files).
+//! The editor's [`ReadingListing`] and the synthetic readings used as test
+//! fixtures.
 //!
-//! These are the same four tracks the mockup lists — Boogie, Somebody To Love,
-//! Midnight City, Windowlicker — each with a small LCG-seeded energy series, a
-//! beat grid, and the drop/build/breakdown/phrase moments the renderer follows.
+//! The app's readings come from the real sources in [`crate::sources`] — a cdb
+//! library, a rekordbox USB, the deck — each handing back its own parsed
+//! `Reading`. The four synthetic tracks here are the mockup's demo tracks and
+//! stay as test fixtures only, never the app's source.
 
 use rend3r::{BeatGrid, Energy, HotCue, Moment, MomentKind, Reading};
 
@@ -16,8 +17,10 @@ pub struct ReadingListing {
     pub reading: Reading,
 }
 
-/// The readings the editor can cut from: the mockup's four tracks.
-pub fn readings() -> Vec<ReadingListing> {
+/// The mockup's four synthetic tracks, as test fixtures: deterministic
+/// analyses with no files and no wall clock. The editor never sources its
+/// readings from these.
+pub fn synthetic_readings() -> Vec<ReadingListing> {
     vec![
         synthetic_reading("boogie", "Boogie — csquared", 126.0, 1),
         synthetic_reading("queen", "Somebody To Love", 124.0, 2),
@@ -138,8 +141,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn readings_are_the_mockups_four_tracks() {
-        let rs = readings();
+    fn synthetic_readings_are_the_mockups_four_tracks() {
+        let rs = synthetic_readings();
         assert_eq!(rs.len(), 4);
         assert_eq!(rs[0].name, "Boogie — csquared");
         assert_eq!(rs[1].name, "Somebody To Love");
@@ -148,8 +151,8 @@ mod tests {
     }
 
     #[test]
-    fn every_reading_has_energy_moments_and_a_beat_grid() {
-        for r in readings() {
+    fn every_synthetic_reading_has_energy_moments_and_a_beat_grid() {
+        for r in synthetic_readings() {
             assert_eq!(r.reading.energy.hz, 20.0);
             assert_eq!(r.reading.energy.low.len(), r.reading.energy.mid.len());
             assert!(!r.reading.energy.low.is_empty());
@@ -160,9 +163,9 @@ mod tests {
     }
 
     #[test]
-    fn readings_are_deterministic() {
-        let a = readings();
-        let b = readings();
+    fn synthetic_readings_are_deterministic() {
+        let a = synthetic_readings();
+        let b = synthetic_readings();
         assert_eq!(a, b);
     }
 }
