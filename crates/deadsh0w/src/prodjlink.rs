@@ -425,7 +425,7 @@ struct Hex4<'a>(&'a [u8; 6]);
 impl std::fmt::LowerHex for Hex4<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for b in self.0 {
-            write!(f, "{:02x}", b)?;
+            write!(f, "{b:02x}")?;
         }
         Ok(())
     }
