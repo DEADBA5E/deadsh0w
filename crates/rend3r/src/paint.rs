@@ -135,6 +135,37 @@ fn hue2rgb(p: f32, q: f32, t: f32) -> f32 {
     }
 }
 
+/// Blit a `gw`×`gh` grid of packed RGBA cells (r in the low byte, as
+/// [`crate::field::paint_liquid`] packs them) into the frame, scaled to cover
+/// it (centred, side = max(w, h)); the bars outside the square stay `bg`.
+pub(crate) fn blit_cells(frame: &mut Frame, cells: &[u32], gw: usize, gh: usize, bg: [u8; 4]) {
+    let w = frame.size.width as usize;
+    let h = frame.size.height as usize;
+    let side = w.max(h);
+    let ox = (w as f32 - side as f32) / 2.0;
+    let oy = (h as f32 - side as f32) / 2.0;
+    for y in 0..h {
+        for x in 0..w {
+            let fx = x as f32 - ox;
+            let fy = y as f32 - oy;
+            if fx < 0.0 || fy < 0.0 || fx >= side as f32 || fy >= side as f32 {
+                frame.set_pixel(x as u32, y as u32, bg);
+                continue;
+            }
+            let cx = (((fx / side as f32) * gw as f32) as usize).min(gw - 1);
+            let cy = (((fy / side as f32) * gh as f32) as usize).min(gh - 1);
+            let p = cells[cy * gw + cx];
+            let color = [
+                (p & 0xFF) as u8,
+                ((p >> 8) & 0xFF) as u8,
+                ((p >> 16) & 0xFF) as u8,
+                0xFF,
+            ];
+            frame.set_pixel(x as u32, y as u32, color);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

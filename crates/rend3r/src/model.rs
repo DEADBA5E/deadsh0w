@@ -151,18 +151,40 @@ pub enum TransitionKind {
     Crossfade,
 }
 
-/// A viz's contract: its name, knobs, lanes, choices, and patch bank.
+/// A viz's contract: its name, knobs, follow kinds, choices, and patch bank.
 ///
 /// "A viz is a synth, a patch is a preset": a viz declares the params a patch
-/// can set, the lanes it can follow, the discrete choices, and the presets
-/// already made for it.
+/// can set, the follow kinds it can ride, the discrete choices, and the
+/// presets already made for it. The follow kinds are the declaration of what
+/// the viz follows: a generative viz lists the energy bands **and** the
+/// moments, a band viz lists only the energy bands, and a media viz lists
+/// nothing (its picture is the media, not the reading).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Viz {
     pub name: String,
     pub params: Vec<Param>,
-    pub lanes: Vec<Lane>,
+    /// The follow kinds this viz declares it can follow: [`FollowKind::Low`],
+    /// [`FollowKind::Mid`], [`FollowKind::High`], and — for the generative
+    /// vizzes — [`FollowKind::Moments`]. Empty for media vizzes.
+    pub follow: Vec<FollowKind>,
     pub choices: Vec<Choice>,
     pub patches: Vec<Patch>,
+}
+
+impl Viz {
+    /// Whether the viz follows the track's moments (drop, build, breakdown,
+    /// phrase), not only the energy bands. This is what the editor shows as
+    /// "supports moments".
+    pub fn supports_moments(&self) -> bool {
+        self.follow.contains(&FollowKind::Moments)
+    }
+
+    /// Whether the viz follows any energy band (low, mid, high).
+    pub fn supports_bands(&self) -> bool {
+        self.follow
+            .iter()
+            .any(|k| matches!(k, FollowKind::Low | FollowKind::Mid | FollowKind::High))
+    }
 }
 
 /// A continuous param: a keyed knob with a range and a default.
@@ -172,12 +194,6 @@ pub struct Param {
     pub min: f32,
     pub max: f32,
     pub default: f32,
-}
-
-/// A lane the viz can follow (low, mid, high, moments).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Lane {
-    pub name: String,
 }
 
 /// A discrete choice: a keyed selector with options and a default.
@@ -200,16 +216,16 @@ pub struct Patch {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VizDescription {
     pub params: Vec<Param>,
-    pub lanes: Vec<Lane>,
+    pub follow: Vec<FollowKind>,
     pub choices: Vec<Choice>,
     pub patches: Vec<Patch>,
 }
 
-/// A viz's contract: `{ params, lanes, choices, patches }`.
+/// A viz's contract: `{ params, follow, choices, patches }`.
 pub fn describe(viz: &Viz) -> VizDescription {
     VizDescription {
         params: viz.params.clone(),
-        lanes: viz.lanes.clone(),
+        follow: viz.follow.clone(),
         choices: viz.choices.clone(),
         patches: viz.patches.clone(),
     }
@@ -363,19 +379,11 @@ mod tests {
                 max: 1.0,
                 default: 0.5,
             }],
-            lanes: vec![
-                Lane {
-                    name: "low".to_string(),
-                },
-                Lane {
-                    name: "mid".to_string(),
-                },
-                Lane {
-                    name: "high".to_string(),
-                },
-                Lane {
-                    name: "moments".to_string(),
-                },
+            follow: vec![
+                FollowKind::Low,
+                FollowKind::Mid,
+                FollowKind::High,
+                FollowKind::Moments,
             ],
             choices: vec![Choice {
                 key: "shape".to_string(),
@@ -552,9 +560,32 @@ mod tests {
         let viz = sample_viz();
         let desc = describe(&viz);
         assert_eq!(desc.params, viz.params);
-        assert_eq!(desc.lanes, viz.lanes);
+        assert_eq!(desc.follow, viz.follow);
         assert_eq!(desc.choices, viz.choices);
         assert_eq!(desc.patches, viz.patches);
+    }
+
+    #[test]
+    fn viz_declares_its_follow_kinds() {
+        let viz = sample_viz();
+        assert!(viz.supports_moments());
+        assert!(viz.supports_bands());
+
+        // A band-only viz follows the energy bands, never the moments.
+        let bands_only = Viz {
+            follow: vec![FollowKind::Low, FollowKind::Mid, FollowKind::High],
+            ..viz.clone()
+        };
+        assert!(bands_only.supports_bands());
+        assert!(!bands_only.supports_moments());
+
+        // A media viz follows nothing.
+        let media = Viz {
+            follow: vec![],
+            ..viz
+        };
+        assert!(!media.supports_bands());
+        assert!(!media.supports_moments());
     }
 
     #[test]

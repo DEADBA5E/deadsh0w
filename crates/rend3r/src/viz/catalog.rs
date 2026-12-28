@@ -1,21 +1,22 @@
-//! The v0 viz catalog: the renderer's viz set as [`Viz`] contracts.
+//! The viz catalog: the renderer's viz set as [`Viz`] contracts.
 //!
 //! "A viz is a synth, a patch is a preset." Each viz declares the params a
-//! patch can set, the lanes it can follow, the discrete choices, and the
+//! patch can set, the follow kinds it can ride, the discrete choices, and the
 //! patches already made for it. `find` returns a viz's contract by name; the
-//! editor's viz + patch pickers read exactly this.
+//! editor's viz + patch pickers read exactly this, and the follow kinds are
+//! what the editor shows as "supports moments" (a generative viz) versus
+//! energy bands only versus nothing (media).
 
-use std::collections::BTreeMap;
+use crate::model::{Choice, FollowKind, Param, Patch, Viz};
 
-use crate::model::{Choice, Lane, Param, Patch, Viz};
-
-fn lanes() -> Vec<Lane> {
-    ["low", "mid", "high", "moments"]
-        .into_iter()
-        .map(|name| Lane {
-            name: name.to_string(),
-        })
-        .collect()
+/// The follow kinds of a generative viz: the energy bands and the moments.
+fn follow_all() -> Vec<FollowKind> {
+    vec![
+        FollowKind::Low,
+        FollowKind::Mid,
+        FollowKind::High,
+        FollowKind::Moments,
+    ]
 }
 
 fn shape_choice() -> Choice {
@@ -41,11 +42,12 @@ fn patch(name: &str, values: &[(&str, f32)]) -> Patch {
         values: values
             .iter()
             .map(|(k, v)| (k.to_string(), *v))
-            .collect::<BTreeMap<_, _>>(),
+            .collect::<std::collections::BTreeMap<_, _>>(),
     }
 }
 
-/// The v0 core viz set: `loom`, `sand`, and `wave`, with their contracts.
+/// The viz set: the core looks, the liquid family (the kit's `field` math),
+/// and the media types. Every entry declares its follow kinds.
 pub fn catalog() -> Vec<Viz> {
     vec![
         Viz {
@@ -56,7 +58,7 @@ pub fn catalog() -> Vec<Viz> {
                 param("tension", 0.0, 1.0, 0.5),
                 param("hue_drift", 0.0, 1.0, 0.5),
             ],
-            lanes: lanes(),
+            follow: follow_all(),
             choices: vec![shape_choice()],
             patches: vec![
                 patch("the look", &[("density", 0.75)]),
@@ -70,7 +72,7 @@ pub fn catalog() -> Vec<Viz> {
                 param("rate", 0.0, 4.0, 1.0),
                 param("lookahead", 0.0, 2.0, 0.5),
             ],
-            lanes: lanes(),
+            follow: follow_all(),
             choices: vec![shape_choice()],
             patches: vec![
                 patch("drift", &[("rate", 1.0), ("lookahead", 0.5)]),
@@ -84,12 +86,95 @@ pub fn catalog() -> Vec<Viz> {
                 param("bars", 1.0, 128.0, 64.0),
                 param("span", 0.1, 8.0, 2.0),
             ],
-            lanes: lanes(),
+            follow: follow_all(),
             choices: vec![shape_choice()],
             patches: vec![
                 patch("gate", &[("bars", 96.0), ("span", 1.5)]),
                 patch("wide", &[("bars", 48.0), ("span", 3.0)]),
                 patch("pulse", &[("bars", 64.0), ("span", 0.8)]),
+            ],
+        },
+        // The liquid family: real equations stepped on the kit's field grid.
+        Viz {
+            name: "turing".to_string(),
+            params: vec![
+                param("feed", 0.02, 0.07, 0.035),
+                param("kill", 0.05, 0.072, 0.065),
+                param("growth", 0.0, 0.02, 0.006),
+                param("jitter", 0.0, 0.02, 0.004),
+                param("contrast", 0.5, 3.0, 1.5),
+                param("relief", 0.5, 6.0, 2.5),
+            ],
+            follow: follow_all(),
+            choices: vec![shape_choice()],
+            patches: vec![
+                patch("mitosis", &[("feed", 0.0367), ("kill", 0.0649)]),
+                patch("coral", &[("feed", 0.0545), ("kill", 0.062)]),
+                patch("maze", &[("feed", 0.029), ("kill", 0.057)]),
+                patch("worms", &[("feed", 0.058), ("kill", 0.065)]),
+                patch("holes", &[("feed", 0.039), ("kill", 0.058)]),
+                patch("chaos", &[("feed", 0.03), ("kill", 0.062)]),
+            ],
+        },
+        Viz {
+            name: "bz".to_string(),
+            params: vec![
+                param("excite", 0.65, 0.9, 0.75),
+                param("refract", 0.006, 0.04, 0.01),
+                param("sharp", 0.02, 0.06, 0.02),
+                param("contrast", 0.5, 3.0, 1.6),
+                param("relief", 0.5, 6.0, 2.5),
+            ],
+            follow: follow_all(),
+            choices: vec![shape_choice()],
+            patches: vec![
+                patch(
+                    "targets",
+                    &[("excite", 0.7), ("refract", 0.03), ("sharp", 0.05)],
+                ),
+                patch(
+                    "spiral",
+                    &[("excite", 0.78), ("refract", 0.009), ("sharp", 0.02)],
+                ),
+                patch(
+                    "pairs",
+                    &[("excite", 0.75), ("refract", 0.012), ("sharp", 0.02)],
+                ),
+                patch(
+                    "turbulence",
+                    &[
+                        ("excite", 0.82),
+                        ("refract", 0.007),
+                        ("sharp", 0.02),
+                        ("contrast", 2.0),
+                    ],
+                ),
+                patch(
+                    "slow",
+                    &[("excite", 0.72), ("refract", 0.02), ("sharp", 0.055)],
+                ),
+            ],
+        },
+        // Media: the picture is the media, not the reading, so it follows
+        // nothing (the empty follow declaration is what the editor reads as
+        // "no follow").
+        Viz {
+            name: "clip".to_string(),
+            params: vec![
+                param("zoom", 1.0, 2.0, 1.0),
+                param("panx", -1.0, 1.0, 0.0),
+                param("pany", -1.0, 1.0, 0.0),
+            ],
+            follow: vec![],
+            choices: vec![Choice {
+                key: "fit".to_string(),
+                options: vec!["fill".to_string(), "fit".to_string()],
+                default: "fill".to_string(),
+            }],
+            patches: vec![
+                patch("whole clip", &[]),
+                patch("slow push in", &[("zoom", 1.4)]),
+                patch("drift", &[("zoom", 1.25), ("panx", 0.9), ("pany", 0.6)]),
             ],
         },
     ]
@@ -104,28 +189,45 @@ pub fn find(name: &str) -> Option<Viz> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn catalog_has_the_core_viz_set() {
         let names: Vec<String> = catalog().into_iter().map(|v| v.name).collect();
-        assert_eq!(names, vec!["loom", "sand", "wave"]);
+        assert_eq!(names, vec!["loom", "sand", "wave", "turing", "bz", "clip"]);
     }
 
     #[test]
-    fn every_viz_declares_params_lanes_choices_and_patches() {
+    fn every_viz_declares_params_follow_choices_and_patches() {
         for viz in catalog() {
             assert!(!viz.params.is_empty(), "{} has no params", viz.name);
-            assert_eq!(
-                viz.lanes
-                    .iter()
-                    .map(|l| l.name.as_str())
-                    .collect::<Vec<_>>(),
-                vec!["low", "mid", "high", "moments"],
-                "{} lanes",
-                viz.name
-            );
             assert!(!viz.choices.is_empty(), "{} has no choices", viz.name);
             assert!(!viz.patches.is_empty(), "{} has no patches", viz.name);
+        }
+    }
+
+    #[test]
+    fn generative_vizzes_declare_moments_media_declares_nothing() {
+        for viz in catalog() {
+            if viz.name == "clip" {
+                assert!(!viz.supports_moments(), "clip follows nothing");
+                assert!(!viz.supports_bands(), "clip follows nothing");
+                assert!(viz.follow.is_empty());
+            } else {
+                assert!(viz.supports_moments(), "{} supports moments", viz.name);
+                assert!(viz.supports_bands(), "{} supports bands", viz.name);
+                assert_eq!(
+                    viz.follow,
+                    vec![
+                        FollowKind::Low,
+                        FollowKind::Mid,
+                        FollowKind::High,
+                        FollowKind::Moments
+                    ],
+                    "{} follow kinds",
+                    viz.name
+                );
+            }
         }
     }
 
@@ -170,6 +272,8 @@ mod tests {
     fn find_returns_contracts_and_none_for_unknown() {
         assert_eq!(find("loom").map(|v| v.name), Some("loom".to_string()));
         assert_eq!(find("wave").map(|v| v.name), Some("wave".to_string()));
+        assert_eq!(find("turing").map(|v| v.name), Some("turing".to_string()));
+        assert_eq!(find("bz").map(|v| v.name), Some("bz".to_string()));
         assert!(find("nope").is_none());
     }
 

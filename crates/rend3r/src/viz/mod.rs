@@ -6,17 +6,25 @@
 //! `t`, follows the reading's band or moments, and dispatches to that section's
 //! viz.
 
+pub mod bz;
 pub mod catalog;
+pub mod clip;
 pub mod loom;
+pub mod reading;
 pub mod sand;
+pub mod turing;
 pub mod wave;
 
+pub use bz::Bz;
 pub use catalog::{catalog, find};
+pub use clip::Clip;
 pub use loom::Loom;
 pub use sand::Sand;
+pub use turing::Turing;
 pub use wave::Wave;
 
-use crate::model::{FollowKind, Look, Moment, Patch, Reading, Section, Timeline};
+use crate::model::{FollowKind, Look, Patch, Reading, Section, Timeline};
+use crate::viz::reading::{band_at, moment_pulse};
 use crate::{paint, Frame, Size};
 
 /// Everything a viz needs to draw one frame at time `t` (seconds).
@@ -80,6 +88,39 @@ pub fn draw(t: f32, reading: &Reading, timeline: &Timeline, size: Size) -> Frame
             let mut wave = wave::Wave;
             wave.draw(t, &ctx)
         }
+        "turing" => {
+            let ctx = DrawCtx {
+                size,
+                seed,
+                follow,
+                reading,
+                patch: &look.patch,
+            };
+            let mut turing = turing::Turing::init(seed);
+            turing.draw(t, &ctx)
+        }
+        "bz" => {
+            let ctx = DrawCtx {
+                size,
+                seed,
+                follow,
+                reading,
+                patch: &look.patch,
+            };
+            let mut bz = bz::Bz::init(seed);
+            bz.draw(t, &ctx)
+        }
+        "clip" => {
+            let ctx = DrawCtx {
+                size,
+                seed,
+                follow,
+                reading,
+                patch: &look.patch,
+            };
+            let mut clip = clip::Clip;
+            clip.draw(t, &ctx)
+        }
         _ => {
             let ctx = DrawCtx {
                 size,
@@ -136,37 +177,6 @@ pub(crate) fn follow_signal(reading: &Reading, look: &Look, t: f32) -> f32 {
 /// Read a patch value, falling back to the viz's default.
 pub(crate) fn param(patch: &Patch, key: &str, default: f32) -> f32 {
     patch.values.get(key).copied().unwrap_or(default)
-}
-
-/// Linear-interpolate a band at `t`; clamps past the end.
-fn band_at(series: &[f32], hz: f32, t: f32) -> f32 {
-    if series.is_empty() || hz <= 0.0 {
-        return 0.0;
-    }
-    let pos = t * hz;
-    let i = pos as usize;
-    let frac = pos - i as f32;
-    let a = series
-        .get(i)
-        .copied()
-        .unwrap_or_else(|| *series.last().unwrap());
-    let b = series.get(i + 1).copied().unwrap_or(a);
-    (a + (b - a) * frac).clamp(0.0, 1.0)
-}
-
-/// A pulse that anticipates each moment for two seconds and decays for four.
-fn moment_pulse(moments: &[Moment], t: f32) -> f32 {
-    let mut best = 0.0_f32;
-    for m in moments {
-        let lead = if t <= m.time {
-            m.time - t
-        } else {
-            (t - m.time) * 0.5
-        };
-        let v = (1.0 - lead / 2.0).clamp(0.0, 1.0);
-        best = best.max(v);
-    }
-    best
 }
 
 #[cfg(test)]

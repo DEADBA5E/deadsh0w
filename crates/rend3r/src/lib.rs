@@ -17,7 +17,7 @@ pub mod viz;
 
 pub use cue::{bar_start, Action, Anchor, Cue, CueQueue};
 pub use model::{
-    describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Lane, Look, Moment, MomentKind,
+    describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Look, Moment, MomentKind,
     Param, Patch, Reading, Section, Set, SetEntry, Span, Timeline, Track, Transition,
     TransitionKind, Viz, VizDescription, CDB_PLAYLIST_FIXTURE,
 };
@@ -26,7 +26,7 @@ pub use export::{
     probe_mp4, render_frames, render_mp4, render_mp4_ffmpeg, render_mp4_pure, Mp4Info, RenderSpec,
     Shape,
 };
-pub use viz::{catalog, draw, find, Draw, DrawCtx, Loom, Sand, Wave};
+pub use viz::{catalog, draw, find, Bz, Clip, Draw, DrawCtx, Loom, Sand, Turing, Wave};
 
 /// A frame's dimensions in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

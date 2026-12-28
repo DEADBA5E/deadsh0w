@@ -446,7 +446,12 @@ impl DeadshowApp {
                     egui::ComboBox::from_id_salt(("follow", i))
                         .selected_text(follow_name(section.follow))
                         .show_ui(ui, |ui| {
-                            for k in follow_kinds() {
+                            let kinds = viz(&section.viz).follow;
+                            if kinds.is_empty() {
+                                // A media viz follows nothing.
+                                ui.add_enabled(false, egui::Label::new("media"));
+                            }
+                            for k in kinds {
                                 ui.selectable_value(&mut section.follow, k, follow_name(k));
                             }
                         });
@@ -700,15 +705,6 @@ fn sections_span(sections: &[EditableSection]) -> (f32, f32) {
     } else {
         (start, end)
     }
-}
-
-fn follow_kinds() -> [FollowKind; 4] {
-    [
-        FollowKind::Low,
-        FollowKind::Mid,
-        FollowKind::High,
-        FollowKind::Moments,
-    ]
 }
 
 fn follow_name(kind: FollowKind) -> &'static str {
