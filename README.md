@@ -18,9 +18,7 @@ target; the show's auto-pilot service is built as `deadsh0w::show`.
   the wire or a recorded capture); the live listener and the screen are not.
 - **the show screen** — the `show` screen's 60 fps on-air loop. The auto-pilot
   service behind it (`deadsh0w::show`) is built; the screen is not.
-- **the iOS hand** — the phone in the `show` screen: queue looks and take them on
-  air, shot/band/opacity hands, blackout, from the phone. The hands are commands
-  on the show service; the phone is not yet.
+- **the iOS hand** — built (see below): the phone remote for the show service.
 
 ## v0 — the Rust app
 
@@ -89,6 +87,36 @@ to end.
   remove), the export shape (1:1 / 4:5 / 9:16), the fps, and the render range.
   `render → mp4` runs the offline export on a background thread and writes an
   mp4 to the working directory.
+
+## the iOS hand
+
+The phone in the `show` screen is a native Swift app (`ios/`, DEADSHOW·hand),
+built with Xcode and run in the simulator. It is a remote for the desktop app,
+never a web client: it reads the show's state and sends commands over a small
+local channel — a newline-delimited JSON socket on `127.0.0.1:7399`.
+
+- **the channel** lives in `deadsh0w::channel` and runs as `deadsh0w hand
+  [--port N]`. It hosts the show service (`deadsh0w::show`) on a simulated
+  deck, advances it on a wall clock, and answers each request line with the
+  full `ShowState` snapshot. Commands: `state`, `queue` (a cue), `take` (the
+  next queued cue, now), `take-now` (an action), and the hands (`shot`, `band`,
+  `opacity`). The show gains `Show::take_next` for the hand's big NOW button.
+- **the phone** (`ios/DEADSHOWHand/`) shows on air (the program), the queue
+  (cue a viz/patch to a moment — now / next drop / break / phrase / bar), a big
+  NOW button, the hands (shot / band / opacity + blackout), and the next track.
+  It connects over `Network.framework` (raw TCP, no ATS), polls the state, and
+  sends the same commands its buttons call.
+
+Build and run it (`sh scripts/validate-ios` does the whole loop):
+
+    xcodebuild -project ios/DEADSHOWHand.xcodeproj -scheme DEADSHOWHand \
+      -sdk iphonesimulator -derivedDataPath ios/build build
+    ./target/debug/deadsh0w hand &           # the desktop channel
+    xcrun simctl install booted ios/build/Build/Products/Debug-iphonesimulator/DEADSHOWHand.app
+    xcrun simctl launch booted io.deadguild.deadsh0w.hand
+
+Launching the app with `-uiWriteTest` exercises the phone's own write path
+(queue → take → hands) so a screenshot and a `state` query show it landed.
 
 ## offline build
 

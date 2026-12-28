@@ -23,6 +23,12 @@
       "kind": "cli",
       "cli": { "cmd": "cd ~/projects/deadsh0w && sh scripts/validate", "host": "wing1" },
       "expect": { "exit": 0 }
+    },
+    {
+      "name": "ios hand builds and runs",
+      "kind": "cli",
+      "cli": { "cmd": "sh scripts/validate-ios", "host": "studio" },
+      "expect": { "exit": 0 }
     }
   ]
 }

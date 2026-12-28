@@ -162,7 +162,8 @@ pub fn render_cut_with(out: &str, opts: &RenderOpts) -> String {
     )
 }
 
-/// Dispatch the process arguments: `render OUT [..]`, or a bare viz name.
+/// Dispatch the process arguments: `render OUT [..]`, `hand [--port N]`, or a
+/// bare viz name.
 pub fn run(args: &[String]) -> u8 {
     match args.first().map(|s| s.as_str()) {
         Some("render") => match args.get(1) {
@@ -177,6 +178,21 @@ pub fn run(args: &[String]) -> u8 {
                 2
             }
         },
+        Some("hand") => {
+            let port = args
+                .iter()
+                .position(|a| a == "--port")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(crate::channel::DEFAULT_PORT);
+            match crate::channel::serve(&format!("127.0.0.1:{port}")) {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("deadsh0w hand: {error}");
+                    1
+                }
+            }
+        }
         _ => {
             let viz = args
                 .first()

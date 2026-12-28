@@ -206,6 +206,18 @@ impl<D: DeckWatcher> Show<D> {
         self.on_air = Some(action);
     }
 
+    /// Take the next queued cue on air right now, removing it from the queue.
+    /// Returns `false` when the queue is empty (nothing to take).
+    pub fn take_next(&mut self) -> bool {
+        let Some(cue) = self.pending.first().cloned() else {
+            return false;
+        };
+        self.on_air = Some(cue.action);
+        self.pending.remove(0);
+        self.rearm();
+        true
+    }
+
     /// Set the shot hand.
     pub fn set_shot(&mut self, shot: Shot) {
         self.hands.shot = shot;
@@ -658,6 +670,40 @@ mod tests {
         assert_eq!(show.state().hands.opacity, 1.0);
         show.set_opacity(-1.0);
         assert_eq!(show.state().hands.opacity, 0.0);
+    }
+
+    #[test]
+    fn take_next_fires_the_first_queued_cue_and_drops_it() {
+        let set = Set::from_playlist(CDB_PLAYLIST_FIXTURE).unwrap();
+        let deck = Simulated::new(boogie_script());
+        let mut show = Show::new(set, deck, vec![cut(), cut(), cut(), cut()], SIZE);
+
+        let first = Cue {
+            action: Action::Look {
+                viz: "e8".to_string(),
+                patch: "the gate".to_string(),
+            },
+            anchor: Anchor::NextDrop,
+        };
+        let second = Cue {
+            action: Action::Blackout,
+            anchor: Anchor::NextDrop,
+        };
+        assert!(show.queue(first.clone()));
+        assert!(show.queue(second.clone()));
+
+        assert!(show.take_next());
+        let state = show.state();
+        assert_eq!(state.on_air, first.action);
+        assert_eq!(state.queue, vec![second]);
+
+        assert!(show.take_next());
+        let state = show.state();
+        assert_eq!(state.on_air, Action::Blackout);
+        assert!(state.queue.is_empty());
+
+        // Nothing left to take.
+        assert!(!show.take_next());
     }
 
     #[test]

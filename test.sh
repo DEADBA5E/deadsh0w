@@ -28,7 +28,13 @@ for f in \
   crates/deadsh0w/assets/fonts/JetBrainsMono-Regular.ttf \
   crates/deadsh0w/assets/fonts/JetBrainsMono-Bold.ttf \
   crates/deadsh0w/assets/fonts/OFL-Orbitron.txt \
-  crates/deadsh0w/assets/fonts/OFL-JetBrainsMono.txt; do
+  crates/deadsh0w/assets/fonts/OFL-JetBrainsMono.txt \
+  ios/DEADSHOWHand.xcodeproj/project.pbxproj \
+  ios/DEADSHOWHand.xcodeproj/xcshareddata/xcschemes/DEADSHOWHand.xcscheme \
+  ios/DEADSHOWHand/DEADSHOWHandApp.swift \
+  ios/DEADSHOWHand/ContentView.swift \
+  ios/DEADSHOWHand/HandClient.swift \
+  scripts/validate-ios; do
   [ -e "$f" ] || { echo "missing $f" >&2; exit 1; }
 done
 for k in name about platforms queue host public scripts test merge check build validate; do

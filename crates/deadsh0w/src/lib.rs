@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod cdb;
+pub mod channel;
 pub mod cli;
 pub mod deck;
 pub mod prodjlink;

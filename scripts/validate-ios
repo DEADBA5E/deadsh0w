@@ -1,0 +1,71 @@
+#!/bin/sh
+# deadsh0w's iOS hand validate (repo.json's hand check): build the app for the
+# simulator, run it against the desktop's hand channel, and check the phone
+# reads and writes the show's state. macOS only (Xcode); a non-Mac host cannot
+# build the hand and fails loudly.
+#
+# The write check launches the app with -uiWriteTest, which drives the phone's
+# own send path (queue a look, take it now, set the hands). The channel state
+# then has to show the phone's look on air and its hands — and that state can
+# only have changed if the phone connected (read) and sent (write).
+set -eu
+cd "$(dirname "$0")/.."
+
+[ "$(uname)" = Darwin ] || { echo "validate-ios: needs macOS + Xcode"; exit 1; }
+command -v xcodebuild >/dev/null 2>&1 || { echo "validate-ios: no xcodebuild"; exit 1; }
+
+APP="ios/build/Build/Products/Debug-iphonesimulator/DEADSHOWHand.app"
+BUNDLE=io.deadguild.deadsh0w.hand
+PORT=7399
+
+echo "== build the app =="
+xcodebuild -project ios/DEADSHOWHand.xcodeproj -scheme DEADSHOWHand \
+  -sdk iphonesimulator -configuration Debug -derivedDataPath ios/build \
+  build >/dev/null || { echo "validate-ios: xcodebuild failed"; exit 1; }
+
+# Pick a simulator: the env override, else a booted one, else the first iPhone.
+UDID="${IOS_HAND_UDID:-}"
+if [ -z "$UDID" ]; then
+  UDID=$(xcrun simctl list devices booted | awk -F'[()]' '/Booted/ {print $2; exit}')
+fi
+if [ -z "$UDID" ]; then
+  UDID=$(xcrun simctl list devices available | awk -F'[()]' '/iPhone/ {print $2; exit}')
+fi
+[ -n "$UDID" ] || { echo "validate-ios: no simulator available"; exit 1; }
+
+echo "== boot simulator $UDID =="
+xcrun simctl boot "$UDID" 2>/dev/null || true
+xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1 || true
+
+echo "== start the hand channel =="
+cargo build --quiet || { echo "validate-ios: cargo build failed"; exit 1; }
+./target/debug/deadsh0w hand --port "$PORT" >/dev/null 2>&1 &
+HAND_PID=$!
+trap 'kill "$HAND_PID" 2>/dev/null || true' EXIT
+sleep 1
+
+echo "== install and launch =="
+xcrun simctl install "$UDID" "$APP" || { echo "validate-ios: install failed"; exit 1; }
+xcrun simctl launch "$UDID" "$BUNDLE" >/dev/null || { echo "validate-ios: launch failed"; exit 1; }
+
+echo "== the phone reads: the channel answers state while it polls =="
+sleep 3
+STATE=$(printf '{"op":"state"}\n' | nc -w 2 127.0.0.1 "$PORT")
+echo "$STATE" | grep -q '"ok":true' || { echo "validate-ios: no state from channel"; exit 1; }
+echo "$STATE" | grep -q '"viz":"loom"' || { echo "validate-ios: matched look missing"; exit 1; }
+
+echo "== the phone writes: -uiWriteTest queues, takes, and sets the hands =="
+xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+xcrun simctl launch "$UDID" "$BUNDLE" -uiWriteTest >/dev/null
+sleep 6
+AFTER=$(printf '{"op":"state"}\n' | nc -w 2 127.0.0.1 "$PORT")
+echo "$AFTER" | grep -q '"viz":"sand","patch":"drift"' \
+  || { echo "validate-ios: the phone's take did not land"; exit 1; }
+echo "$AFTER" | grep -q '"shot":"mid","band":"high","opacity":0.5' \
+  || { echo "validate-ios: the phone's hands did not land"; exit 1; }
+
+echo "== screenshot the hand =="
+mkdir -p ios/build
+xcrun simctl io "$UDID" screenshot ios/build/hand-validate.png >/dev/null 2>&1 || true
+
+echo "validate-ios: ok (build + run + read/write the show's state)"
