@@ -12,6 +12,7 @@
     { "name": "cue green", "kind": "cli", "cli": { "cmd": "sh test.sh", "host": "wing1" }, "expect": { "exit": 0 } },
     { "name": "deck green", "kind": "cli", "cli": { "cmd": "sh test.sh", "host": "wing1" }, "expect": { "exit": 0 } },
     { "name": "show green", "kind": "cli", "cli": { "cmd": "sh test.sh", "host": "wing1" }, "expect": { "exit": 0 } },
+    { "name": "rekordbox green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
     { "name": "live-gate green", "kind": "cli", "cli": { "cmd": "sh test.sh", "host": "wing1" }, "expect": { "exit": 0 } },
     {
       "name": "the editor answers at the root",
