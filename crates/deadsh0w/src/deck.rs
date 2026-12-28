@@ -15,7 +15,7 @@
 
 use std::io::BufRead;
 
-use rend3r::{BeatGrid, Moment};
+use rend3r::{BeatGrid, Moment, Track};
 
 /// Live deck state, one sample: which track, where in it, how fast, and the
 /// beat grid.
@@ -29,6 +29,9 @@ pub struct DeckState {
     pub bpm: f32,
     /// The loaded track's beat grid.
     pub grid: BeatGrid,
+    /// The loaded track's identity (title, artist, tempo, key) when the deck
+    /// knows it; the show matches this to a set.
+    pub track: Option<Track>,
 }
 
 impl DeckState {
@@ -42,6 +45,7 @@ impl DeckState {
                 bpm: 0.0,
                 beats: Vec::new(),
             },
+            track: None,
         }
     }
 }
@@ -86,6 +90,12 @@ pub struct DeckScript {
     pub bpm: f32,
     /// The track's length in seconds.
     pub duration: f32,
+    /// The track's title (set matching needs it).
+    pub title: String,
+    /// The track's artist (set matching needs it).
+    pub artist: String,
+    /// The track's Camelot key (set matching needs it).
+    pub key: String,
     /// The moments that fire as the position passes them (any order; they
     /// fire in time order).
     pub moments: Vec<Moment>,
@@ -96,6 +106,21 @@ impl DeckScript {
     /// track's end.
     pub fn grid(&self) -> BeatGrid {
         uniform_grid(self.bpm, self.duration)
+    }
+
+    /// The track's identity for set matching, `None` when the script names no
+    /// title (matching is by title/artist/tempo/key, so an unnamed script can't
+    /// match a set).
+    pub fn identity(&self) -> Option<Track> {
+        if self.title.is_empty() {
+            return None;
+        }
+        Some(Track {
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            tempo: self.bpm,
+            key: self.key.clone(),
+        })
     }
 }
 
@@ -179,6 +204,7 @@ impl DeckWatcher for Simulated {
             position: self.position,
             bpm: self.script.bpm,
             grid: self.grid.clone(),
+            track: self.script.identity(),
         }
     }
 
@@ -210,6 +236,12 @@ pub struct TrackInfo {
     pub bpm: f32,
     /// Length in seconds.
     pub length: f32,
+    /// The track's title, as `fetched` reports it.
+    pub title: String,
+    /// The track's artist, as `fetched` reports it.
+    pub artist: String,
+    /// The track's Camelot key, as `fetched` reports it.
+    pub key: String,
 }
 
 /// Reads cdj10k's live deck state from its `follow` interface: the logfmt
@@ -287,6 +319,12 @@ fn grid_state(mut state: DeckState, loaded: Option<&TrackInfo>) -> DeckState {
     match loaded {
         Some(info) if state.track_id == Some(info.id) => {
             state.grid = uniform_grid(info.bpm, info.length);
+            state.track = Some(Track {
+                title: info.title.clone(),
+                artist: info.artist.clone(),
+                tempo: info.bpm,
+                key: info.key.clone(),
+            });
         }
         _ => {
             state.grid = BeatGrid {
@@ -342,16 +380,29 @@ pub fn parse_fetched_line(line: &str) -> Option<TrackInfo> {
     let mut id = None;
     let mut bpm = None;
     let mut length = None;
-    for (key, value) in &fields {
-        match key.as_str() {
+    let mut title = String::new();
+    let mut artist = String::new();
+    let mut key = String::new();
+    for (field, value) in &fields {
+        match field.as_str() {
             "id" => id = value.parse().ok(),
             "bpm" => bpm = value.parse().ok(),
             "length" => length = parse_clock(value),
+            "title" => title = value.clone(),
+            "artist" => artist = value.clone(),
+            "key" => key = value.clone(),
             _ => {}
         }
     }
     match (id, bpm, length) {
-        (Some(id), Some(bpm), Some(length)) => Some(TrackInfo { id, bpm, length }),
+        (Some(id), Some(bpm), Some(length)) => Some(TrackInfo {
+            id,
+            bpm,
+            length,
+            title,
+            artist,
+            key,
+        }),
         _ => None,
     }
 }
@@ -442,6 +493,9 @@ mod tests {
             track_id: 42,
             bpm: 120.0,
             duration: 10.0,
+            title: "Boogie — csquared".to_string(),
+            artist: "boogie".to_string(),
+            key: "8A".to_string(),
             moments: vec![
                 Moment {
                     kind: MomentKind::Drop,
@@ -467,6 +521,7 @@ mod tests {
         assert_eq!(empty.bpm, 0.0);
         assert_eq!(empty.grid.bpm, 0.0);
         assert!(empty.grid.beats.is_empty());
+        assert_eq!(empty.track, None);
     }
 
     #[test]
@@ -476,6 +531,12 @@ mod tests {
             position: 1.5,
             bpm: 126.0,
             grid: uniform_grid(126.0, 2.0),
+            track: Some(Track {
+                title: "Boogie — csquared".to_string(),
+                artist: "boogie".to_string(),
+                tempo: 126.0,
+                key: "8A".to_string(),
+            }),
         };
         let json = serde_json::to_string(&state).unwrap();
         let back: DeckState = serde_json::from_str(&json).unwrap();
@@ -488,11 +549,30 @@ mod tests {
             track_id: 1,
             bpm: 120.0,
             duration: 1.0,
+            title: String::new(),
+            artist: String::new(),
+            key: String::new(),
             moments: vec![],
         };
         let grid = script.grid();
         assert_eq!(grid.bpm, 120.0);
         assert_eq!(grid.beats, vec![0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn script_identity_requires_a_title() {
+        let mut s = script();
+        assert_eq!(
+            s.identity(),
+            Some(Track {
+                title: "Boogie — csquared".to_string(),
+                artist: "boogie".to_string(),
+                tempo: 120.0,
+                key: "8A".to_string(),
+            })
+        );
+        s.title.clear();
+        assert_eq!(s.identity(), None);
     }
 
     #[test]
@@ -558,6 +638,9 @@ mod tests {
             track_id: 1,
             bpm: 120.0,
             duration: 2.0,
+            title: String::new(),
+            artist: String::new(),
+            key: String::new(),
             moments: vec![],
         });
         deck.advance(0.0);
@@ -577,6 +660,7 @@ mod tests {
         assert_eq!(state.position, 1.0);
         assert_eq!(state.bpm, script.bpm);
         assert_eq!(state.grid, script.grid());
+        assert_eq!(state.track, script.identity());
         assert_eq!(deck.script(), &script);
     }
 
@@ -664,6 +748,9 @@ mod tests {
         assert_eq!(info.id, 123);
         assert_eq!(info.bpm, 126.0);
         assert_eq!(info.length, 204.0);
+        assert_eq!(info.title, "Boogie — csquared");
+        assert_eq!(info.artist, "boogie");
+        assert_eq!(info.key, "8A");
     }
 
     #[test]
@@ -688,6 +775,15 @@ deck=1 track=\"boogie - Boogie\" id=123 src=1/usb pos=1:03.000 beat=4.10 bar=1 b
         assert_eq!(state.position, 63.0);
         assert_eq!(state.bpm, 126.0);
         assert_eq!(state.grid, uniform_grid(126.0, 204.0));
+        assert_eq!(
+            state.track,
+            Some(Track {
+                title: "Boogie".to_string(),
+                artist: "boogie".to_string(),
+                tempo: 126.0,
+                key: "8A".to_string(),
+            })
+        );
     }
 
     #[test]
@@ -715,6 +811,7 @@ deck=1 track=\"boogie - Boogie\" id=123 src=1/usb pos=1:03.000 beat=4.10 bar=1 b
         watcher.take_line("deck=2 id=2 pos=0:01.000 bpm=124.00");
         assert_eq!(watcher.state().grid.bpm, 124.0);
         assert!(watcher.state().grid.beats.is_empty());
+        assert_eq!(watcher.state().track, None);
     }
 
     #[test]
