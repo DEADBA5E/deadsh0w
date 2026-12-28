@@ -385,6 +385,7 @@ name = "deadsh0w"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "prodjlink",
  "rend3r",
  "serde",
  "serde_json",
@@ -1833,6 +1834,10 @@ checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "prodjlink"
+version = "0.1.0"
 
 [[package]]
 name = "profiling"

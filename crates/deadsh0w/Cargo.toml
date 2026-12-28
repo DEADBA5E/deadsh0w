@@ -6,6 +6,7 @@ description = "deadsh0w (DEADSHOW): the deadguild renderer app."
 
 [dependencies]
 rend3r = { path = "../rend3r" }
+prodjlink = { path = "../prodjlink" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 # The window: egui on winit + wgpu, via eframe's wgpu renderer (the goal's

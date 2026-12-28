@@ -13,7 +13,7 @@ pub mod channel;
 pub mod cli;
 pub mod deck;
 pub mod listener;
-pub mod prodjlink;
+pub use prodjlink;
 pub mod readings;
 pub mod rekordbox;
 pub mod show;

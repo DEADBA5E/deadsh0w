@@ -1,0 +1,5 @@
+[package]
+name = "prodjlink"
+version = "0.1.0"
+edition = "2021"
+description = "The Pro DJ Link wire, the listening side: packet parsers a deck sends, read and never written."

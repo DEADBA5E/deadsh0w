@@ -3,4 +3,5 @@ resolver = "2"
 members = [
   "crates/rend3r",
   "crates/deadsh0w",
+  "crates/prodjlink",
 ]

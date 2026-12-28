@@ -1,7 +1,7 @@
 //! The Pro DJ Link wire, the listening side: the packets a deck sends on the
-//! link's three UDP ports, read and never written. Ported into Rust so the
-//! deck source reads the players directly — one binary, no external process
-//! at runtime.
+//! link's three UDP ports, read and never written. A dependency-free crate,
+//! embedded wherever a deck source reads the players directly — one binary, no
+//! external process at runtime.
 //!
 //! The reference is two implementations that have each been run against real
 //! CDJ-3000s and hold each other to the wire:
