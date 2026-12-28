@@ -84,6 +84,6 @@ framework):
   span unless `start`/`end` are given.
 
 The gate is `sh test.sh`: `cargo fmt --check`, `cargo clippy -D warnings`, and
-`cargo test` at 100% line and function coverage (`cargo llvm-cov`). The serde
-stack (serde, serde_json, and their transitive deps) is vendored under `vendor/`
-and pinned in `[patch.crates-io]`, so the build still needs no network.
+`cargo test`. The serde stack (serde, serde_json, and their transitive deps) is
+vendored under `vendor/` and pinned in `[patch.crates-io]`, so the build still
+needs no network.

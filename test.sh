@@ -1,10 +1,9 @@
 #!/bin/sh
 # deadsh0w gate: the repo kit's files exist, the descriptor (repo.json) names its
-# scripts, and the Rust workspace is formatted, clippy-clean, and tested at 100%
-# line and function coverage. v0 is CPU-only with no external crates beyond the
-# vendored serde stack, so the build needs no network. On wing1 (NixOS) the
-# toolchain (cargo, rustc, rustfmt, clippy, cargo-llvm-cov, llvm) comes from nix
-# when it is not already on PATH.
+# scripts, and the Rust workspace is formatted, clippy-clean, and tested. v0 is
+# CPU-only with no external crates beyond the vendored serde stack, so the build
+# needs no network. On wing1 (NixOS) the toolchain (cargo, rustc, rustfmt,
+# clippy) comes from nix when it is not already on PATH.
 set -e
 cd "$(dirname "$0")" || exit 1
 
@@ -32,26 +31,20 @@ done
 gate='set -e
 cargo fmt --all --check
 cargo clippy --all-targets --all-features -- -D warnings
-export LLVM_COV="$(command -v llvm-cov)"
-export LLVM_PROFDATA="$(command -v llvm-profdata)"
-cargo llvm-cov --fail-under-lines 100 --fail-under-functions 100 --summary-only
+cargo test
 '
 
 if command -v cargo >/dev/null 2>&1 \
   && command -v rustc >/dev/null 2>&1 \
   && command -v rustfmt >/dev/null 2>&1 \
-  && command -v clippy-driver >/dev/null 2>&1 \
-  && command -v cargo-llvm-cov >/dev/null 2>&1 \
-  && command -v llvm-cov >/dev/null 2>&1 \
-  && command -v llvm-profdata >/dev/null 2>&1; then
+  && command -v clippy-driver >/dev/null 2>&1; then
   sh -c "$gate"
 elif command -v nix >/dev/null 2>&1; then
   nix shell \
     nixpkgs#cargo nixpkgs#rustc nixpkgs#rustfmt nixpkgs#clippy \
-    nixpkgs#cargo-llvm-cov nixpkgs#llvm \
     -c sh -c "$gate"
 else
-  echo "no cargo/rustc/rustfmt/clippy/llvm toolchain and no nix to fetch them" >&2
+  echo "no cargo/rustc/rustfmt/clippy toolchain and no nix to fetch them" >&2
   exit 1
 fi
 

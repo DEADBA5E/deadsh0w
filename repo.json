@@ -2,7 +2,8 @@
   "name": "deadsh0w",
   "about": "the renderer",
   "platforms": [
-    "linux"
+    "linux",
+    "mac"
   ],
   "queue": "default",
   "host": "wing1",
