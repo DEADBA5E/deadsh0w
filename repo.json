@@ -13,6 +13,7 @@
     "check": "sh test.sh",
     "merge": "sh test.sh",
     "test": "sh test.sh",
+    "deploy": "sh deploy.sh",
     "validate": "sh scripts/validate"
   }
 }
