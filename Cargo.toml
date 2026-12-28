@@ -4,19 +4,3 @@ members = [
   "crates/rend3r",
   "crates/deadsh0w",
 ]
-
-# The gate builds with no network (`sh test.sh`), so serde and its transitive
-# deps are vendored under vendor/ and pinned here. Each path is a verbatim
-# crates.io package; its version lives in its own Cargo.toml.
-[patch.crates-io]
-serde = { path = "vendor/serde-1.0.228" }
-serde_core = { path = "vendor/serde_core-1.0.228" }
-serde_derive = { path = "vendor/serde_derive-1.0.228" }
-serde_json = { path = "vendor/serde_json-1.0.145" }
-proc-macro2 = { path = "vendor/proc-macro2-1.0.106" }
-quote = { path = "vendor/quote-1.0.44" }
-syn = { path = "vendor/syn-2.0.115" }
-unicode-ident = { path = "vendor/unicode-ident-1.0.23" }
-itoa = { path = "vendor/itoa-1.0.17" }
-ryu = { path = "vendor/ryu-1.0.21" }
-memchr = { path = "vendor/memchr-2.8.0" }

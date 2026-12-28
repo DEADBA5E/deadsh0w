@@ -3,7 +3,7 @@
 //! "A viz is a synth, a patch is a preset." Each viz declares the params a
 //! patch can set, the lanes it can follow, the discrete choices, and the
 //! patches already made for it. `find` returns a viz's contract by name; the
-//! web app's `GET /api/describe/<viz>` serves exactly this.
+//! editor's viz + patch pickers read exactly this.
 
 use std::collections::BTreeMap;
 

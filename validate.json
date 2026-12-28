@@ -7,6 +7,7 @@
     { "name": "draw green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
     { "name": "export green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
     { "name": "app green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
+    { "name": "desktop green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
     { "name": "gate green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
     { "name": "set green", "kind": "cli", "cli": { "cmd": "sh test.sh", "host": "wing1" }, "expect": { "exit": 0 } },
     { "name": "cue green", "kind": "cli", "cli": { "cmd": "sh test.sh", "host": "wing1" }, "expect": { "exit": 0 } },
@@ -17,14 +18,10 @@
     { "name": "rekordbox green", "kind": "cli", "cli": { "cmd": "sh test.sh" }, "expect": { "exit": 0 } },
     { "name": "live-gate green", "kind": "cli", "cli": { "cmd": "sh test.sh", "host": "wing1" }, "expect": { "exit": 0 } },
     {
-      "name": "the editor answers at the root",
-      "request": { "method": "GET", "url": "http://deadsh0w.ratchetswarm.io/" },
-      "expect": { "status": 200, "contains": "DEADSHOW" }
-    },
-    {
-      "name": "the describe API answers for a viz",
-      "request": { "method": "GET", "url": "http://deadsh0w.ratchetswarm.io/api/describe/loom" },
-      "expect": { "status": 200, "contains": "\"name\":\"loom\"" }
+      "name": "offline render writes an mp4",
+      "kind": "cli",
+      "cli": { "cmd": "sh scripts/validate", "host": "wing1" },
+      "expect": { "exit": 0 }
     }
   ]
 }

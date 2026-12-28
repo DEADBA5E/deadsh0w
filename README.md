@@ -3,13 +3,12 @@
 deadsh0w (DEADSHOW): the deadguild renderer — one renderer, two renders (the live show, the insta export).
 
 The UI mockup at `public/mockups.html` describes the app: sources → cut → render · show.
-The served app (`public/index.html`, at `/` when you run `deadsh0w serve`) is the
-cut + render editor: pick a reading, build a timeline of sections (viz + patch),
-render to mp4.
+The window is the cut + render editor: pick a reading, build a timeline of
+sections (viz + patch), watch the renderer draw live, and render offline to mp4.
 
-**v0 is the offline renderer: a reading + a timeline → an mp4.** That is what
-ships and what the gate tests. The other screens are the target; the show's
-auto-pilot service is built as `deadsh0w::show`.
+**v0 is the native window + the offline renderer: a reading + a timeline → an
+mp4.** That is what ships and what the gate tests. The other screens are the
+target; the show's auto-pilot service is built as `deadsh0w::show`.
 
 ## not yet
 
@@ -23,9 +22,9 @@ auto-pilot service is built as `deadsh0w::show`.
   air, shot/band/opacity hands, blackout, from the phone. The hands are commands
   on the show service; the phone is not yet.
 
-## v0 — the Rust skeleton
+## v0 — the Rust app
 
-v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
+v0 is a Cargo workspace with two crates:
 
 - `rend3r` — the renderer library. A frame is a flat RGBA8 buffer; every frame is
   deterministic from its `(viz, size, seed)`. The renderer core is
@@ -51,11 +50,15 @@ v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
   the same `draw` over a `[start, end)` range at a `Shape` (1:1 1080x1080, 4:5
   1080x1350, 9:16 1080x1920) and `fps` (24/30/60), then encodes + muxes to mp4 —
   via ffmpeg when it is on `PATH`, else a pure-Rust Motion-JPEG encoder + mp4 muxer.
-- `deadsh0w` — the app binary. `deadsh0w` renders one default frame (9:16 loom, or
-  a named viz) through `rend3r`; `deadsh0w render OUT.mp4 [--shape 1:1|4:5|9:16]
-  [--fps 24|30|60] [--start S] [--end E]` renders a cut to a playable mp4.
-  `deadsh0w serve [--port N] [--public DIR]` serves the web app (cut + render
-  screens) and its JSON API on `http://127.0.0.1:N`.
+- `deadsh0w` — the app binary. A bare `deadsh0w` opens a native window
+  (winit + wgpu + egui, via eframe's wgpu renderer): the renderer draws live
+  into the window (`rend3r::draw`), and egui draws the cut + render controls —
+  pick a reading, build the timeline (sections → viz + patch), and render the
+  cut offline to mp4 at 1:1 / 4:5 / 9:16. The editor lives in `deadsh0w::app`
+  (testable without a window) and the readings in `deadsh0w::readings`.
+  `deadsh0w render OUT.mp4 [--shape 1:1|4:5|9:16] [--fps 24|30|60] [--start S]
+  [--end E]` renders the same cut headlessly to a playable mp4; a bare viz name
+  renders one default frame through `rend3r`.
 
 The deck source lives in `deadsh0w::deck`: a `DeckWatcher` trait giving live
 state (track id, position, bpm, grid, track identity), with a fully-tested
@@ -75,21 +78,22 @@ queue, matched, next, hands) and the commands — `queue`, `take_now`, and the
 hands (shot / band / opacity) — so a simulated deck drives the whole show end
 to end.
 
-## the web app
+## the window
 
-`deadsh0w serve` serves the editor and a small JSON API (std-only HTTP, no
-framework):
+`deadsh0w` opens one window with two halves:
 
-- `GET /` — the cut + render editor (`public/index.html`).
-- `GET /api/describe` — the viz catalog (each viz's params, lanes, choices, patches).
-- `GET /api/describe/<viz>` — one viz's contract.
-- `GET /api/readings` — the readings the editor can cut from.
-- `POST /api/render` — `{ reading, timeline, shape, rate }` → mp4 bytes. `shape`
-  is `1:1` | `4:5` | `9:16` (the goal's `shapes` spelling is also accepted),
-  `rate` is the fps (24/30/60), and the render range defaults to the timeline's
-  span unless `start`/`end` are given.
+- **the frame** — `rend3r::draw(t, reading, timeline, size)` drawn live, every
+  frame, into the central panel at the export shape's aspect.
+- **the cut + render controls** — a reading picker (the mockup's four tracks),
+  the timeline (a list of sections; each a viz + patch + follow + span, add and
+  remove), the export shape (1:1 / 4:5 / 9:16), the fps, and the render range.
+  `render → mp4` runs the offline export on a background thread and writes an
+  mp4 to the working directory.
+
+## offline build
 
 The gate is `sh test.sh`: `cargo fmt --check`, `cargo clippy -D warnings`, and
-`cargo test`. The serde stack (serde, serde_json, and their transitive deps) is
-vendored under `vendor/` and pinned in `[patch.crates-io]`, so the build still
-needs no network.
+`cargo test`, all offline. Every dependency — the eframe/wgpu/egui stack and the
+serde stack — is vendored under `vendor/` and wired in via `.cargo/config.toml`
+(a `[source]` replacement), so cargo resolves from the local directory and never
+touches the network.

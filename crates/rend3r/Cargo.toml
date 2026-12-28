@@ -9,5 +9,5 @@ name = "rend3r"
 path = "src/lib.rs"
 
 [dependencies]
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = { version = "1.0.145" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }

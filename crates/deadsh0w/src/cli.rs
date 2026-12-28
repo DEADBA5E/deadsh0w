@@ -1,8 +1,7 @@
-//! The deadsh0w CLI: subcommands (`serve`, `render`, and a bare viz name), their
-//! argument parsing, and the fixtures they render from.
+//! The deadsh0w CLI: the `render` subcommand and a bare viz name, their
+//! argument parsing, and the fixture they render from.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use rend3r::{
     probe_mp4, render, render_mp4, BeatGrid, Energy, Follow, FollowKind, Look, Moment, MomentKind,
@@ -163,85 +162,9 @@ pub fn render_cut_with(out: &str, opts: &RenderOpts) -> String {
     )
 }
 
-/// Parsed `deadsh0w serve` options.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServeOpts {
-    pub port: u16,
-    pub public: PathBuf,
-}
-
-/// Parse `deadsh0w serve` options (`--port`, `--public`).
-pub fn parse_serve_opts(args: &[String], default_public: PathBuf) -> ServeOpts {
-    let mut opts = ServeOpts {
-        port: 8080,
-        public: default_public,
-    };
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--port" => {
-                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
-                    opts.port = v;
-                }
-            }
-            "--public" => {
-                if let Some(v) = it.next() {
-                    opts.public = PathBuf::from(v);
-                }
-            }
-            _ => {}
-        }
-    }
-    opts
-}
-
-/// Bind the serve address, returning the listener or a formatted error.
-pub fn bind_serve(port: u16) -> Result<std::net::TcpListener, String> {
-    let addr = format!("127.0.0.1:{port}");
-    std::net::TcpListener::bind(&addr).map_err(|e| format!("deadsh0w: cannot bind {addr}: {e}"))
-}
-
-/// Serve on an already-bound listener, printing its startup line first. The
-/// server never returns on its own, so its success value is uninhabited.
-pub fn serve_listener(
-    listener: std::net::TcpListener,
-    public: &Path,
-) -> std::io::Result<std::convert::Infallible> {
-    eprintln!(
-        "deadsh0w — serving {} on http://{}",
-        public.display(),
-        listener.local_addr()?,
-    );
-    crate::server::run(listener, public.to_path_buf())
-}
-
-/// Serve on a bound listener until it fails; returns the exit code.
-pub fn serve_bound(listener: std::net::TcpListener, public: &Path) -> u8 {
-    match serve_listener(listener, public) {
-        Ok(never) => match never {},
-        Err(e) => {
-            eprintln!("deadsh0w: server stopped: {e}");
-            1
-        }
-    }
-}
-
-/// `deadsh0w serve`: parse options, bind, and serve until the listener fails.
-pub fn serve(args: &[String]) -> u8 {
-    let opts = parse_serve_opts(args, crate::server::default_public_dir());
-    match bind_serve(opts.port) {
-        Ok(listener) => serve_bound(listener, &opts.public),
-        Err(e) => {
-            eprintln!("{e}");
-            1
-        }
-    }
-}
-
-/// Dispatch the process arguments: `serve`, `render OUT [..]`, or a bare viz.
+/// Dispatch the process arguments: `render OUT [..]`, or a bare viz name.
 pub fn run(args: &[String]) -> u8 {
     match args.first().map(|s| s.as_str()) {
-        Some("serve") => serve(&args[1..]),
         Some("render") => match args.get(1) {
             Some(out) => {
                 println!("{}", render_cut(out, &args[2..]));
@@ -346,50 +269,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_serve_opts_defaults_and_overrides() {
-        let dflt = PathBuf::from("public");
-        let defaults = parse_serve_opts(&[], dflt.clone());
-        assert_eq!(defaults.port, 8080);
-        assert_eq!(defaults.public, dflt);
-
-        let overridden = parse_serve_opts(
-            &[
-                "--port".to_string(),
-                "9001".to_string(),
-                "--public".to_string(),
-                "elsewhere".to_string(),
-            ],
-            dflt,
-        );
-        assert_eq!(overridden.port, 9001);
-        assert_eq!(overridden.public, PathBuf::from("elsewhere"));
-    }
-
-    #[test]
-    fn parse_serve_opts_ignores_unknown_and_missing_values() {
-        let dflt = PathBuf::from("public");
-        let opts = parse_serve_opts(
-            &[
-                "--port".to_string(),
-                "--public".to_string(),
-                "wat".to_string(),
-            ],
-            dflt.clone(),
-        );
-        assert_eq!(opts.port, 8080);
-        assert_eq!(opts.public, dflt);
-    }
-
-    #[test]
-    fn bind_serve_binds_and_refuses_a_taken_port() {
-        let listener = bind_serve(0).expect("an ephemeral port binds");
-        let port = listener.local_addr().unwrap().port();
-        // A second bind to the same address is refused.
-        let err = bind_serve(port).unwrap_err();
-        assert!(err.contains("cannot bind"), "{err}");
-    }
-
-    #[test]
     fn run_with_no_args_renders_the_default_frame() {
         assert_eq!(run(&[]), 0);
     }
@@ -416,47 +295,5 @@ mod tests {
         );
         assert!(std::fs::read(&out).unwrap().len() > 8);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn serve_bound_reports_a_broken_listener() {
-        // A non-blocking listener with no pending connection fails its first
-        // accept, so serve_bound reports the server stopping. This is portable:
-        // shutdown() on a listening socket only breaks accept on Linux, where
-        // on BSD/macOS it returns ENOTCONN and accept keeps blocking.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let public = std::env::temp_dir().join(format!("deadsh0w-serve-{}", std::process::id()));
-        std::fs::create_dir_all(&public).unwrap();
-        assert_eq!(serve_bound(listener, &public), 1);
-        let _ = std::fs::remove_dir_all(&public);
-    }
-
-    #[test]
-    fn serve_refuses_a_taken_port() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert_eq!(serve(&["--port".to_string(), port.to_string()]), 1);
-    }
-
-    #[test]
-    fn serve_binds_and_serves_on_a_free_port() {
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
-        let handle = std::thread::spawn(move || {
-            let _ = serve(&["--port".to_string(), port.to_string()]);
-        });
-        // Wait for the server to bind, then connect once. The serve thread then
-        // blocks forever (it serves until killed); detach it for the process to end.
-        let addr = format!("127.0.0.1:{port}");
-        for _ in 0..200 {
-            if std::net::TcpStream::connect(&addr).is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        drop(handle);
     }
 }

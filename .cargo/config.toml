@@ -1,0 +1,9 @@
+# The gate builds offline (`sh test.sh`): every dependency is vendored under
+# vendor/ (a `cargo vendor` of the eframe + wgpu + egui stack and the serde
+# stack), so the crates-io source is replaced by the local directory and cargo
+# never touches the network.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
