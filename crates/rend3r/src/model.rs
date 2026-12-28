@@ -257,6 +257,16 @@ impl Set {
         serde_json::from_str(json)
     }
 
+    /// An empty set: no tracks, no looks. The show's go-live state — a set is
+    /// optional, never required, and an empty one means the fallback is on air
+    /// until a track matches.
+    pub fn empty() -> Set {
+        Set {
+            name: "go-live".to_string(),
+            tracks: Vec::new(),
+        }
+    }
+
     /// Match a playing track to its look by identity (title, artist, tempo,
     /// key). Returns the entry whose track matches all four fields, or `None`
     /// when the set has no look for the track.
@@ -596,6 +606,21 @@ mod tests {
         assert_eq!(set.tracks[2].patch.name, "the gate");
         assert_eq!(set.tracks[3].viz, "sand");
         assert_eq!(set.tracks[3].patch.name, "drift");
+    }
+
+    #[test]
+    fn set_empty_has_no_tracks() {
+        let set = Set::empty();
+        assert_eq!(set.name, "go-live");
+        assert!(set.tracks.is_empty());
+        assert!(set
+            .look_for(&Track {
+                title: "anything".to_string(),
+                artist: "anyone".to_string(),
+                tempo: 120.0,
+                key: "1A".to_string(),
+            })
+            .is_none());
     }
 
     #[test]

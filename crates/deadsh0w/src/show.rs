@@ -6,14 +6,18 @@
 //! on a wall clock.
 //!
 //! The show is a service: a [`ShowState`] snapshot (on air, queue, matched,
-//! next) and commands ([`Show::queue`], [`Show::take_now`], and the hands —
-//! [`Show::set_shot`], [`Show::set_band`], [`Show::set_opacity`]).
+//! next, track, hands) and commands ([`Show::queue`], [`Show::take_now`], and
+//! the hands — [`Show::set_shot`], [`Show::set_band`], [`Show::set_opacity`]).
+//! A show can go live with nothing prepared ([`Show::empty`]): an empty set and
+//! no cuts draw a fallback (a default reading cycling the core vizzes) until a
+//! track matches a prepared set, so the room or an empty deck is never black.
 
 use std::collections::BTreeMap;
 
 use rend3r::{
-    draw, Action, Cue, CueQueue, Follow, FollowKind, Frame, Look, Patch, Reading, Section, Set,
-    SetEntry, Size, Span, Timeline, Transition, TransitionKind,
+    draw, Action, BeatGrid, Cue, CueQueue, Energy, Follow, FollowKind, Frame, Look, Moment,
+    MomentKind, Patch, Reading, Section, Set, SetEntry, Size, Span, Timeline, Track, Transition,
+    TransitionKind,
 };
 
 use crate::deck::DeckWatcher;
@@ -24,6 +28,16 @@ use crate::deck::DeckWatcher;
 pub struct Cut {
     pub reading: Reading,
     pub timeline: Timeline,
+}
+
+impl Cut {
+    /// A cut that always draws `look` over `reading`: a one-section timeline.
+    pub fn single(reading: Reading, look: Look) -> Self {
+        Cut {
+            reading,
+            timeline: single_look_timeline(&look),
+        }
+    }
 }
 
 /// The phone's shot hand: which band of the frame is on air.
@@ -111,6 +125,12 @@ pub struct ShowState {
     pub hands: Hands,
     /// The deck's playback position, seconds into the track.
     pub position: f32,
+    /// The deck's reported track identity, before set matching, `None` when
+    /// the deck is empty. The deck watch reads this; `matched` is the set's
+    /// resolution of it.
+    pub track: Option<Track>,
+    /// The deck's live tempo in BPM (0 when silent).
+    pub bpm: f32,
 }
 
 /// The show: auto-pilot over a deck and a set.
@@ -130,6 +150,11 @@ pub struct Show<D: DeckWatcher> {
     armed: CueQueue,
     /// The matched set index, `None` when the deck's track is not in the set.
     matched: Option<usize>,
+    /// The fallback cut: drawn when nothing is matched (no set, no track, or
+    /// a track the set has no look for).
+    fallback: Cut,
+    /// The live clock the fallback follows (the mic), last tick time.
+    now: f32,
 }
 
 impl<D: DeckWatcher> Show<D> {
@@ -146,14 +171,24 @@ impl<D: DeckWatcher> Show<D> {
             pending: Vec::new(),
             armed: CueQueue::default(),
             matched: None,
+            fallback: fallback_cut(),
+            now: 0.0,
         };
         show.sync();
         show
     }
 
+    /// A show that goes live with nothing prepared: an empty set, no cuts, and
+    /// the fallback on air until the deck matches a set (or forever, on the
+    /// mic). This is the go-live path the app opens into.
+    pub fn empty(deck: D, size: Size) -> Self {
+        Show::new(Set::empty(), deck, Vec::new(), size)
+    }
+
     /// Advance the deck to `now`, match, and fire the cues the deck has reached.
     /// Returns the cues fired, in queue order.
     pub fn tick(&mut self, now: f32) -> Vec<Cue> {
+        self.now = now;
         self.deck.advance(now);
         self.sync();
         let fired = self.armed.poll(self.deck.state().position);
@@ -166,20 +201,39 @@ impl<D: DeckWatcher> Show<D> {
 
     /// Draw the frame on air at the deck's position, with the hands applied.
     pub fn frame(&self) -> Frame {
-        let Some(cut) = self.matched.and_then(|i| self.cuts.get(i)) else {
-            return black_frame(self.size);
-        };
-        let t = self.deck.state().position;
         let mut frame = match &self.on_air {
             Some(Action::Blackout) => black_frame(self.size),
             Some(Action::Look { viz, patch }) => {
                 let look = self.look_for_override(viz, patch);
-                draw(t, &cut.reading, &single_look_timeline(&look), self.size)
+                match self.matched.and_then(|i| self.cuts.get(i)) {
+                    Some(cut) => {
+                        let t = self.deck.state().position;
+                        draw(t, &cut.reading, &single_look_timeline(&look), self.size)
+                    }
+                    // A look taken with nothing matched still draws, over the
+                    // fallback reading: go-live lets you take a look on air
+                    // before any set is prepared.
+                    None => {
+                        let t = self.fallback_time();
+                        draw(
+                            t,
+                            &self.fallback.reading,
+                            &single_look_timeline(&look),
+                            self.size,
+                        )
+                    }
+                }
             }
-            None => {
-                let timeline = timeline_with_band(&cut.timeline, self.hands.band);
-                draw(t, &cut.reading, &timeline, self.size)
-            }
+            None => match self.matched.and_then(|i| self.cuts.get(i)) {
+                Some(cut) => {
+                    let t = self.deck.state().position;
+                    let timeline = timeline_with_band(&cut.timeline, self.hands.band);
+                    draw(t, &cut.reading, &timeline, self.size)
+                }
+                // Nothing matched: the fallback (a default reading cycling the
+                // core vizzes) is on air.
+                None => self.fallback_frame(),
+            },
         };
         frame = apply_shot(frame, self.hands.shot);
         apply_opacity(&mut frame, self.hands.opacity);
@@ -236,13 +290,16 @@ impl<D: DeckWatcher> Show<D> {
     /// The show's state snapshot.
     pub fn state(&self) -> ShowState {
         let (matched, next) = self.matched_next();
+        let deck = self.deck.state();
         ShowState {
             on_air: self.effective_on_air(),
             queue: self.pending.clone(),
             matched,
             next,
             hands: self.hands,
-            position: self.deck.state().position,
+            position: deck.position,
+            track: deck.track,
+            bpm: deck.bpm,
         }
     }
 
@@ -305,8 +362,43 @@ impl<D: DeckWatcher> Show<D> {
                     viz: entry.viz.clone(),
                     patch: entry.patch.name.clone(),
                 })
-                .unwrap_or(Action::Blackout),
+                .unwrap_or_else(|| {
+                    let look = self.fallback_look();
+                    Action::Look {
+                        viz: look.viz,
+                        patch: look.patch.name,
+                    }
+                }),
         }
+    }
+
+    /// The time into the fallback cycle the fallback draws at (the mic clock).
+    fn fallback_time(&self) -> f32 {
+        self.now.rem_euclid(fallback_cycle())
+    }
+
+    /// The fallback look on air at the current cycle time.
+    fn fallback_look(&self) -> Look {
+        let t = self.fallback_time();
+        let step = (t / FALLBACK_STEP).floor() as usize % FALLBACK_VIZS.len();
+        Look {
+            viz: FALLBACK_VIZS[step].to_string(),
+            patch: Patch {
+                name: "fallback".to_string(),
+                values: BTreeMap::new(),
+            },
+            follow: Follow {
+                by: FollowKind::Moments,
+                amount: 1.0,
+            },
+        }
+    }
+
+    /// Draw the fallback frame: the cycling core vizzes, following the band hand.
+    fn fallback_frame(&self) -> Frame {
+        let t = self.fallback_time();
+        let timeline = timeline_with_band(&self.fallback.timeline, self.hands.band);
+        draw(t, &self.fallback.reading, &timeline, self.size)
     }
 
     /// The look for an on-air override: the cue's viz + patch, following the
@@ -323,6 +415,115 @@ impl<D: DeckWatcher> Show<D> {
                 amount: 1.0,
             },
         }
+    }
+}
+
+/// Seconds the fallback shows each core viz before cycling to the next.
+const FALLBACK_STEP: f32 = 8.0;
+/// The core vizzes the fallback cycles through, in order.
+const FALLBACK_VIZS: [&str; 3] = ["loom", "sand", "wave"];
+
+/// The fallback's cycle length: one full pass through the core vizzes.
+fn fallback_cycle() -> f32 {
+    FALLBACK_VIZS.len() as f32 * FALLBACK_STEP
+}
+
+/// The fallback cut: a default reading and a timeline that cycles the core
+/// vizzes forever. This is what go-live draws when nothing is prepared and no
+/// track matches — the room's (or an empty deck's) signal, never black.
+fn fallback_cut() -> Cut {
+    Cut {
+        reading: fallback_reading(),
+        timeline: fallback_timeline(),
+    }
+}
+
+/// The fallback's default reading: a sine energy series over the full cycle,
+/// a steady 120 bpm grid, and a phrase/build/drop/breakdown in each viz's
+/// segment, so each viz in the cycle follows a live signal.
+fn fallback_reading() -> Reading {
+    let hz = 20.0;
+    let n = (fallback_cycle() * hz) as usize;
+    let band = |i: usize, f: f32, p: f32| {
+        (0.3 + 0.5 * ((i as f32 / hz) * f + p).sin().abs()).clamp(0.0, 1.0)
+    };
+    let low: Vec<f32> = (0..n).map(|i| band(i, 0.7, 0.0)).collect();
+    let mid: Vec<f32> = (0..n).map(|i| band(i, 1.3, 1.0)).collect();
+    let high: Vec<f32> = (0..n)
+        .map(|i| (0.1 + 0.6 * (i as f32 / hz * 2.1).sin().abs().powf(3.0)).clamp(0.0, 1.0))
+        .collect();
+    let full: Vec<f32> = (0..n)
+        .map(|i| 0.3 * low[i] + 0.4 * mid[i] + 0.3 * high[i])
+        .collect();
+
+    let bpm = 120.0;
+    let beat = 60.0 / bpm;
+    let mut moments = Vec::new();
+    for seg in 0..FALLBACK_VIZS.len() {
+        let base = seg as f32 * FALLBACK_STEP;
+        moments.push(Moment {
+            kind: MomentKind::Phrase,
+            time: base,
+        });
+        moments.push(Moment {
+            kind: MomentKind::Build,
+            time: base + FALLBACK_STEP * 0.375,
+        });
+        moments.push(Moment {
+            kind: MomentKind::Drop,
+            time: base + FALLBACK_STEP * 0.5,
+        });
+        moments.push(Moment {
+            kind: MomentKind::Breakdown,
+            time: base + FALLBACK_STEP * 0.75,
+        });
+    }
+
+    Reading {
+        energy: Energy {
+            hz,
+            low,
+            mid,
+            high,
+            full,
+        },
+        moments,
+        hot_cues: vec![],
+        beat_grid: BeatGrid {
+            bpm,
+            beats: (0..)
+                .map(|i| i as f32 * beat)
+                .take_while(|&t| t <= fallback_cycle())
+                .collect(),
+        },
+    }
+}
+
+/// The fallback timeline: one section per core viz, in cycle order.
+fn fallback_timeline() -> Timeline {
+    Timeline {
+        sections: FALLBACK_VIZS
+            .iter()
+            .enumerate()
+            .map(|(i, viz)| Section {
+                span: Span::new(i as f32 * FALLBACK_STEP, (i + 1) as f32 * FALLBACK_STEP),
+                look: Look {
+                    viz: (*viz).to_string(),
+                    patch: Patch {
+                        name: "fallback".to_string(),
+                        values: BTreeMap::new(),
+                    },
+                    follow: Follow {
+                        by: FollowKind::Moments,
+                        amount: 1.0,
+                    },
+                },
+                transition: Transition {
+                    kind: TransitionKind::Cut,
+                    duration: 0.0,
+                },
+            })
+            .collect(),
     }
 }
 
@@ -409,7 +610,7 @@ fn apply_opacity(frame: &mut Frame, opacity: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::deck::{DeckScript, DeckState, Simulated};
+    use crate::deck::{DeckScript, DeckState, Mic, Simulated};
     use rend3r::{Anchor, BeatGrid, Energy, Moment, MomentKind, Track, CDB_PLAYLIST_FIXTURE};
 
     const SIZE: Size = Size::new(16, 16);
@@ -573,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_deck_draws_black_and_reports_nothing() {
+    fn unmatched_deck_draws_the_fallback_and_reports_nothing() {
         let set = Set::from_playlist(CDB_PLAYLIST_FIXTURE).unwrap();
         let deck = Simulated::new(DeckScript {
             track_id: 9,
@@ -588,9 +789,16 @@ mod tests {
         let state = show.state();
         assert_eq!(state.matched, None);
         assert_eq!(state.next, None);
-        assert_eq!(state.on_air, Action::Blackout);
+        // Nothing matched: the fallback is on air, never black.
+        assert_eq!(
+            state.on_air,
+            Action::Look {
+                viz: "loom".to_string(),
+                patch: "fallback".to_string(),
+            }
+        );
         let frame = show.frame();
-        assert!(frame.pixels.chunks_exact(4).all(|px| px[..3] == [0, 0, 0]));
+        assert!(frame.pixels.iter().any(|&p| p != 0));
     }
 
     #[test]
@@ -607,7 +815,13 @@ mod tests {
         });
         let show = Show::new(set, deck, vec![cut(), cut(), cut(), cut()], SIZE);
         assert_eq!(show.state().matched, None);
-        assert_eq!(show.state().on_air, Action::Blackout);
+        assert_eq!(
+            show.state().on_air,
+            Action::Look {
+                viz: "loom".to_string(),
+                patch: "fallback".to_string(),
+            }
+        );
     }
 
     #[test]
@@ -782,12 +996,15 @@ mod tests {
         let mut show = Show::new(set, deck, vec![cut()], SIZE);
         show.tick(10.0);
         assert_eq!(show.state().matched, None);
-        assert_eq!(show.state().on_air, Action::Blackout);
-        assert!(show
-            .frame()
-            .pixels
-            .chunks_exact(4)
-            .all(|px| px[..3] == [0, 0, 0]));
+        // The fallback is on air, cycling (at t=10 the second core viz, sand).
+        assert_eq!(
+            show.state().on_air,
+            Action::Look {
+                viz: "sand".to_string(),
+                patch: "fallback".to_string(),
+            }
+        );
+        assert!(show.frame().pixels.iter().any(|&p| p != 0));
     }
 
     #[test]
@@ -840,5 +1057,52 @@ mod tests {
         apply_opacity(&mut dim, 0.5);
         assert_eq!(dim.pixels[0..4], [0, 0, 0, 0xFF]);
         assert_eq!(dim.pixels[15 * 4..15 * 4 + 4], [15, 15, 0, 0xFF]);
+    }
+
+    #[test]
+    fn empty_show_goes_live_with_the_fallback() {
+        // Go-live with nothing prepared: an empty set and no cuts. The mic is
+        // the source, so nothing ever matches, and the fallback is on air.
+        let mut show = Show::empty(Mic, SIZE);
+        show.tick(1.0);
+        let state = show.state();
+        assert_eq!(state.matched, None);
+        assert_eq!(state.next, None);
+        assert_eq!(state.track, None);
+        assert_eq!(state.bpm, 0.0);
+        assert!(matches!(state.on_air, Action::Look { .. }));
+        let frame = show.frame();
+        assert!(frame.pixels.iter().any(|&p| p != 0));
+    }
+
+    #[test]
+    fn fallback_cycles_through_the_core_vizzes() {
+        let mut show = Show::empty(Mic, SIZE);
+        let viz_at = |show: &Show<Mic>| match show.state().on_air {
+            Action::Look { viz, .. } => viz,
+            Action::Blackout => String::new(),
+        };
+        show.tick(0.0);
+        assert_eq!(viz_at(&show), "loom");
+        show.tick(FALLBACK_STEP + 0.5);
+        assert_eq!(viz_at(&show), "sand");
+        show.tick(FALLBACK_STEP * 2.0 + 0.5);
+        assert_eq!(viz_at(&show), "wave");
+        // Past one full cycle, it wraps to the first viz.
+        show.tick(fallback_cycle() + 0.25);
+        assert_eq!(viz_at(&show), "loom");
+    }
+
+    #[test]
+    fn take_a_look_with_nothing_prepared_draws_over_the_fallback() {
+        let mut show = Show::empty(Mic, SIZE);
+        show.tick(0.0);
+        let look = Action::Look {
+            viz: "sand".to_string(),
+            patch: "drift".to_string(),
+        };
+        show.take_now(look.clone());
+        assert_eq!(show.state().on_air, look);
+        assert!(show.frame().pixels.iter().any(|&p| p != 0));
     }
 }

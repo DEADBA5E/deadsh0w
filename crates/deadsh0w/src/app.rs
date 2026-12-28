@@ -1,11 +1,11 @@
 //! The window: deadsh0w as a native app (winit + wgpu + egui, via eframe).
 //!
-//! The app opens on the sources screen — browse a cdb library (playlists →
-//! tracks), a rekordbox USB export, the deck, or the input — and picking a
-//! track hands its parsed `Reading` to the cut editor. The cut screen draws
-//! the renderer live into the window ([`rend3r::draw`] over the active
-//! reading + timeline) while egui draws the cut + render controls, and
-//! renders the cut offline to an mp4 at 1:1 / 4:5 / 9:16 through
+//! The app opens on the show screen (auto-pilot on air, [`crate::show_screen`])
+//! and switches to the sources screen — browse a cdb library (playlists →
+//! tracks), a rekordbox USB export, the deck, or the input — and the cut
+//! editor, which draws the renderer live into the window ([`rend3r::draw`]
+//! over the active reading + timeline) while egui draws the cut + render
+//! controls, and renders the cut offline to an mp4 at 1:1 / 4:5 / 9:16 through
 //! [`rend3r::render_mp4`].
 //!
 //! The app state and the cut/render logic are plain functions and fields, so
@@ -21,13 +21,14 @@ use rend3r::{
 
 use crate::deck::{DeckState, DeckWatcher};
 use crate::readings::ReadingListing;
+use crate::show_screen::ShowScreen;
 use crate::sources::{DeckSource, SourceTab, SourceTrack, Sources};
 use crate::theme;
 
-/// The app's two screens, in the mockup's order (render folds into cut; show
-/// is not yet).
+/// The app's three screens: show (the default face), sources, and cut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    Show,
     Sources,
     Cut,
 }
@@ -36,6 +37,7 @@ impl Screen {
     /// The mark's section word.
     fn word(self) -> &'static str {
         match self {
+            Screen::Show => "SHOW",
             Screen::Sources => "SOURCES",
             Screen::Cut => "CUT",
         }
@@ -101,6 +103,7 @@ fn default_sections() -> Vec<EditableSection> {
 /// The editor: a reading, a timeline of sections, and the export settings.
 pub struct DeadshowApp {
     screen: Screen,
+    show_screen: ShowScreen,
     sources: Sources,
     src_tab: SourceTab,
     src_playlist: usize,
@@ -123,7 +126,8 @@ impl Default for DeadshowApp {
         let sections = default_sections();
         let (start, end) = sections_span(&sections);
         DeadshowApp {
-            screen: Screen::Sources,
+            screen: Screen::Show,
+            show_screen: ShowScreen::new(),
             sources: Sources::empty(),
             src_tab: SourceTab::Cdb,
             src_playlist: 0,
@@ -312,6 +316,7 @@ impl DeadshowApp {
         ui.horizontal(|ui| {
             mark(ui, self.screen.word());
             ui.separator();
+            ui.selectable_value(&mut self.screen, Screen::Show, "show");
             ui.selectable_value(&mut self.screen, Screen::Sources, "sources");
             ui.selectable_value(&mut self.screen, Screen::Cut, "cut");
         });
@@ -762,6 +767,7 @@ impl eframe::App for DeadshowApp {
         egui::TopBottomPanel::top("switcher").show(ctx, |ui| self.switcher_bar(ui));
 
         match self.screen {
+            Screen::Show => self.show_screen.show(ctx),
             Screen::Sources => {
                 egui::CentralPanel::default().show(ctx, |ui| self.sources_screen(ui));
             }
@@ -827,9 +833,9 @@ mod tests {
     }
 
     #[test]
-    fn default_opens_on_sources_with_no_reading() {
+    fn default_opens_on_show_with_no_reading() {
         let app = DeadshowApp::default();
-        assert_eq!(app.screen, Screen::Sources);
+        assert_eq!(app.screen, Screen::Show);
         assert!(app.reading().is_none());
         assert!(app.render_mp4_bytes().is_empty());
     }

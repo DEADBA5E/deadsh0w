@@ -352,6 +352,83 @@ impl DeckWatcher for ProDJLink {
     }
 }
 
+/// The line-in (mic) source: the room, with no track identity.
+///
+/// The show's fallback follows the mic when the deck is silent or absent. A
+/// mic reports an empty [`DeckState`] (no track, no tempo, no grid); its
+/// presence is the signal, not any track. The show draws the fallback off the
+/// live clock for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Mic;
+
+impl DeckWatcher for Mic {
+    fn state(&self) -> DeckState {
+        DeckState::empty()
+    }
+
+    fn advance(&mut self, _now: f32) -> Vec<Moment> {
+        Vec::new()
+    }
+}
+
+/// Which live source the show tracks: the deck ([`ProDJLink`]), the room
+/// ([`Mic`], line-in), or a scripted rehearsal deck ([`Simulated`]).
+///
+/// The show is generic over one [`DeckWatcher`]; this enum is the one the app
+/// holds, so the source can switch (deck / mic / rehearsal) without the show's
+/// type changing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    Deck(ProDJLink),
+    Mic(Mic),
+    Rehearsal(Simulated),
+}
+
+impl Source {
+    /// The live deck, heard nothing yet: it draws the fallback until packets
+    /// arrive.
+    pub fn deck() -> Self {
+        Source::Deck(ProDJLink::new())
+    }
+
+    /// The room: line-in, no track. Always the fallback.
+    pub fn mic() -> Self {
+        Source::Mic(Mic)
+    }
+
+    /// A scripted rehearsal deck playing `script` against the clock.
+    pub fn rehearsal(script: DeckScript) -> Self {
+        Source::Rehearsal(Simulated::new(script))
+    }
+
+    /// The source's short name, for the deck watch.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Source::Deck(_) => "deck",
+            Source::Mic(_) => "mic",
+            Source::Rehearsal(_) => "rehearsal",
+        }
+    }
+}
+
+impl DeckWatcher for Source {
+    fn state(&self) -> DeckState {
+        match self {
+            Source::Deck(deck) => deck.state(),
+            Source::Mic(mic) => mic.state(),
+            Source::Rehearsal(deck) => deck.state(),
+        }
+    }
+
+    fn advance(&mut self, now: f32) -> Vec<Moment> {
+        match self {
+            Source::Deck(deck) => deck.advance(now),
+            Source::Mic(mic) => mic.advance(now),
+            Source::Rehearsal(deck) => deck.advance(now),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +742,57 @@ mod tests {
         ] {
             assert_eq!(l1nk_reading(session), golden);
         }
+    }
+
+    #[test]
+    fn mic_reports_an_empty_deck_and_no_moments() {
+        let mut mic = Mic;
+        assert_eq!(mic.state(), DeckState::empty());
+        assert!(mic.advance(10.0).is_empty());
+        assert_eq!(mic.state(), DeckState::empty());
+    }
+
+    #[test]
+    fn source_names_each_kind() {
+        assert_eq!(Source::deck().name(), "deck");
+        assert_eq!(Source::mic().name(), "mic");
+        assert_eq!(
+            Source::rehearsal(DeckScript {
+                track_id: 1,
+                bpm: 120.0,
+                duration: 10.0,
+                title: String::new(),
+                artist: String::new(),
+                key: String::new(),
+                moments: vec![],
+            })
+            .name(),
+            "rehearsal"
+        );
+    }
+
+    #[test]
+    fn source_delegates_to_each_watcher() {
+        let mut rehearsal = Source::rehearsal(DeckScript {
+            track_id: 9,
+            bpm: 126.0,
+            duration: 10.0,
+            title: "Boogie — csquared".to_string(),
+            artist: "boogie".to_string(),
+            key: "8A".to_string(),
+            moments: vec![],
+        });
+        assert_eq!(rehearsal.state().track_id, Some(9));
+        rehearsal.advance(0.0);
+        rehearsal.advance(1.0);
+        assert_eq!(rehearsal.state().position, 1.0);
+
+        let mut deck = Source::deck();
+        assert_eq!(deck.state(), DeckState::empty());
+        assert!(deck.advance(1.0).is_empty());
+
+        let mut mic = Source::mic();
+        assert_eq!(mic.state(), DeckState::empty());
+        assert!(mic.advance(1.0).is_empty());
     }
 }

@@ -2,8 +2,10 @@
 //!
 //! The binary is a thin shell over this library: [`main_entry`] opens the
 //! window for a bare `deadsh0w`, and dispatches subcommands (`render`, a viz
-//! name) to [`cli`]. The editor lives in [`app`]: egui draws the cut + render
-//! controls and the renderer draws live to the window.
+//! name) to [`cli`]. The window opens to the show screen ([`show_screen`]:
+//! auto-pilot on air), with the sources screen ([`sources`]) and the cut
+//! editor ([`app`]) beside it: egui draws the controls and the renderer draws
+//! live to the window.
 
 pub mod app;
 pub mod cdb;
@@ -14,6 +16,7 @@ pub mod prodjlink;
 pub mod readings;
 pub mod rekordbox;
 pub mod show;
+pub mod show_screen;
 pub mod sources;
 pub mod theme;
 

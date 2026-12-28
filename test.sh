@@ -23,7 +23,7 @@ for f in \
   crates/deadsh0w/src/lib.rs crates/deadsh0w/src/cli.rs \
   crates/deadsh0w/src/deck.rs crates/deadsh0w/src/app.rs \
   crates/deadsh0w/src/readings.rs crates/deadsh0w/src/show.rs \
-  crates/deadsh0w/src/sources.rs crates/deadsh0w/src/theme.rs \
+  crates/deadsh0w/src/show_screen.rs crates/deadsh0w/src/sources.rs crates/deadsh0w/src/theme.rs \
   crates/deadsh0w/assets/fonts/Orbitron-Bold.ttf \
   crates/deadsh0w/assets/fonts/JetBrainsMono-Regular.ttf \
   crates/deadsh0w/assets/fonts/JetBrainsMono-Bold.ttf \
