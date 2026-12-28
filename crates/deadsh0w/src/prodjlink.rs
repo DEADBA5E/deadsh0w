@@ -453,6 +453,21 @@ pub fn parse_keep_alive(bytes: &[u8]) -> Option<KeepAlive> {
     })
 }
 
+/// Build a keep-alive packet (type 0x06 on the announce port): what a device
+/// sends so the players address status packets to it. `number` is the device's
+/// slot on the link (1..=6 reads as a mixer; 17..=31 as a computer).
+pub fn keep_alive(number: u8, name: &str) -> Vec<u8> {
+    let mut b = vec![0u8; 0x36];
+    b[..10].copy_from_slice(MAGIC);
+    b[10] = packet_type::KEEP_ALIVE;
+    let name = name.as_bytes();
+    let n = name.len().min(20);
+    b[0x0c..0x0c + n].copy_from_slice(&name[..n]);
+    b[0x24] = number;
+    b[0x34] = 4; // device type 4: a computer/software on the link
+    b
+}
+
 // MARK: - one recorded datagram
 
 /// One recorded datagram of a `prodjlink-session/1` capture.

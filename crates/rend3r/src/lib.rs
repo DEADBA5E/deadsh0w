@@ -86,6 +86,9 @@ pub enum VizKind {
     E8,
     Sand,
     Clip,
+    Wave,
+    Bz,
+    Turing,
 }
 
 impl VizKind {
@@ -96,6 +99,9 @@ impl VizKind {
             "e8" => VizKind::E8,
             "sand" => VizKind::Sand,
             "clip" => VizKind::Clip,
+            "wave" => VizKind::Wave,
+            "bz" => VizKind::Bz,
+            "turing" => VizKind::Turing,
             _ => VizKind::Loom,
         }
     }
@@ -193,6 +199,53 @@ pub fn render(kind: VizKind, size: Size, seed: u32) -> Frame {
                 }
             }
         }
+        VizKind::Wave => {
+            // a sine wave running down the frame, the mockup's wave look.
+            for y in 0..h {
+                let phase = (y as f32 / hf) * 6.0 * std::f32::consts::PI;
+                let x = (wf / 2.0 + phase.sin() * wf * 0.35).round() as i32;
+                if x >= 0 && (x as u32) < w {
+                    frame.set_pixel(x as u32, y, ACCENT);
+                }
+            }
+        }
+        VizKind::Bz => {
+            // coarse reaction-diffusion rings, a BZ look without the stepper.
+            let cx = wf / 2.0;
+            let cy = hf / 2.0;
+            for _ in 0..70 {
+                let a = rng.next_f32() * std::f32::consts::TAU;
+                let r = rng.next_f32() * 150.0;
+                let x = (cx + a.cos() * r) as i32;
+                let y = (cy + a.sin() * r) as i32;
+                if x >= 0 && (x as u32) < w && y >= 0 && (y as u32) < h {
+                    frame.set_pixel(x as u32, y as u32, [0xFF, 0x55, 0x22, 0xFF]);
+                }
+            }
+        }
+        VizKind::Turing => {
+            // a deterministic spot lattice, a turing look without the stepper.
+            let step = 16_u32;
+            for gy in 0..h / step + 1 {
+                for gx in 0..w / step + 1 {
+                    let v = 0.5 + 0.5 * ((gx as f32 * 1.3).sin() * (gy as f32 * 0.9).cos());
+                    let r = (v * step as f32 * 0.4) as i32;
+                    let cx = (gx * step) as i32;
+                    let cy = (gy * step) as i32;
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            if dx * dx + dy * dy <= r * r {
+                                let x = cx + dx;
+                                let y = cy + dy;
+                                if x >= 0 && (x as u32) < w && y >= 0 && (y as u32) < h {
+                                    frame.set_pixel(x as u32, y as u32, [0xFF, 0xFF, 0xFF, 0xFF]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     frame
@@ -234,6 +287,9 @@ mod tests {
             VizKind::E8,
             VizKind::Sand,
             VizKind::Clip,
+            VizKind::Wave,
+            VizKind::Bz,
+            VizKind::Turing,
         ] {
             let f = render(viz, Size::new(32, 32), 7);
             assert!(f.pixels.iter().any(|&p| p != 0), "{viz:?} was blank");

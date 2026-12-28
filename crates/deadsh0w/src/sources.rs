@@ -7,11 +7,12 @@
 //! [`crate::readings`] are test fixtures only — never this path's source.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use rend3r::Reading;
 
 use crate::cdb::{Catalog, Playlist, PlaylistKind};
-use crate::deck::ProDJLink;
+use crate::deck::{DeckState, DeckWatcher, ProDJLink};
 use crate::rekordbox;
 
 /// The sources screen's tabs, in the mockup's order.
@@ -162,12 +163,18 @@ impl UsbLibrary {
     }
 }
 
-/// The ProDJLink deck source: the player's live state, read from the wire or a
-/// recorded capture. The live listener is not wired into the window yet, so it
-/// sits empty until one feeds it packets.
+/// The ProDJLink deck source: the player's live state, read from the wire by
+/// the listener ([`crate::listener`]) or fed a recorded capture in tests.
 #[derive(Default)]
 pub struct DeckSource {
-    pub link: ProDJLink,
+    pub link: Arc<Mutex<ProDJLink>>,
+}
+
+impl DeckSource {
+    /// The live deck state (a lock over the listener's shared state).
+    pub fn state(&self) -> DeckState {
+        self.link.lock().expect("deck lock").state()
+    }
 }
 
 /// Every source the editor can cut from.

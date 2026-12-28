@@ -19,10 +19,10 @@ use rend3r::{
     Section, Shape, Size, Span, Timeline, Transition, TransitionKind, Viz,
 };
 
-use crate::deck::{DeckState, DeckWatcher};
+use crate::deck::DeckState;
 use crate::readings::ReadingListing;
 use crate::show_screen::ShowScreen;
-use crate::sources::{CdbLibrary, DeckSource, SourceTab, SourceTrack, Sources};
+use crate::sources::{CdbLibrary, DeckSource, SourceTab, SourceTrack, Sources, UsbLibrary};
 use crate::theme;
 
 /// The app's three screens: show (the default face), sources, and cut.
@@ -109,6 +109,8 @@ pub struct DeadshowApp {
     src_playlist: usize,
     cdb_browse: PathBuf,
     cdb_error: Option<String>,
+    usb_browse: PathBuf,
+    usb_error: Option<String>,
     readings: Vec<ReadingListing>,
     reading_index: usize,
     sections: Vec<EditableSection>,
@@ -135,6 +137,8 @@ impl Default for DeadshowApp {
             src_playlist: 0,
             cdb_browse: home_dir(),
             cdb_error: None,
+            usb_browse: home_dir(),
+            usb_error: None,
             readings: Vec::new(),
             reading_index: 0,
             sections,
@@ -350,7 +354,14 @@ impl DeadshowApp {
                     &mut playlist,
                 )
             }
-            SourceTab::Usb => picked = usb_tab(ui, &self.sources),
+            SourceTab::Usb => {
+                picked = usb_tab(
+                    ui,
+                    &mut self.sources,
+                    &mut self.usb_browse,
+                    &mut self.usb_error,
+                )
+            }
             SourceTab::Deck => deck_tab(ui, &self.sources.deck),
             SourceTab::Input => input_tab(ui),
         }
@@ -501,18 +512,24 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// The in-app cdb picker: navigate a directory tree and choose a `.cdb`.
-/// Returns `Some(path)` when a `.cdb` file is chosen. It is a small browser
-/// rather than a native dialog because the app builds offline from vendored
-/// crates — no new dependencies, works on mac and linux alike.
-fn cdb_browser(ui: &mut egui::Ui, dir: &mut PathBuf) -> Option<PathBuf> {
+/// What the in-app picker picks: a `.cdb` file or a directory.
+#[derive(Clone, Copy, PartialEq)]
+enum Pick {
+    Cdb,
+    Folder,
+}
+
+/// The in-app picker: navigate a directory tree and choose a `.cdb` file (Cdb)
+/// or the current directory (Folder). A small browser rather than a native
+/// dialog, so the offline vendored build stays intact — works on mac and linux.
+fn browser(ui: &mut egui::Ui, dir: &mut PathBuf, pick: Pick) -> Option<PathBuf> {
     let mut picked = None;
 
-    ui.label(
-        egui::RichText::new("BROWSE FOR A .cdb LIBRARY")
-            .size(10.0)
-            .color(theme::DIM2),
-    );
+    let title = match pick {
+        Pick::Cdb => "BROWSE FOR A .cdb LIBRARY",
+        Pick::Folder => "BROWSE FOR A REKORDBOX EXPORT (the PIONEER folder)",
+    };
+    ui.label(egui::RichText::new(title).size(10.0).color(theme::DIM2));
     ui.monospace(dir.display().to_string());
     ui.horizontal(|ui| {
         if ui.small_button("home").clicked() {
@@ -522,6 +539,9 @@ fn cdb_browser(ui: &mut egui::Ui, dir: &mut PathBuf) -> Option<PathBuf> {
             if let Some(parent) = dir.parent() {
                 *dir = parent.to_path_buf();
             }
+        }
+        if pick == Pick::Folder && ui.small_button("use this folder").clicked() {
+            picked = Some(dir.clone());
         }
     });
     ui.separator();
@@ -557,10 +577,11 @@ fn cdb_browser(ui: &mut egui::Ui, dir: &mut PathBuf) -> Option<PathBuf> {
                     if ui.selectable_label(false, format!("{name}/")).clicked() {
                         *dir = path;
                     }
-                } else if path.extension().and_then(|e| e.to_str()) == Some("cdb") {
-                    if ui.selectable_label(false, name).clicked() {
-                        picked = Some(path);
-                    }
+                } else if pick == Pick::Cdb
+                    && path.extension().and_then(|e| e.to_str()) == Some("cdb")
+                    && ui.selectable_label(false, name).clicked()
+                {
+                    picked = Some(path);
                 }
             }
         });
@@ -578,11 +599,7 @@ fn cdb_tab(
     let mut switch = false;
     if let Some(lib) = &sources.cdb {
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("LIBRARY")
-                    .size(10.0)
-                    .color(theme::DIM2),
-            );
+            ui.label(egui::RichText::new("LIBRARY").size(10.0).color(theme::DIM2));
             ui.monospace(lib.path.display().to_string());
             switch = ui.small_button("switch…").clicked();
         });
@@ -593,7 +610,7 @@ fn cdb_tab(
 
     // No library open: the in-app picker.
     if sources.cdb.is_none() {
-        if let Some(path) = cdb_browser(ui, browse) {
+        if let Some(path) = browser(ui, browse, Pick::Cdb) {
             match CdbLibrary::open(path) {
                 Ok(lib) => {
                     *error = None;
@@ -663,23 +680,49 @@ fn cdb_tab(
 }
 
 /// The USB tab: the export's tracks, in `rekordbox.xml` order.
-fn usb_tab(ui: &mut egui::Ui, sources: &Sources) -> Option<ReadingListing> {
-    let Some(lib) = &sources.usb else {
-        ui.colored_label(
-            theme::DIM,
-            "no rekordbox USB — set DEADSH0W_USB to a PIONEER export, or plug in a stick",
-        );
-        return None;
-    };
+fn usb_tab(
+    ui: &mut egui::Ui,
+    sources: &mut Sources,
+    browse: &mut PathBuf,
+    error: &mut Option<String>,
+) -> Option<ReadingListing> {
+    // The open-stick header: its root, and a way to switch.
+    let mut switch = false;
+    if let Some(lib) = &sources.usb {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("STICK · PIONEER")
+                    .size(10.0)
+                    .color(theme::DIM2),
+            );
+            ui.monospace(lib.root.display().to_string());
+            switch = ui.small_button("switch…").clicked();
+        });
+    }
+    if switch {
+        sources.usb = None;
+    }
 
+    if sources.usb.is_none() {
+        if let Some(path) = browser(ui, browse, Pick::Folder) {
+            match UsbLibrary::open(&path) {
+                Ok(lib) => {
+                    *error = None;
+                    sources.usb = Some(lib);
+                }
+                Err(e) => *error = Some(e.to_string()),
+            }
+        }
+        if let Some(err) = error {
+            ui.colored_label(theme::RED, format!("could not open export: {err}"));
+        }
+        return None;
+    }
+
+    let lib = sources.usb.as_ref().expect("just checked");
     let mut picked = None;
     let tracks = lib.tracks();
     egui::ScrollArea::vertical().show(ui, |ui| {
-        ui.label(
-            egui::RichText::new("STICK · PIONEER")
-                .size(10.0)
-                .color(theme::DIM2),
-        );
         for (i, track) in tracks.iter().enumerate() {
             if track_row(ui, track).clicked() {
                 if let Some(reading) = lib.reading(i) {
@@ -723,13 +766,16 @@ fn deck_tab(ui: &mut egui::Ui, deck: &DeckSource) {
         "ProDJLink · the players, read live off the wire",
     );
     ui.add_space(8.0);
-    let state = deck.link.state();
+    let state = deck.state();
     deck_row(ui, 1, Some(&state));
     for number in 2..=4u8 {
         deck_row(ui, number, None);
     }
     ui.add_space(8.0);
-    ui.colored_label(theme::DIM2, "no listener wired yet — the decks read empty");
+    ui.colored_label(
+        theme::DIM2,
+        "listening on 50000/50001/50002 — feed it a deck on the wire",
+    );
 }
 
 /// One deck row: its number (red when a track is loaded), title, and position.
@@ -912,6 +958,15 @@ impl eframe::App for DeadshowApp {
 
 /// Open the window and run the editor until it closes.
 pub fn run() -> eframe::Result<()> {
+    // The live sources start before the window: the Pro DJ Link listener (feeds
+    // the deck source) and the hand channel (the phone remote). Both are
+    // best-effort on their own threads, so the window opens with or without
+    // decks on the wire or a phone connected.
+    let link = crate::listener::spawn();
+    std::thread::spawn(|| {
+        let _ = crate::channel::serve(&format!("127.0.0.1:{}", crate::channel::DEFAULT_PORT));
+    });
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         renderer: eframe::Renderer::Wgpu,
@@ -920,10 +975,12 @@ pub fn run() -> eframe::Result<()> {
     eframe::run_native(
         "deadsh0w",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
+            let mut sources = Sources::discover();
+            sources.deck.link = link;
             let app = DeadshowApp {
-                sources: Sources::discover(),
+                sources,
                 ..Default::default()
             };
             Ok(Box::new(app))

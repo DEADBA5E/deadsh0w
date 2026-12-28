@@ -165,6 +165,14 @@ pub fn render_cut_with(out: &str, opts: &RenderOpts) -> String {
 /// Dispatch the process arguments: `render OUT [..]`, `hand [--port N]`, or a
 /// bare viz name.
 pub fn run(args: &[String]) -> u8 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        eprintln!(
+            "usage: deadsh0w render OUT.mp4 [--shape 1:1|4:5|9:16] [--fps 24|30|60] [--start S] [--end E]"
+        );
+        eprintln!("       deadsh0w hand [--port N]");
+        eprintln!("       deadsh0w [viz-name]");
+        return 0;
+    }
     match args.first().map(|s| s.as_str()) {
         Some("render") => match args.get(1) {
             Some(out) => {

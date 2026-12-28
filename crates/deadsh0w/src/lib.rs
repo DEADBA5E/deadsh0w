@@ -12,6 +12,7 @@ pub mod cdb;
 pub mod channel;
 pub mod cli;
 pub mod deck;
+pub mod listener;
 pub mod prodjlink;
 pub mod readings;
 pub mod rekordbox;
