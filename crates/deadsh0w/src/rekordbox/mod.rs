@@ -1,18 +1,25 @@
-//! The rekordbox reader: a USB export's `PIONEER/` tree read into readings.
+//! The rekordbox reader: a USB export's `PIONEER/` tree and the desktop
+//! library's `master.db`, read into readings.
 //!
-//! In: `rekordbox.xml` (the tracks) and the `USBANLZ/` analysis files (each
-//! track's grid, cues, phrases, and waveforms). Out: one [`Reading`] per
-//! track, with the track's identity, its beat grid, and its waveforms — and a
+//! In: `rekordbox.xml` (the USB export's tracks), the `USBANLZ/` analysis
+//! files (each track's grid, cues, phrases, and waveforms), and the desktop
+//! library's SQLCipher-encrypted `master.db` (the same tracks, joined to
+//! artist, album, genre, key, and label). Out: one [`Reading`] per track,
+//! with the track's identity, its beat grid, and its waveforms — and a
 //! [`Reading::to_render`] view that hands the renderer the analysis it draws
 //! from. A pure parser: nothing here writes, and nothing touches the audio.
 //!
 //! This is the reader half of DEADCA7's rekordbox work (`Rekordbox`'s
-//! `MasterDB` and `Pioneer`'s `Anlz`), ported from Swift. `master.db` (the
-//! desktop library, SQLCipher-encrypted) is a later step; the USB export's
-//! `rekordbox.xml` carries the same tracks.
+//! `MasterDB` and `Pioneer`'s `Anlz`), ported from Swift.
 
 pub mod anlz;
+pub mod masterdb;
 pub mod xml;
+
+mod aes;
+mod blowfish;
+mod sha512;
+mod sqlcipher;
 
 use std::path::Path;
 
@@ -56,6 +63,9 @@ pub struct Track {
     pub genre: String,
     /// The musical key (`12A`, `06A`, …), as `Tonality`.
     pub key: String,
+    /// The record label, as `Label` (`rekordbox.xml`) or `djmdLabel`
+    /// (`master.db`).
+    pub label: String,
     /// Tempo in BPM.
     pub bpm: f32,
     /// Length in seconds.
@@ -265,6 +275,7 @@ fn track_from(e: &xml::Element) -> Track {
         album: e.attr("Album").unwrap_or_default().to_string(),
         genre: e.attr("Genre").unwrap_or_default().to_string(),
         key: e.attr("Tonality").unwrap_or_default().to_string(),
+        label: e.attr("Label").unwrap_or_default().to_string(),
         bpm: e
             .attr("AverageBpm")
             .and_then(|s| s.parse().ok())
