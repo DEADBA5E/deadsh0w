@@ -35,7 +35,14 @@ v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
   `Section`s, a `Look` (viz id + `Patch` + `Follow`), a `Viz` contract
   (`describe` returns its params, lanes, choices, and patch bank), and a `Set`
   (an ordered tracklist from a cdb playlist, with a look — viz + patch — per
-  track, matched by title/artist/tempo/key). The insta
+  track, matched by title/artist/tempo/key). The moment-anchored cue engine lives
+  in `rend3r::cue`: a `Cue` is `{ action, anchor }` — `action` takes a `Look`
+  (viz + patch) or a `Blackout`, and `anchor` names the moment (`now`,
+  `next-drop`, `next-build`, `next-break`, `next-phrase`, or `bar-N`).
+  `Cue::fire_at` computes the next time the deck crosses the anchor's moment from
+  a `Reading` and the deck's position (pure, deterministic, no wall clock), and a
+  `CueQueue` holds ordered cues and fires each exactly once as the deck crosses
+  its moment. The insta
   export lives in `rend3r::export`: `render_mp4(reading, timeline, spec)` draws
   the same `draw` over a `[start, end)` range at a `Shape` (1:1 1080x1080, 4:5
   1080x1350, 9:16 1080x1920) and `fps` (24/30/60), then encodes + muxes to mp4 —

@@ -13,6 +13,7 @@ for f in \
   Cargo.toml \
   crates/rend3r/Cargo.toml crates/rend3r/src/lib.rs \
   crates/rend3r/src/model.rs crates/rend3r/src/paint.rs \
+  crates/rend3r/src/cue.rs \
   crates/rend3r/src/export.rs \
   crates/rend3r/src/viz/mod.rs crates/rend3r/src/viz/catalog.rs \
   crates/rend3r/src/viz/loom.rs crates/rend3r/src/viz/sand.rs \

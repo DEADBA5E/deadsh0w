@@ -5,11 +5,13 @@
 //! seed)` always produces the same pixels. A frame is a flat RGBA8 buffer,
 //! `width * height * 4` bytes.
 
+pub mod cue;
 pub mod export;
 pub mod model;
 pub mod paint;
 pub mod viz;
 
+pub use cue::{bar_start, Action, Anchor, Cue, CueQueue};
 pub use model::{
     describe, BeatGrid, Choice, Energy, Follow, FollowKind, HotCue, Lane, Look, Moment, MomentKind,
     Param, Patch, Reading, Section, Set, SetEntry, Span, Timeline, Track, Transition,
