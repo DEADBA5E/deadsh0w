@@ -748,15 +748,6 @@ mod tests {
         d
     }
 
-    /// Shut a listener's socket so its next accept fails (std-only; the server
-    /// otherwise serves forever).
-    fn break_listener(listener: &TcpListener) {
-        use std::os::fd::{AsRawFd, FromRawFd};
-        let stream = unsafe { TcpStream::from_raw_fd(listener.as_raw_fd()) };
-        let _ = stream.shutdown(std::net::Shutdown::Both);
-        std::mem::forget(stream);
-    }
-
     fn socket_pair() -> (TcpStream, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -970,9 +961,16 @@ mod tests {
         assert_eq!(status, 200);
         assert!(String::from_utf8_lossy(&body).contains("ok"));
 
-        break_listener(&listener);
+        // Stop the server portably. shutdown() only breaks a blocked accept on
+        // Linux; on BSD/macOS it is ENOTCONN and accept keeps blocking. Marking
+        // the socket non-blocking (a per-open-file flag shared with the clone)
+        // and connecting once wakes the serving thread's accept, which then
+        // loops to a non-blocking accept with no pending connection and returns
+        // WouldBlock, ending run with that error.
+        listener.set_nonblocking(true).unwrap();
+        let _ = TcpStream::connect(addr);
         let err = handle.join().unwrap().unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
         let _ = std::fs::remove_dir_all(&public);
     }
 

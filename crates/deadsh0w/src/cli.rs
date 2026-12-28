@@ -418,19 +418,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Shut a listener's socket so its next accept fails (std-only; the server
-    /// otherwise serves forever).
-    fn break_listener(listener: &std::net::TcpListener) {
-        use std::os::fd::{AsRawFd, FromRawFd};
-        let stream = unsafe { std::net::TcpStream::from_raw_fd(listener.as_raw_fd()) };
-        let _ = stream.shutdown(std::net::Shutdown::Both);
-        std::mem::forget(stream);
-    }
-
     #[test]
     fn serve_bound_reports_a_broken_listener() {
+        // A non-blocking listener with no pending connection fails its first
+        // accept, so serve_bound reports the server stopping. This is portable:
+        // shutdown() on a listening socket only breaks accept on Linux, where
+        // on BSD/macOS it returns ENOTCONN and accept keeps blocking.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        break_listener(&listener);
+        listener.set_nonblocking(true).unwrap();
         let public = std::env::temp_dir().join(format!("deadsh0w-serve-{}", std::process::id()));
         std::fs::create_dir_all(&public).unwrap();
         assert_eq!(serve_bound(listener, &public), 1);
