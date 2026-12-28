@@ -22,7 +22,7 @@ use rend3r::{
 use crate::deck::{DeckState, DeckWatcher};
 use crate::readings::ReadingListing;
 use crate::show_screen::ShowScreen;
-use crate::sources::{DeckSource, SourceTab, SourceTrack, Sources};
+use crate::sources::{CdbLibrary, DeckSource, SourceTab, SourceTrack, Sources};
 use crate::theme;
 
 /// The app's three screens: show (the default face), sources, and cut.
@@ -107,6 +107,8 @@ pub struct DeadshowApp {
     sources: Sources,
     src_tab: SourceTab,
     src_playlist: usize,
+    cdb_browse: PathBuf,
+    cdb_error: Option<String>,
     readings: Vec<ReadingListing>,
     reading_index: usize,
     sections: Vec<EditableSection>,
@@ -131,6 +133,8 @@ impl Default for DeadshowApp {
             sources: Sources::empty(),
             src_tab: SourceTab::Cdb,
             src_playlist: 0,
+            cdb_browse: home_dir(),
+            cdb_error: None,
             readings: Vec::new(),
             reading_index: 0,
             sections,
@@ -337,7 +341,15 @@ impl DeadshowApp {
         let mut picked = None;
         let mut playlist = self.src_playlist;
         match self.src_tab {
-            SourceTab::Cdb => picked = cdb_tab(ui, &self.sources, &mut playlist),
+            SourceTab::Cdb => {
+                picked = cdb_tab(
+                    ui,
+                    &mut self.sources,
+                    &mut self.cdb_browse,
+                    &mut self.cdb_error,
+                    &mut playlist,
+                )
+            }
             SourceTab::Usb => picked = usb_tab(ui, &self.sources),
             SourceTab::Deck => deck_tab(ui, &self.sources.deck),
             SourceTab::Input => input_tab(ui),
@@ -482,19 +494,121 @@ impl DeadshowApp {
 
 /// The cdb tab: playlists on the left, the selected playlist's tracks on the
 /// right. Clicking a track returns the listing to open in the cut editor.
+/// The directory the cdb picker starts in: HOME, else the root.
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The in-app cdb picker: navigate a directory tree and choose a `.cdb`.
+/// Returns `Some(path)` when a `.cdb` file is chosen. It is a small browser
+/// rather than a native dialog because the app builds offline from vendored
+/// crates — no new dependencies, works on mac and linux alike.
+fn cdb_browser(ui: &mut egui::Ui, dir: &mut PathBuf) -> Option<PathBuf> {
+    let mut picked = None;
+
+    ui.label(
+        egui::RichText::new("BROWSE FOR A .cdb LIBRARY")
+            .size(10.0)
+            .color(theme::DIM2),
+    );
+    ui.monospace(dir.display().to_string());
+    ui.horizontal(|ui| {
+        if ui.small_button("home").clicked() {
+            *dir = home_dir();
+        }
+        if ui.small_button("up").clicked() {
+            if let Some(parent) = dir.parent() {
+                *dir = parent.to_path_buf();
+            }
+        }
+    });
+    ui.separator();
+
+    egui::ScrollArea::vertical()
+        .max_height(300.0)
+        .show(ui, |ui| {
+            let entries = match std::fs::read_dir(&*dir) {
+                Ok(rd) => rd.filter_map(Result::ok).collect::<Vec<_>>(),
+                Err(e) => {
+                    ui.colored_label(theme::DIM, format!("could not read {dir:?}: {e}"));
+                    return;
+                }
+            };
+
+            let mut rows: Vec<_> = entries
+                .iter()
+                .map(|e| {
+                    (
+                        e.path().is_dir(),
+                        e.path(),
+                        e.file_name().to_string_lossy().to_string(),
+                    )
+                })
+                .collect();
+            rows.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase()))
+            });
+
+            for (is_dir, path, name) in rows {
+                if is_dir {
+                    if ui.selectable_label(false, format!("{name}/")).clicked() {
+                        *dir = path;
+                    }
+                } else if path.extension().and_then(|e| e.to_str()) == Some("cdb") {
+                    if ui.selectable_label(false, name).clicked() {
+                        picked = Some(path);
+                    }
+                }
+            }
+        });
+    picked
+}
+
 fn cdb_tab(
     ui: &mut egui::Ui,
-    sources: &Sources,
+    sources: &mut Sources,
+    browse: &mut PathBuf,
+    error: &mut Option<String>,
     playlist_index: &mut usize,
 ) -> Option<ReadingListing> {
-    let Some(lib) = &sources.cdb else {
-        ui.colored_label(
-            theme::DIM,
-            "no cdb library — set DEADSH0W_CDB or put main.cdb in ~/Music",
-        );
-        return None;
-    };
+    // The open-library header: its path, and a way to switch.
+    let mut switch = false;
+    if let Some(lib) = &sources.cdb {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("LIBRARY")
+                    .size(10.0)
+                    .color(theme::DIM2),
+            );
+            ui.monospace(lib.path.display().to_string());
+            switch = ui.small_button("switch…").clicked();
+        });
+    }
+    if switch {
+        sources.cdb = None;
+    }
 
+    // No library open: the in-app picker.
+    if sources.cdb.is_none() {
+        if let Some(path) = cdb_browser(ui, browse) {
+            match CdbLibrary::open(path) {
+                Ok(lib) => {
+                    *error = None;
+                    sources.cdb = Some(lib);
+                }
+                Err(e) => *error = Some(e.to_string()),
+            }
+        }
+        if let Some(err) = error {
+            ui.colored_label(theme::RED, format!("could not open library: {err}"));
+        }
+        return None;
+    }
+
+    let lib = sources.cdb.as_ref().expect("just checked");
     if lib.playlists.is_empty() {
         ui.colored_label(theme::DIM, "this library has no playlists");
         return None;

@@ -208,18 +208,12 @@ impl Sources {
     }
 }
 
-/// The cdb library to browse: `DEADSH0W_CDB` (a `.cdb` file) when set, else
-/// the cdb tool's default library `~/Music/main.cdb`.
+/// The cdb library to open at startup: `DEADSH0W_CDB` (a `.cdb` file) when
+/// set, else none — the sources screen's in-app picker chooses one. There is
+/// no hardcoded library name or path.
 fn discover_cdb() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("DEADSH0W_CDB") {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    let home = std::env::var_os("HOME")?;
-    let candidate = Path::new(&home).join("Music").join("main.cdb");
-    candidate.is_file().then_some(candidate)
+    let path = std::env::var_os("DEADSH0W_CDB").map(PathBuf::from)?;
+    path.is_file().then_some(path)
 }
 
 /// The mounted rekordbox USB export: `DEADSH0W_USB` (the `PIONEER/` dir) when
