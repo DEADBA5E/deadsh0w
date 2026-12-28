@@ -6,7 +6,11 @@
 //! `width * height * 4` bytes.
 
 pub mod cue;
+pub mod cymatics;
 pub mod export;
+pub mod field;
+pub mod filters;
+pub mod hyper;
 pub mod model;
 pub mod paint;
 pub mod viz;
