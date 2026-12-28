@@ -10,7 +10,7 @@ set -e
 cd "$(dirname "$0")" || exit 1
 
 for f in \
-  README.md AGENTS.md repo.json validate.json public/mockups.html \
+  README.md AGENTS.md repo.json validate.json public/mockups.html public/index.html \
   Cargo.toml .cargo/config.toml \
   crates/rend3r/Cargo.toml crates/rend3r/src/lib.rs \
   crates/rend3r/src/model.rs crates/rend3r/src/paint.rs \
