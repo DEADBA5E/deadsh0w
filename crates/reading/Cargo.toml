@@ -1,0 +1,9 @@
+[package]
+name = "reading"
+version = "0.1.0"
+edition = "2021"
+description = "A track's analysis: the cartridge interface — H/M/L wave, hot cues, phrase, grid, bpm."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }

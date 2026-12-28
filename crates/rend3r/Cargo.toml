@@ -9,5 +9,6 @@ name = "rend3r"
 path = "src/lib.rs"
 
 [dependencies]
+reading = { path = "../reading" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
