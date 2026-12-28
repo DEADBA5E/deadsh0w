@@ -25,7 +25,7 @@
       "expect": { "exit": 0 }
     },
     {
-      "name": "ios hand builds and runs",
+      "name": "ios green",
       "kind": "cli",
       "cli": { "cmd": "sh scripts/validate-ios", "host": "studio" },
       "expect": { "exit": 0 }
