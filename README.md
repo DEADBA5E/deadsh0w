@@ -53,6 +53,12 @@ v0 is a Cargo workspace with two crates, CPU-only (no GPU deps yet):
   `deadsh0w serve [--port N] [--public DIR]` serves the web app (cut + render
   screens) and its JSON API on `http://127.0.0.1:N`.
 
+The deck source lives in `deadsh0w::deck`: a `DeckWatcher` trait giving live
+state (track id, position, bpm, grid), with a fully-tested `Simulated` scripted
+deck (position advances, moments fire) and a best-effort `ProDJLink` that reads
+cdj10k's `follow` lines — tested against a recorded capture, since the real
+players are not on the VPN.
+
 ## the web app
 
 `deadsh0w serve` serves the editor and a small JSON API (std-only HTTP, no

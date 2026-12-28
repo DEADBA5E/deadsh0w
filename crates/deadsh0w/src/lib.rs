@@ -5,6 +5,7 @@
 //! testable lives here so the gate can cover it all.
 
 pub mod cli;
+pub mod deck;
 pub mod server;
 
 /// The binary's entry point: dispatch the process arguments to the CLI.

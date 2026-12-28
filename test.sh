@@ -20,7 +20,7 @@ for f in \
   crates/rend3r/src/viz/wave.rs \
   crates/deadsh0w/Cargo.toml crates/deadsh0w/src/main.rs \
   crates/deadsh0w/src/lib.rs crates/deadsh0w/src/cli.rs \
-  crates/deadsh0w/src/server.rs; do
+  crates/deadsh0w/src/deck.rs crates/deadsh0w/src/server.rs; do
   [ -e "$f" ] || { echo "missing $f" >&2; exit 1; }
 done
 for k in name about platforms queue host public scripts test merge check build validate; do
