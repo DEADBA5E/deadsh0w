@@ -6,6 +6,7 @@
 # gate stays green). Running it again is safe: it rebuilds and replaces the bundle.
 set -eu
 cd "$(dirname "$0")"
+export PATH="$HOME/.cargo/bin:$PATH"
 
 [ "$(uname)" = Darwin ] || { echo "deploy: this host is not macOS; DEADSH0W is a Mac app" >&2; exit 0; }
 
