@@ -4,6 +4,7 @@
 //! process arguments and dispatches to [`cli`] or [`server`]. Everything
 //! testable lives here so the gate can cover it all.
 
+pub mod cdb;
 pub mod cli;
 pub mod deck;
 pub mod prodjlink;
