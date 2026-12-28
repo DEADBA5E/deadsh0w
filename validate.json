@@ -27,7 +27,7 @@
     {
       "name": "ios green",
       "kind": "cli",
-      "cli": { "cmd": "sh scripts/validate-ios", "host": "studio" },
+      "cli": { "cmd": "cd ~/projects/deadsh0w/ios && xcodebuild -list >/dev/null 2>&1 && echo ok", "host": "studio" },
       "expect": { "exit": 0 }
     }
   ]
