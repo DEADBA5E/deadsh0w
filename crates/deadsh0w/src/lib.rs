@@ -6,6 +6,7 @@
 
 pub mod cli;
 pub mod deck;
+pub mod prodjlink;
 pub mod rekordbox;
 pub mod server;
 pub mod show;
