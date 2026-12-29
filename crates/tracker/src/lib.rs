@@ -138,6 +138,9 @@ pub struct Tracker {
     last_action: CueAction,
     /// The cut the next tap in the cuts lane drops.
     last_cut: Option<String>,
+    /// The focused track's delay in ms, saved with its cues: its grid, and
+    /// so every cue on it, lands this much later (earlier when negative).
+    delay_ms: i32,
     // grid
     grid: Option<Grid>,
     anchor: Option<f64>,
@@ -167,6 +170,7 @@ impl Tracker {
             selected: None,
             last_action: CueAction::PresetNext,
             last_cut: None,
+            delay_ms: 0,
             grid: None,
             anchor: None,
             beat_len: None,
@@ -197,7 +201,34 @@ impl Tracker {
     /// re-arms; a jump forward of more than two beats fires nothing.
     pub fn due(&mut self, model: &Model) -> Vec<CueAction> {
         self.sync(model);
-        let cur = f64::from(model.position_ms);
+        self.crossed(model, f64::from(model.position_ms))
+    }
+
+    /// As [`Tracker::due`], on the playhead carried between the deck's
+    /// reports to `now` (seconds on the caller's clock, the one `ui` gets):
+    /// a cue fires to the millisecond, not at the next report.
+    pub fn due_at(&mut self, model: &Model, now: f64) -> Vec<CueAction> {
+        self.sync(model);
+        self.head
+            .feed(model.position_ms, model.playing, model.tempo, now);
+        let cur = self.head.at(now);
+        self.crossed(model, cur)
+    }
+
+    /// The focused track's delay in ms.
+    pub fn delay_ms(&self) -> i32 {
+        self.delay_ms
+    }
+
+    /// Move the focused track's grid later (or earlier) by `by` ms, and keep it.
+    pub fn nudge_delay(&mut self, by: i32) {
+        if !self.track.is_empty() {
+            self.delay_ms = (self.delay_ms + by).clamp(-500, 500);
+            self.commit();
+        }
+    }
+
+    fn crossed(&mut self, model: &Model, cur: f64) -> Vec<CueAction> {
         let prev = self.last_pos.replace(cur);
         match (prev, self.grid) {
             (Some(prev), Some(grid)) if model.playing => due_cues(&self.cues, &grid, prev, cur),
@@ -261,7 +292,7 @@ impl Tracker {
     fn commit(&mut self) {
         self.cues.sort_by_key(|c| (c.beat, c.id));
         if let (Some(dir), false) = (&self.store, self.track.is_empty()) {
-            if let Err(e) = store::save(dir, &self.track, &self.cues) {
+            if let Err(e) = store::save_all(dir, &self.track, &self.cues, self.delay_ms) {
                 eprintln!("tracker: saving cues for {:?}: {e}", self.track);
             }
         }
@@ -269,12 +300,20 @@ impl Tracker {
 
     /// Follow the model: a new track loads its cues and starts a new grid.
     fn sync(&mut self, model: &Model) {
+        self.follow(model);
+        // the delay moves the whole grid: lines, cues and all
+        if let Some(grid) = &mut self.grid {
+            grid.anchor_ms += f64::from(self.delay_ms);
+        }
+    }
+
+    fn follow(&mut self, model: &Model) {
         if model.track != self.track || model.focus != self.focus {
             self.track.clone_from(&model.track);
             self.focus = model.focus;
-            self.cues = match (&self.store, self.track.is_empty()) {
-                (Some(dir), false) => store::load(dir, &self.track),
-                _ => Vec::new(),
+            (self.cues, self.delay_ms) = match (&self.store, self.track.is_empty()) {
+                (Some(dir), false) => store::load_all(dir, &self.track),
+                _ => (Vec::new(), 0),
             };
             self.next_id = self.cues.iter().map(|c| c.id).max().unwrap_or(0) + 1;
             self.selected = None;
@@ -339,6 +378,19 @@ mod tests {
             bpm: 125.004,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_delay_moves_the_grid_and_its_cues() {
+        let mut t = tracker();
+        let at = t.grid().unwrap().time_of(5);
+        t.nudge_delay(30);
+        t.due(&model(2000, true));
+        assert!((t.grid().unwrap().time_of(5) - (at + 30.0)).abs() < 1e-6);
+        assert!(t.due(&model(2080, true)).is_empty(), "not yet: 30 ms later");
+        assert_eq!(t.due(&model(2095, true)), vec![CueAction::PresetNext]);
+        t.nudge_delay(-1000);
+        assert_eq!(t.delay_ms(), -500);
     }
 
     fn tracker() -> Tracker {

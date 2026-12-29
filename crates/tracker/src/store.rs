@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 struct File {
     track: String,
     cues: Vec<Cue>,
+    /// The track's delay in ms: how much later than its grid the beats really land.
+    #[serde(default)]
+    delay_ms: i32,
 }
 
 /// A track key as a safe file name: the readable part, then a hash of the
@@ -39,22 +42,32 @@ pub fn path(dir: &Path, track: &str) -> PathBuf {
 
 /// The cues of a track, sorted by beat. Missing or unreadable is empty.
 pub fn load(dir: &Path, track: &str) -> Vec<Cue> {
+    load_all(dir, track).0
+}
+
+/// The cues of a track and its delay in ms.
+pub fn load_all(dir: &Path, track: &str) -> (Vec<Cue>, i32) {
     let Ok(text) = std::fs::read_to_string(path(dir, track)) else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
-    let mut cues = serde_json::from_str::<File>(&text)
-        .map(|f| f.cues)
+    let (mut cues, delay) = serde_json::from_str::<File>(&text)
+        .map(|f| (f.cues, f.delay_ms))
         .unwrap_or_default();
     cues.sort_by_key(|c| (c.beat, c.id));
-    cues
+    (cues, delay)
 }
 
 /// Write through a temp file and a rename, so a reader never sees half a file.
 pub fn save(dir: &Path, track: &str, cues: &[Cue]) -> io::Result<()> {
+    save_all(dir, track, cues, 0)
+}
+
+pub fn save_all(dir: &Path, track: &str, cues: &[Cue], delay_ms: i32) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let file = File {
         track: track.to_owned(),
         cues: cues.to_vec(),
+        delay_ms,
     };
     let text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
     let to = path(dir, track);
@@ -131,6 +144,10 @@ mod tests {
             assert!(back.contains(c));
         }
         assert!(load(&dir, "track/two").is_empty());
+        save_all(&dir, "track/d", &cues, -15).unwrap();
+        let mut sorted = cues.clone();
+        sorted.sort_by_key(|c| (c.beat, c.id));
+        assert_eq!(load_all(&dir, "track/d"), (sorted, -15));
         // no temp file left behind
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(left.len(), 1);

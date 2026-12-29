@@ -643,6 +643,43 @@ fn body_ui(
         let live = Rect::from_min_size(pos2(plus.right() + GAP, y), live_size);
         (minus, plus, live)
     };
+    // the track's delay: true the grid up against the waveform, 5 ms a tap
+    if !t.track.is_empty() {
+        let label_size = vec2(TOUCH + 34.0, TOUCH);
+        let (less, label, more) = if landscape {
+            let y = wave_rect.top() + GAP;
+            let more = Rect::from_min_size(pos2(minus.left() - GAP * 3.0 - TOUCH, y), size);
+            let label = Rect::from_min_size(pos2(more.left() - label_size.x, y), label_size);
+            let less = Rect::from_min_size(pos2(label.left() - TOUCH, y), size);
+            (less, label, more)
+        } else {
+            let y = minus.top() - GAP - TOUCH;
+            let less = Rect::from_min_size(pos2(wave_rect.left() + GAP, y), size);
+            let label = Rect::from_min_size(pos2(less.right(), y), label_size);
+            let more = Rect::from_min_size(pos2(label.right(), y), size);
+            (less, label, more)
+        };
+        if body.contains_rect(less.union(more)) {
+            if button(ui, less, "tracker-delay-less", "−", Look::Glass, 22.0) {
+                t.nudge_delay(-5);
+            }
+            if button(ui, more, "tracker-delay-more", "+", Look::Glass, 22.0) {
+                t.nudge_delay(5);
+            }
+            p.rect_filled(label, 2.0, Color32::from_black_alpha(190));
+            p.text(
+                label.center(),
+                Align2::CENTER_CENTER,
+                format!("{:+} ms", t.delay_ms()),
+                FontId::monospace(12.0),
+                if t.delay_ms() == 0 {
+                    DIM
+                } else {
+                    Color32::WHITE
+                },
+            );
+        }
+    }
     if body.contains_rect(minus.union(live)) {
         if button(ui, minus, "tracker-zoom-out", "−", Look::Glass, 22.0) {
             t.zoom = Some((mpp * 1.5).clamp(MIN_MS_PER_PT, MAX_MS_PER_PT));

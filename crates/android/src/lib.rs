@@ -387,7 +387,10 @@ impl Host {
                 None => cuts.follow(None, 0, false, 1.0, opacity),
             }
         }
-        for action in stage.tracker.due(&model) {
+        for action in stage
+            .tracker
+            .due_at(&model, self.start.elapsed().as_secs_f64())
+        {
             stage.fire(action);
         }
 
