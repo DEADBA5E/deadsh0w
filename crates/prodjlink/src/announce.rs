@@ -364,10 +364,8 @@ fn listen(h: &mut impl Heard, pool: &[u8]) -> Result<BTreeMap<u8, Ipv4Addr>, Sto
             return Ok(held);
         };
         match typ {
-            kind::GOODBYE => {
-                if held.get(&number) == Some(&from) {
-                    held.remove(&number);
-                }
+            kind::GOODBYE if held.get(&number) == Some(&from) => {
+                held.remove(&number);
             }
             kind::KEEP_ALIVE => {
                 held.insert(number, from);
