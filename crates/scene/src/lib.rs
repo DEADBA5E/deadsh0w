@@ -91,6 +91,57 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
+    /// Every `.wgsl` file under `android/scenes/` must parse as a fragment
+    /// shader under the shared prologue, so a bad scene is caught here (and
+    /// skipped on the droid), never shipped.
+    #[test]
+    fn every_scene_parses_under_the_prologue() {
+        let dir =
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../android/scenes"));
+        let mut scenes: Vec<_> = std::fs::read_dir(dir)
+            .expect("android/scenes exists")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wgsl"))
+            .collect();
+        scenes.sort();
+        assert!(!scenes.is_empty(), "there are native scenes to check");
+        for path in scenes {
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            naga::front::wgsl::parse_str(&wgsl(&source)).unwrap_or_else(|e| {
+                panic!("{} does not parse under the prologue: {e}", path.display())
+            });
+        }
+    }
+
+    /// A scene that declares a zoom period names one that parses: every
+    /// `// zoom-period:` comment in the shipped scenes resolves to a finite,
+    /// positive number (which `advance` keeps the depth inside).
+    #[test]
+    fn every_declared_zoom_period_parses() {
+        let dir =
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../android/scenes"));
+        let scenes: Vec<_> = std::fs::read_dir(dir)
+            .expect("android/scenes exists")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("wgsl"))
+            .collect();
+        assert!(!scenes.is_empty(), "there are native scenes to check");
+        for path in scenes {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let declares = source.contains("// zoom-period:");
+            let parsed = period(&source);
+            assert_eq!(
+                declares,
+                parsed.is_some(),
+                "{} declares a zoom period that does not parse",
+                path.display()
+            );
+        }
+    }
+
     #[test]
     fn unsafe_names_never_reach_the_filesystem() {
         for n in [
