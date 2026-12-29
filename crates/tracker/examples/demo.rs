@@ -143,6 +143,7 @@ fn model(at_ms: f64) -> Model {
         cut: String::new(),
         status: String::new(),
         cuts: vec!["strobe".into(), "logo".into(), "tunnel".into()],
+        lights: true,
         thumbs: vec![],
         controls: vec![
             tracker::Control {
@@ -155,6 +156,46 @@ fn model(at_ms: f64) -> Model {
                 key: "viz.opacity".into(),
                 label: "V1Z".into(),
                 value: tracker::Setting::Level(0.8),
+                options: vec![],
+            },
+            tracker::Control {
+                key: "lights.lane".into(),
+                label: "LIGHTS LANE".into(),
+                value: tracker::Setting::On(true),
+                options: vec![],
+            },
+            tracker::Control {
+                key: "lights.usb".into(),
+                label: "USB".into(),
+                value: tracker::Setting::On(true),
+                options: vec![],
+            },
+            tracker::Control {
+                key: "lights.artnet".into(),
+                label: "ART-NET".into(),
+                value: tracker::Setting::On(false),
+                options: vec![],
+            },
+            tracker::Control {
+                key: "lights.address".into(),
+                label: "ADDRESS".into(),
+                value: tracker::Setting::Stepper {
+                    value: 1,
+                    min: 1,
+                    max: 512,
+                    step: 1,
+                },
+                options: vec![],
+            },
+            tracker::Control {
+                key: "lights.universe".into(),
+                label: "UNIVERSE".into(),
+                value: tracker::Setting::Stepper {
+                    value: 0,
+                    min: 0,
+                    max: 15,
+                    step: 1,
+                },
                 options: vec![],
             },
         ],
@@ -285,6 +326,9 @@ fn main() -> eframe::Result {
     if flag("--no-cuts") {
         model.cuts.clear();
     }
+    if flag("--no-lights") {
+        model.lights = false;
+    }
     let mut tracker = Tracker::new(arg("--store").map(Into::into));
     // load the track, then lay a few cues down on the grid
     tracker.due(&model);
@@ -312,6 +356,9 @@ fn main() -> eframe::Result {
     }
     if flag("--detached") {
         tracker.set_live(false);
+    }
+    if flag("--drawer") {
+        tracker.set_drawer(true);
     }
     let demo = Demo {
         tracker,

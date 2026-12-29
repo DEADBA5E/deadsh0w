@@ -520,16 +520,21 @@ fn body_ui(
     }
 
     // four timelines across: the waveform, V1Z's cues, the cuts' cues, and
-    // the lights' cues beside them
+    // the lights' cues beside them (three cue lanes, or two when the lights
+    // lane is off: the other lanes take its room)
     let cross = ax.cross();
     let split = (cross * 0.40).round();
     let (wc0, wc1) = (0.0, split - 1.0);
     let (cc0, cc1) = (split + 1.0, cross);
-    // the three cue lanes share what the waveform leaves
-    let lane_w = ((cc1 - cc0) - 2.0) / 3.0;
+    // the cue lanes share what the waveform leaves
+    let lanes = usize::from(model.lights) + 2;
+    let lane_w = ((cc1 - cc0) - (lanes as f32 - 1.0)) / lanes as f32;
     let vc = (cc0, cc0 + lane_w - 1.0);
-    let kc = (cc0 + lane_w + 1.0, cc0 + 2.0 * lane_w);
-    let lc = (cc0 + 2.0 * lane_w + 2.0, cc1);
+    let kc = (
+        cc0 + lane_w + 1.0,
+        if lanes == 2 { cc1 } else { cc0 + 2.0 * lane_w },
+    );
+    let lc = (lanes == 3).then_some((cc0 + 2.0 * lane_w + 2.0, cc1));
     let wave_rect = ax.span((0.0, len), (wc0, wc1));
     let cue_rect = ax.span((0.0, len), (cc0, cc1));
 
@@ -582,7 +587,7 @@ fn body_ui(
                 at.y - ax.rect.top()
             };
             // the lane the finger is on says what kind of cue this is
-            let action = if lane.clicked() && c >= lc.0 {
+            let action = if lane.clicked() && lc.is_some_and(|(l, _)| c >= l) {
                 t.last_lights.clone()
             } else if lane.clicked() && c >= kc.0 {
                 let cut = t.last_cut.clone().or_else(|| model.cuts.first().cloned());
@@ -608,7 +613,9 @@ fn body_ui(
         p.rect_filled(ax.span(ext, (wc0, wc1)), 0.0, LANE);
         p.rect_filled(ax.span(ext, vc), 0.0, PANEL);
         p.rect_filled(ax.span(ext, kc), 0.0, PANEL);
-        p.rect_filled(ax.span(ext, lc), 0.0, PANEL);
+        if let Some(lc) = lc {
+            p.rect_filled(ax.span(ext, lc), 0.0, PANEL);
+        }
         waveform(
             &p,
             ax,
@@ -666,12 +673,15 @@ fn body_ui(
     // our cues
     if let Some(grid) = grid.as_ref() {
         // a cue on both lines runs across both lanes
-        for (cuts, lane_c) in [
+        let mut scopes = vec![
             (Scope::V1z, vc),
             (Scope::Cuts, kc),
             (Scope::Both, (vc.0, kc.1)),
-            (Scope::Lights, lc),
-        ] {
+        ];
+        if let Some(lc) = lc {
+            scopes.push((Scope::Lights, lc));
+        }
+        for (cuts, lane_c) in scopes {
             chips(
                 t,
                 ui,
@@ -686,11 +696,11 @@ fn body_ui(
         }
     }
     // each cue lane says what it is, at the end the track is coming from
-    for (name, lane_c, color) in [
-        ("V1Z", vc, TEAL),
-        ("CUTS", kc, ORANGE),
-        ("LIGHTS", lc, MAGENTA),
-    ] {
+    let mut labels = vec![("V1Z", vc, TEAL), ("CUTS", kc, ORANGE)];
+    if let Some(lc) = lc {
+        labels.push(("LIGHTS", lc, MAGENTA));
+    }
+    for (name, lane_c, color) in labels {
         let tag = if landscape {
             ax.pt(len - 6.0, lane_c.0 + 4.0)
         } else {
@@ -1309,6 +1319,82 @@ fn drawer_ui(
                                 }
                             }
                         }
+                        Setting::Stepper {
+                            value,
+                            min,
+                            max,
+                            step,
+                        } => {
+                            let (r, _) =
+                                ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());
+                            let row = Rect::from_min_size(r.min, vec2(w, TOUCH));
+                            let minus = Rect::from_min_size(row.min, vec2(TOUCH, TOUCH));
+                            let plus = Rect::from_min_size(
+                                pos2(row.right() - TOUCH, row.top()),
+                                vec2(TOUCH, TOUCH),
+                            );
+                            let mid = Rect::from_min_max(
+                                pos2(minus.right(), row.top()),
+                                pos2(plus.left(), row.bottom()),
+                            );
+                            if button(
+                                ui,
+                                minus,
+                                ("tracker-stepper-", &c.key),
+                                "−",
+                                Look::Glass,
+                                22.0,
+                            ) {
+                                let value = value.saturating_sub(*step).max(*min);
+                                set(
+                                    out,
+                                    c,
+                                    Setting::Stepper {
+                                        value,
+                                        min: *min,
+                                        max: *max,
+                                        step: *step,
+                                    },
+                                );
+                            }
+                            if button(
+                                ui,
+                                plus,
+                                ("tracker-stepper+", &c.key),
+                                "+",
+                                Look::Glass,
+                                22.0,
+                            ) {
+                                let value = value.saturating_add(*step).min(*max);
+                                set(
+                                    out,
+                                    c,
+                                    Setting::Stepper {
+                                        value,
+                                        min: *min,
+                                        max: *max,
+                                        step: *step,
+                                    },
+                                );
+                            }
+                            let p = ui.painter();
+                            p.rect_filled(mid, 3.0, RAISED);
+                            p.rect_stroke(mid, 3.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+                            p.text(
+                                mid.left_center() + vec2(12.0, 0.0),
+                                Align2::LEFT_CENTER,
+                                &c.label,
+                                FontId::proportional(13.0),
+                                Color32::WHITE,
+                            );
+                            p.text(
+                                mid.right_center() - vec2(12.0, 0.0),
+                                Align2::RIGHT_CENTER,
+                                format!("{}", *value),
+                                FontId::monospace(12.0),
+                                TEXT,
+                            );
+                        }
                     }
                 }
                 if tab == Tab::Scenes {
@@ -1694,13 +1780,23 @@ fn sheet_ui(
     let inner = rect.shrink(8.0);
 
     let line: Vec<(&'static str, Act)> = if scope == Scope::Lights {
-        vec![("DEL", Act::Delete)]
+        // a lights cue can move to another line, or be deleted
+        vec![
+            ("V1Z", Act::Scope(Scope::V1z)),
+            ("CUTS", Act::Scope(Scope::Cuts)),
+            ("BOTH", Act::Scope(Scope::Both)),
+            ("DEL", Act::Delete),
+        ]
     } else {
         let mut line = vec![
             ("V1Z", Act::Scope(Scope::V1z)),
             ("CUTS", Act::Scope(Scope::Cuts)),
             ("BOTH", Act::Scope(Scope::Both)),
         ];
+        // the lights lane is only on offer while it is on
+        if model.lights {
+            line.push(("LIGHTS", Act::Scope(Scope::Lights)));
+        }
         if scope == Scope::Cuts {
             line.push(("OFF", Act::Set(CueAction::Cut(String::new()))));
         } else {
@@ -1846,14 +1942,22 @@ fn sheet_ui(
         Some(Act::Scope(to)) => {
             let last_cut = t.last_cut.clone().or_else(|| model.cuts.first().cloned());
             let last_v1z = t.last_action.clone();
+            let last_lights = t.last_lights.clone();
             if let Some(c) = t.cue_mut(cue.id) {
-                // keep each half the cue already has; fill the other from the last one used
-                let (v1z, cut) = match (&c.action, &c.cut) {
-                    (CueAction::Cut(name), _) => (None, Some(name.clone())),
-                    (a, cut) => (Some(a.clone()), cut.clone()),
+                // a lights cue has no V1Z/cut half: moving it takes the last
+                // action used on the line it goes to. A V1Z or cut cue keeps
+                // what it has, and the missing half is filled from the last
+                // one used.
+                let (v1z, cut) = if c.action.is_lights() {
+                    (last_v1z.clone(), None)
+                } else {
+                    match (&c.action, &c.cut) {
+                        (CueAction::Cut(name), _) => (last_v1z.clone(), Some(name.clone())),
+                        (a, cut) => (a.clone(), cut.clone()),
+                    }
                 };
-                let v1z = v1z.unwrap_or(last_v1z);
                 (c.action, c.cut) = match to {
+                    Scope::Lights => (last_lights, None),
                     Scope::V1z => (v1z, None),
                     Scope::Cuts => (CueAction::Cut(cut.or(last_cut).unwrap_or_default()), None),
                     // a blackout on both lines takes the cut off too
@@ -1861,8 +1965,6 @@ fn sheet_ui(
                         (v1z, Some(cut.unwrap_or_default()))
                     }
                     Scope::Both => (v1z, Some(cut.or(last_cut).unwrap_or_default())),
-                    // the lights lane has no V1Z/cuts lines: unreachable
-                    Scope::Lights => (v1z, cut),
                 };
             }
             t.commit();
@@ -2038,48 +2140,52 @@ mod tests {
         assert_eq!(across.along(vec2(3.0, 9.0)), 3.0);
     }
 
-    /// The whole screen runs headless, both ways up, with the sheet open.
+    /// The whole screen runs headless, both ways up, with the sheet open,
+    /// and with the lights lane on and off.
     #[test]
     fn draws_headless() {
-        let model = Model {
-            decks: vec![Deck {
-                player: 1,
-                playing: true,
-                bpm: 125.0,
-                title: "A very long title that must be cut to fit the row".into(),
-                ..Default::default()
-            }],
-            focus: 1,
-            track: "t".into(),
-            columns: (0..4800_u32).map(|i| [(i % 200) as u8, 40, 90]).collect(),
-            duration_ms: 360_000,
-            position_ms: 30_000,
-            beat: 60,
-            playing: true,
-            tempo: 1.0,
-            bpm: 120.0,
-            cuts: vec!["strobe".into()],
-            presets: (0..300).map(|i| format!("pack/preset {i}.milk")).collect(),
-            ..Default::default()
-        };
-        for size in [vec2(432.0, 970.0), vec2(970.0, 432.0)] {
-            let ctx = egui::Context::default();
-            let mut t = Tracker::new(None);
-            t.due(&model);
-            let id = t.add_cue(65, CueAction::PresetNext);
-            t.select(id);
-            for frame in 0..3 {
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        for lights in [true, false] {
+            let model = Model {
+                decks: vec![Deck {
+                    player: 1,
+                    playing: true,
+                    bpm: 125.0,
+                    title: "A very long title that must be cut to fit the row".into(),
                     ..Default::default()
-                };
-                let mut intents = Vec::new();
-                let mut full = ctx.run_ui(input, |ui| {
-                    intents = t.ui(ui.ctx(), &model, None, f64::from(frame) / 60.0);
-                });
-                assert!(intents.is_empty());
-                assert!(!full.shapes.is_empty());
-                full.textures_delta.clear();
+                }],
+                focus: 1,
+                track: "t".into(),
+                columns: (0..4800_u32).map(|i| [(i % 200) as u8, 40, 90]).collect(),
+                duration_ms: 360_000,
+                position_ms: 30_000,
+                beat: 60,
+                playing: true,
+                tempo: 1.0,
+                bpm: 120.0,
+                cuts: vec!["strobe".into()],
+                presets: (0..300).map(|i| format!("pack/preset {i}.milk")).collect(),
+                lights,
+                ..Default::default()
+            };
+            for size in [vec2(432.0, 970.0), vec2(970.0, 432.0)] {
+                let ctx = egui::Context::default();
+                let mut t = Tracker::new(None);
+                t.due(&model);
+                let id = t.add_cue(65, CueAction::PresetNext);
+                t.select(id);
+                for frame in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        ..Default::default()
+                    };
+                    let mut intents = Vec::new();
+                    let mut full = ctx.run_ui(input, |ui| {
+                        intents = t.ui(ui.ctx(), &model, None, f64::from(frame) / 60.0);
+                    });
+                    assert!(intents.is_empty());
+                    assert!(!full.shapes.is_empty());
+                    full.textures_delta.clear();
+                }
             }
         }
     }

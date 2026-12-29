@@ -84,21 +84,28 @@ no sidecar processes.
   storage; the web tracker gets them at `/tracker/scene/<preset>.jpg`.
 - **QR**: the tracker's address, drawn by the droid at the output's bottom right.
 - **lights**: an Open DMX USB adapter (FTDI FT232R) on a USB hub beside the
-  display runs V1Z's `dmx` rig (one 14-channel fixture at address 1): its
-  colours are the show's, it moves to the lead deck's beat or, with no deck,
-  the microphone tape's, and it takes its next scene (beams, ball, UV) with
-  every scene and cut change. LIGHTS, STROBE and a level are in the MIX
-  drawer. A lights cue in the tracker's LIGHTS lane holds a look, the strobe,
-  or the dark until the next lights cue; FOLLOW hands the lights back to the
-  visuals. Android asks once to allow it.
+  display runs V1Z's `dmx` rig (a 14-channel fixture): its colours are the
+  show's, it moves to the lead deck's beat or, with no deck, the microphone
+  tape's, and it takes its next scene (beams, ball, UV) with every scene and
+  cut change. LIGHTS, STROBE and a level are in the MIX drawer. A lights cue
+  in the tracker's LIGHTS lane holds a look, the strobe, or the dark until
+  the next lights cue; FOLLOW hands the lights back to the visuals. The lane
+  is optional: LIGHTS LANE in the MIX drawer turns it off — the other lanes
+  take its room, the sheet's line selector drops it, and its cues stay
+  stored but do not fire — and it defaults to on only while lights are in
+  use (a DMX adapter connected or Art-Net on). The fixture is configurable
+  with no keyboard: ADDRESS (its DMX start address, 1..512), UNIVERSE (the
+  Art-Net universe, 0..15) and USB (whether the adapter sends the frame) are
+  a +/- stepper or a switch in the drawer, kept in one small file in the
+  app's storage. Android asks once to allow it.
 - **only the deck on air fires cues.** The lane can show another deck, to lay
   cues for what comes next; the deck on air keeps firing its own.
 - **Back does nothing**, and the show keeps running behind another app: a
   foreground service (`Keep.java`) holds the process, so the output, the
   stream, the web tracker and the lights carry on.
 - **Art-Net**: ART-NET in the MIX drawer broadcasts the lights' frame as
-  ArtDmx (universe 0, UDP 6454, 40 a second) on the wifi, with or without
-  the USB adapter.
+  ArtDmx (the universe the drawer's UNIVERSE stepper picks, UDP 6454, 40 a
+  second) on the wifi, with or without the USB adapter.
 - **a cue's sheet** is one line of buttons (which line it is on, the quick
   choices, delete) and then the choices by picture. A cue is moved by
   dragging it. The sheet and the MIX drawer close by the X box at their

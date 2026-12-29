@@ -61,6 +61,7 @@ impl Live {
                 cut: model.cut.clone(),
                 controls: model.controls.clone(),
                 status: model.status.clone(),
+                lights: model.lights,
                 ..Model::default()
             },
         }
@@ -108,11 +109,13 @@ mod tests {
             grid: vec![0, 500],
             presets: vec!["a".into()],
             position_ms: 9,
+            lights: true,
             ..Model::default()
         };
         let live = Live::of(&model, 7);
         let heavy = Heavy::of(&model);
         assert!(live.model.columns.is_empty());
+        assert!(live.model.lights);
         assert!(live.fits(&heavy));
         let text = serde_json::to_string(&live).unwrap();
         let back: Live = serde_json::from_str(&text).unwrap();

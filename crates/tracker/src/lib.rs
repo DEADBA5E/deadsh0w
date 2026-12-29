@@ -101,6 +101,11 @@ pub struct Model {
     pub thumbs: Vec<Thumb>,
     /// The renderer's switches, levels and choices, for the drawer.
     pub controls: Vec<Control>,
+    /// The lights lane is on: its cues can be dropped and fire. The host
+    /// keeps this (a LIGHTS LANE switch); off, the lane is not drawn, the
+    /// other lanes take its room, and the lights cues stay stored but do
+    /// not fire.
+    pub lights: bool,
 }
 
 /// A cut's or scene's picture: RGBA8, row-major.
@@ -130,6 +135,57 @@ pub enum Setting {
     /// 0 to 1.
     Level(f32),
     Pick(String),
+    /// A whole number stepped with - and + buttons, never a keyboard.
+    Stepper {
+        value: u16,
+        min: u16,
+        max: u16,
+        step: u16,
+    },
+}
+
+/// The lights' settings, as one small file in the app's storage: whether the
+/// lights lane is on, the fixture's DMX start address, the Art-Net universe,
+/// and whether the USB adapter sends the frame. The host keeps the file; the
+/// tracker only reads the lane, as a bool on the model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lights {
+    /// The lights lane's switch. `None` (the default): on only while lights
+    /// are in use — a DMX adapter is connected or Art-Net is on.
+    pub lane: Option<bool>,
+    /// The fixture's DMX start address, 1..=512.
+    pub address: u16,
+    /// The Art-Net universe, 0..=15.
+    pub universe: u16,
+    /// The USB DMX adapter sends the frame.
+    pub usb: bool,
+}
+
+impl Default for Lights {
+    fn default() -> Self {
+        Self {
+            lane: None,
+            address: 1,
+            universe: 0,
+            usb: true,
+        }
+    }
+}
+
+impl Lights {
+    /// The values the hardware takes: the address in 1..=512, the universe
+    /// in 0..=15.
+    pub fn clamped(mut self) -> Self {
+        self.address = self.address.clamp(1, 512);
+        self.universe = self.universe.min(15);
+        self
+    }
+
+    /// The lights lane is on: the switch, or, unset, whether lights are in use.
+    pub fn lane_on(&self, lights_in_use: bool) -> bool {
+        self.lane.unwrap_or(lights_in_use)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +363,9 @@ pub struct Tracker {
     last_cut: Option<String>,
     /// The lights action the next tap in the lights lane drops.
     last_lights: CueAction,
+    /// Whether the lights lane is on (the host's LIGHTS LANE switch): off,
+    /// lights cues are not drawn, dropped or fired, but stay stored.
+    lights: bool,
     /// The focused track's delay in ms, saved with its cues: its grid, and
     /// so every cue on it, lands this much later (earlier when negative).
     delay_ms: i32,
@@ -360,6 +419,7 @@ impl Tracker {
             last_action: CueAction::PresetNext,
             last_cut: None,
             last_lights: CueAction::Follow,
+            lights: true,
             delay_ms: 0,
             grid: None,
             anchor: None,
@@ -490,7 +550,7 @@ impl Tracker {
         let prev = self.last_pos.replace(cur);
         match (prev, self.grid.as_ref()) {
             (Some(prev), Some(grid)) if model.playing => {
-                due_cues(&self.cues, grid, prev, cur, stalled)
+                due_cues(&self.cues, grid, prev, cur, stalled, self.lights)
             }
             _ => Vec::new(),
         }
@@ -545,6 +605,11 @@ impl Tracker {
         self.live = live;
     }
 
+    /// Open or close the controls drawer (the MIX drawer).
+    pub fn set_drawer(&mut self, open: bool) {
+        self.drawer = open;
+    }
+
     fn cue_mut(&mut self, id: u64) -> Option<&mut Cue> {
         self.cues.iter_mut().find(|c| c.id == id)
     }
@@ -561,6 +626,7 @@ impl Tracker {
 
     /// Follow the model: a new track loads its cues and starts a new grid.
     fn sync(&mut self, model: &Model) {
+        self.lights = model.lights;
         self.follow(model);
         // the delay moves the whole grid: lines, cues and all
         if let Some(grid) = &mut self.grid {
@@ -619,9 +685,12 @@ pub fn due_cues(
     prev_ms: f64,
     cur_ms: f64,
     stalled: bool,
+    lights: bool,
 ) -> Vec<CueAction> {
     let jump = grid.beat_ms * logic::JUMP_BEATS;
     cues.iter()
+        // lights cues stay stored but do not fire while the lane is off
+        .filter(|c| lights || !c.action.is_lights())
         .filter(|c| logic::crossed(prev_ms, cur_ms, grid.time_of(c.beat), jump, stalled))
         .flat_map(Cue::actions)
         .collect()
@@ -665,6 +734,7 @@ mod tests {
             playing,
             tempo: 1.0417,
             bpm: 125.004,
+            lights: true,
             ..Default::default()
         }
     }
@@ -829,11 +899,11 @@ mod tests {
                 cut: None,
             },
         ];
-        assert_eq!(due_cues(&cues, &g, 2000.0, 2600.0, false).len(), 3);
-        assert_eq!(due_cues(&cues, &g, 2000.0, 2100.0, false).len(), 2);
+        assert_eq!(due_cues(&cues, &g, 2000.0, 2600.0, false, true).len(), 3);
+        assert_eq!(due_cues(&cues, &g, 2000.0, 2100.0, false, true).len(), 2);
         // a seek (a jump over them) fires nothing; a stall fires them late
-        assert!(due_cues(&cues, &g, 0.0, 6000.0, false).is_empty());
-        assert_eq!(due_cues(&cues, &g, 0.0, 6000.0, true).len(), 3);
+        assert!(due_cues(&cues, &g, 0.0, 6000.0, false, true).is_empty());
+        assert_eq!(due_cues(&cues, &g, 0.0, 6000.0, true, true).len(), 3);
     }
 
     #[test]
@@ -1013,5 +1083,90 @@ mod tests {
         // a tracker holding the same agrees
         let t = tracker();
         assert_eq!(t.stamp(), stamp_of("t1", t.cues(), t.delay_ms()));
+    }
+
+    #[test]
+    fn the_lights_lane_can_be_off() {
+        let mut m = model(0, true);
+        m.lights = false;
+        let mut t = Tracker::new(None);
+        t.due(&m);
+        assert_eq!(t.add_cue(5, CueAction::Look(3)), Some(1));
+        // beat 5 = 2060 ms: while the lane is off it stays stored and silent
+        m.position_ms = 2000;
+        t.due(&m);
+        m.position_ms = 2080;
+        assert!(
+            t.due(&m).is_empty(),
+            "a lights cue does not fire with the lane off"
+        );
+        assert_eq!(t.cues().len(), 1, "still stored");
+        // the lane back on fires it on the next crossing
+        m.lights = true;
+        m.position_ms = 2040;
+        t.due(&m);
+        m.position_ms = 2080;
+        assert_eq!(t.due(&m), vec![CueAction::Look(3)]);
+    }
+
+    #[test]
+    fn a_cue_on_both_lines_still_blackouts_the_lights_when_the_lane_is_off() {
+        // BLACKOUT ALL is a V1Z/cuts cue: its lights-off side still fires even
+        // while the lights lane is off, so the room goes fully dark.
+        let mut m = model(0, true);
+        m.lights = false;
+        let mut t = Tracker::new(None);
+        t.due(&m);
+        let id = t.add_cue(5, CueAction::Blackout).unwrap();
+        t.cue_mut(id).unwrap().cut = Some(String::new());
+        m.position_ms = 2000;
+        t.due(&m);
+        let fired = t.due(&model(2080, true));
+        assert!(
+            fired.contains(&CueAction::Blackout)
+                && fired.contains(&CueAction::Cut(String::new()))
+                && fired.contains(&CueAction::LightsOff),
+            "BLACKOUT ALL keeps its lights-off half: {fired:?}"
+        );
+    }
+
+    #[test]
+    fn lights_settings_round_trip() {
+        let lights = Lights {
+            lane: Some(true),
+            address: 47,
+            universe: 3,
+            usb: false,
+        };
+        let text = serde_json::to_string(&lights).unwrap();
+        let back: Lights = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, lights);
+        // missing fields take the defaults, and the values are clamped
+        let empty: Lights = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, Lights::default());
+        let wild: Lights =
+            serde_json::from_str::<Lights>(r#"{"address":900,"universe":40,"lane":null}"#)
+                .unwrap()
+                .clamped();
+        assert_eq!(wild.address, 512);
+        assert_eq!(wild.universe, 15);
+        assert_eq!(wild.lane, None);
+        assert!(wild.lane_on(true));
+        assert!(!wild.lane_on(false));
+        // a set lane wins over lights-in-use
+        assert!(!Lights {
+            lane: Some(false),
+            ..Default::default()
+        }
+        .lane_on(true));
+        // an old file without the new fields still reads
+        let old: Lights = serde_json::from_str(r#"{"lane":true}"#).unwrap();
+        assert_eq!(
+            old,
+            Lights {
+                lane: Some(true),
+                ..Default::default()
+            }
+        );
     }
 }

@@ -236,6 +236,7 @@ impl Stage {
             .or_else(|| app.internal_data_path())
         {
             mic::restore(dir.join("mic"));
+            lights::restore(dir.join("lights"));
             lights::start_artnet(show.hub_arc(), dir.join("artnet"));
             source::restore(dir.join("source"));
         }

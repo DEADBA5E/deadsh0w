@@ -8,7 +8,7 @@ use std::ffi::{c_int, c_void};
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const RETRY: Duration = Duration::from_secs(3);
@@ -34,6 +34,97 @@ fn wake(ask: Ask) {
 
 pub fn ask() {
     wake(Ask::Permission);
+}
+
+// ------------------------------------------------------------- settings
+//
+// The lights' settings, kept in one small file in the app's storage, like the
+// microphone's and Art-Net's: the lane switch, the fixture's DMX start
+// address, the Art-Net universe, and whether the USB adapter sends the frame.
+
+static SETTINGS: Mutex<Option<tracker::Lights>> = Mutex::new(None);
+static KEPT: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// Take up the last run's settings, and keep them in `file` from now on.
+pub fn restore(file: std::path::PathBuf) {
+    let kept = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<tracker::Lights>(&text).ok())
+        .unwrap_or_default()
+        .clamped();
+    let _ = KEPT.set(file);
+    *SETTINGS.lock().unwrap() = Some(kept);
+}
+
+fn settings() -> tracker::Lights {
+    SETTINGS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(tracker::Lights::default)
+        .clone()
+}
+
+fn set_settings(f: impl FnOnce(&mut tracker::Lights)) {
+    {
+        let mut s = SETTINGS.lock().unwrap();
+        f(s.get_or_insert_with(tracker::Lights::default));
+    }
+    keep();
+}
+
+fn keep() {
+    let Some(file) = KEPT.get() else { return };
+    let text = serde_json::to_string_pretty(&settings()).unwrap_or_default();
+    let _ = std::fs::write(file, text);
+}
+
+/// The lights lane is on: the switch, or, unset, whether lights are in use —
+/// the USB adapter is connected (and its output on) or Art-Net is on.
+pub fn lane_on(state: &hud::State) -> bool {
+    let s = settings();
+    let in_use = artnet() || (s.usb && state.lights == LightsStatus::Connected);
+    s.lane_on(in_use)
+}
+
+/// The fixture's DMX start address, 1..=512.
+pub fn address() -> u16 {
+    settings().address
+}
+
+/// The Art-Net universe, 0..=15.
+pub fn universe() -> u16 {
+    settings().universe
+}
+
+/// Whether the USB adapter sends the frame.
+pub fn usb_on() -> bool {
+    settings().usb
+}
+
+/// Set the lights lane's switch, and remember it.
+pub fn set_lane(on: bool) {
+    set_settings(|s| s.lane = Some(on));
+}
+
+/// Set the fixture's DMX start address, clamped to 1..=512, and remember it.
+pub fn set_address(address: u16) {
+    set_settings(|s| s.address = address.clamp(1, 512));
+}
+
+/// Set the Art-Net universe, clamped to 0..=15, and remember it.
+pub fn set_universe(universe: u16) {
+    set_settings(|s| s.universe = universe.min(15));
+}
+
+/// Turn the USB adapter's output on or off, and remember it. Off stops the
+/// sender at once; on asks for the adapter again.
+pub fn set_usb(on: bool) {
+    set_settings(|s| s.usb = on);
+    if on {
+        wake(Ask::Again);
+    } else {
+        SENDER.lock().unwrap().take();
+    }
 }
 
 #[derive(Default)]
@@ -224,6 +315,21 @@ fn music(hub: &Hub, now: Instant) -> Option<dmx::Music> {
     })
 }
 
+/// V1Z's rig always paints its fixture at address 1 (the fixture is fixed
+/// there upstream); move its 14 channels to the start address the operator
+/// set, truncating at the end of the universe.
+fn place(mut universe: dmx::Universe, address: u16) -> dmx::Universe {
+    if address == 1 {
+        return universe;
+    }
+    let fixture: [u8; 14] = universe[..14].try_into().unwrap();
+    universe.fill(0);
+    let start = (address - 1) as usize;
+    let n = 14.min(512 - start);
+    universe[start..start + n].copy_from_slice(&fixture[..n]);
+    universe
+}
+
 /// The lights' next frame, worked out from the show, and kept for whoever
 /// else sends it.
 fn frame(hub: &Hub) -> dmx::Universe {
@@ -251,7 +357,8 @@ fn frame(hub: &Hub) -> dmx::Universe {
             controls.strobe = strobe;
         }
         lights.rig.paint(colors, now);
-        lights.rig.light(music, controls, now)
+        let universe = lights.rig.light(music, controls, now);
+        place(universe, address())
     };
     *LAST.lock().unwrap() = universe;
     universe
@@ -263,8 +370,9 @@ static LAST: Mutex<dmx::Universe> = Mutex::new([0; 512]);
 // ---------------------------------------------------------------- Art-Net
 //
 // The same frame over the network: ArtDmx packets (Art-Net 4, OpCode 0x5000),
-// universe 0, broadcast on the wifi at 40 a second. A node at the fixtures
-// turns them back into DMX, so the lights need no cable to the droid.
+// the universe the operator set, broadcast on the wifi at 40 a second. A node
+// at the fixtures turns them back into DMX, so the lights need no cable to the
+// droid.
 
 const ARTNET_PORT: u16 = 6454;
 const ARTNET_EVERY: Duration = Duration::from_millis(25);
@@ -332,7 +440,7 @@ pub fn start_artnet(hub: Arc<Hub>, file: std::path::PathBuf) {
                 // 0 is "no sequence" in Art-Net: count 1..=255
                 sequence = sequence % 255 + 1;
                 match s.send_to(
-                    &art_dmx(sequence, 0, &universe),
+                    &art_dmx(sequence, universe(), &universe),
                     ("255.255.255.255", ARTNET_PORT),
                 ) {
                     Ok(_) if !said => {
@@ -340,7 +448,7 @@ pub fn start_artnet(hub: Arc<Hub>, file: std::path::PathBuf) {
                         hub.log(
                             "lights",
                             Level::Info,
-                            "Art-Net: sending universe 0 on the wifi",
+                            format!("Art-Net: sending universe {} on the wifi", universe()),
                         );
                     }
                     Ok(_) => {}
@@ -383,6 +491,14 @@ fn connect(hub: &Arc<Hub>, plugged: Plugged) {
                 "DEADSH0W needs permission to use the DMX adapter",
             );
             return hub.update(|s| s.lights = LightsStatus::Blocked);
+        }
+        Plugged::Usb(_) if !usb_on() => {
+            hub.log(
+                "lights",
+                Level::Info,
+                "DMX adapter connected but the USB output is off",
+            );
+            return;
         }
         Plugged::Usb(usb) => usb.and_then(OpenDmx::new).and_then(|port| light(hub, port)),
     };

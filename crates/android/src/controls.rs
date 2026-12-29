@@ -71,6 +71,11 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
             )
         },
         control(
+            "lights.lane",
+            "LIGHTS LANE",
+            Setting::On(crate::lights::lane_on(s)),
+        ),
+        control(
             "lights",
             match s.lights {
                 LightsStatus::Blocked => "LIGHTS: NOT ALLOWED",
@@ -81,6 +86,7 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
             Setting::On(s.lights_on),
         ),
         control("lights.strobe", "STROBE", Setting::On(s.lights_strobe)),
+        control("lights.usb", "USB", Setting::On(crate::lights::usb_on())),
         control(
             "lights.artnet",
             "ART-NET",
@@ -122,6 +128,26 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
         control("art.opacity", "ART", Setting::Level(s.art_opacity)),
         control("cut.opacity", "CUT", Setting::Level(s.cut_opacity)),
         control("lights.level", "LIGHTS", Setting::Level(s.lights_level)),
+        control(
+            "lights.address",
+            "ADDRESS",
+            Setting::Stepper {
+                value: crate::lights::address(),
+                min: 1,
+                max: 512,
+                step: 1,
+            },
+        ),
+        control(
+            "lights.universe",
+            "UNIVERSE",
+            Setting::Stepper {
+                value: crate::lights::universe(),
+                min: 0,
+                max: 15,
+                step: 1,
+            },
+        ),
         control("art.warp", "WARP", Setting::Level(s.art_warp)),
         control("art.grade", "GRADE", Setting::Level(s.art_grade)),
         Control {
@@ -177,6 +203,10 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
         ("live.faster", _) => crate::mic::nudge(0.5),
         ("live.tap", _) => crate::mic::tap(),
         ("lights", Setting::On(on)) => hub.update(|s| s.lights_on = on),
+        ("lights.lane", Setting::On(on)) => crate::lights::set_lane(on),
+        ("lights.usb", Setting::On(on)) => crate::lights::set_usb(on),
+        ("lights.address", Setting::Stepper { value, .. }) => crate::lights::set_address(value),
+        ("lights.universe", Setting::Stepper { value, .. }) => crate::lights::set_universe(value),
         ("lights.artnet", Setting::On(on)) => crate::lights::set_artnet(on),
         ("lights.strobe", Setting::On(on)) => hub.update(|s| s.lights_strobe = on),
         ("lights.level", Setting::Level(v)) => hub.update(|s| s.lights_level = v),

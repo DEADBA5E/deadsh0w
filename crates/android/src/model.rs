@@ -120,6 +120,7 @@ impl Builder {
             a.1.playing = d.playing;
             a.1.bpm = d.bpm as f32;
             a.1.tempo = tempo(d);
+            a.1.lights = crate::lights::lane_on(state);
         }
         let live = crate::mic::live();
         let taped = self.live || (snap.decks.is_empty() && live.on);
@@ -250,6 +251,7 @@ impl Builder {
         if m.cut != state.cut {
             m.cut.clone_from(&state.cut);
         }
+        m.lights = crate::lights::lane_on(state);
         let controls = crate::controls::list(state, &m.cuts, blackout, skipped);
         if m.controls != controls {
             m.controls = controls;
