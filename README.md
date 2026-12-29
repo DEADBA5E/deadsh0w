@@ -71,6 +71,17 @@ no sidecar processes.
 - **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
   `target/v1z` by the build; its controller is built by `android/hud.sh` with
   esbuild alone (no npm) and is still at `http://DROID:8790/play`.
+- **networks**: the phone can be on three at once and serves on all of
+  them: a venue's wifi, a hotspot of its own, and the USB-C ethernet (the
+  decks, a stream's uplink). INPUT in the drawer says which it is on and
+  holds HOTSPOT: Android makes a network (its name and passphrase are
+  Android's, new each time) and the drawer shows two codes, one to join it
+  and one to open `/tracker` on it. The first switching-on asks for the
+  "nearby devices" permission. TETHER SETTINGS opens the system's page where
+  ethernet tethering is switched: with it on the phone hands out addresses
+  on the wire, for decks with no DHCP server of their own. The decks are
+  read on whichever interface hears them; the stream answers on whichever a
+  viewer arrives by. (`crates/droid/src/net.rs`, `Hotspot.java`.)
 - **cut text**: the type cuts set one word or phrase, SAYLESS unless another
   is picked, in SAYLESS's face (Stencil Gothic BE, `android/cuts/font/`, free
   for personal use and redistributed with its read-me as its license asks;

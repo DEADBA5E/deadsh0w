@@ -135,6 +135,12 @@ pub enum Setting {
     /// 0 to 1.
     Level(f32),
     Pick(String),
+    /// A QR code to show (the label is its caption): its side in modules and
+    /// each module dark or not. A side of 0 is a caption alone.
+    Code {
+        side: u16,
+        dark: Vec<bool>,
+    },
     /// A line typed on a keyboard, sent when it is entered: shown only where
     /// there is one (a browser), never on the droid.
     Text(String),

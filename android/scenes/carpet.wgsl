@@ -54,6 +54,16 @@ fn carpet(w0: vec2<f32>) -> f32 {
     var w: vec2<f32> = w0;
     var flip: bool = false;
     for (var i = 0; i < STEPS; i = i + 1) {
+        // while the offset is small the pixel is in P's own cell, and the fold
+        // is a plain scale by 3: said outright, because a GPU's fast math may
+        // otherwise fold the 0.75 below into the offset and round it away
+        // (a real GPU did: the deep end of the zoom came out in blocks)
+        let t = 3.0 * w;
+        if (abs(t.x) < 0.25 && abs(t.y) < 0.25) {
+            w = t;
+            flip = !flip;
+            continue;
+        }
         let three_p = select(0.75, 2.25, flip);
         let floor3p = select(0.0, 2.0, flip);
         let r = vec2<f32>(three_p + 3.0 * w.x, three_p + 3.0 * w.y);
@@ -86,9 +96,15 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     if (inside) {
         rgb = u.accents[0] * 0.2;
     }
+    // holes smaller than a couple of pixels fade into the carpet: below that
+    // they are noise, and a different noise at each end of the period. The
+    // level that is a pixel wide moves two levels a period, with the zoom.
+    let finest = log(u.resolution.x / (2.0 * WIDTH)) / log(3.0) - 1.0 + SHIFT * through;
+    let seen = 1.0 - smoothstep(finest - 1.5, finest, m);
     // glow: the rim of each removed square is bright, fading into its middle
     let edge = 1.0 - abs(fract(shifted) - 0.5) * 2.0;
     rgb = rgb * (0.5 + 0.6 * edge) + u.accents[2] * (0.25 * edge);
+    rgb = mix(u.accents[0] * 0.2, rgb, seen);
     // depth shading: deeper (smaller) squares sink toward the dark carpet
     rgb = rgb * (1.0 - 0.32 * smoothstep(0.0, f32(STEPS), shifted));
     // a kick on the beat brightens and pushes toward the hot accent

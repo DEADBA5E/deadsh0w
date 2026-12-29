@@ -38,6 +38,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
     private Output output;
     private Dmx dmx;
     private Mic mic;
+    private Hotspot hotspot;
     private boolean started;
 
     // The native activity loads this library itself, where JNI can't see it.
@@ -192,6 +193,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
         dmx = new Dmx(this);
         dmx.ask();
         mic = new Mic(this);
+        hotspot = new Hotspot(this);
     }
 
     @Override
@@ -199,6 +201,9 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == Mic.REQUEST) {
             mic.answered();
+        }
+        if (request == Hotspot.REQUEST) {
+            hotspot.answered();
         }
     }
 

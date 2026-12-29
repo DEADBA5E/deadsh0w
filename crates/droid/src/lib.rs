@@ -12,6 +12,7 @@ pub mod air;
 pub mod lights;
 pub mod mic;
 pub mod model;
+pub mod net;
 pub mod qr;
 pub mod scenes;
 pub mod words;

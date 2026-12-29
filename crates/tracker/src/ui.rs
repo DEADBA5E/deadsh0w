@@ -1123,9 +1123,10 @@ fn on_tab(tab: Tab, c: &Control) -> bool {
     }
 }
 
-/// A control of the input in the lane: the host names those `mic.` or `live.`.
+/// A control of what comes in: the input in the lane (the host names those
+/// `mic.` or `live.`) and the networks the phone is on (`net.`).
 fn input_control(c: &Control) -> bool {
-    c.key.starts_with("mic.") || c.key.starts_with("live.")
+    c.key.starts_with("mic.") || c.key.starts_with("live.") || c.key.starts_with("net.")
 }
 
 /// The folder a scene is in: "" at the top.
@@ -1351,6 +1352,53 @@ fn drawer_ui(
                                     }
                                 }
                             }
+                        }
+                        Setting::Code { side, dark } => {
+                            // the caption, a line to a row, then the code on white
+                            for line in c.label.lines() {
+                                let (h, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+                                ui.painter().text(
+                                    h.left_center() + vec2(2.0, 0.0),
+                                    Align2::LEFT_CENTER,
+                                    line,
+                                    FontId::monospace(12.0),
+                                    TEXT,
+                                );
+                            }
+                            let n = usize::from(*side);
+                            if n > 0 && dark.len() == n * n {
+                                // whole pixels a module, a quiet zone of four
+                                let px = ((w.min(300.0)) / (n as f32 + 8.0)).floor().max(1.0);
+                                let size = px * (n as f32 + 8.0);
+                                let (r, _) =
+                                    ui.allocate_exact_size(vec2(size, size), Sense::hover());
+                                let p = ui.painter();
+                                p.rect_filled(r, 4.0, Color32::WHITE);
+                                let o = r.min + vec2(px * 4.0, px * 4.0);
+                                for y in 0..n {
+                                    let mut x = 0;
+                                    while x < n {
+                                        if !dark[y * n + x] {
+                                            x += 1;
+                                            continue;
+                                        }
+                                        // a run of dark modules is one rect
+                                        let from = x;
+                                        while x < n && dark[y * n + x] {
+                                            x += 1;
+                                        }
+                                        p.rect_filled(
+                                            Rect::from_min_size(
+                                                o + vec2(from as f32 * px, y as f32 * px),
+                                                vec2((x - from) as f32 * px, px),
+                                            ),
+                                            0.0,
+                                            Color32::BLACK,
+                                        );
+                                    }
+                                }
+                            }
+                            ui.add_space(GAP);
                         }
                         Setting::Text(_) => {
                             if !t.keyboard {

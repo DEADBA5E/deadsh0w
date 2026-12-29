@@ -6,6 +6,19 @@
 const SIDE: u32 = 232;
 const INSET: u32 = 40;
 
+/// The code of `text` as cells, for a screen that draws its own: the side in
+/// modules, and each module dark or not, row by row. `None` when `text` is
+/// too long for a code.
+pub fn cells(text: &str) -> Option<(u16, Vec<bool>)> {
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let dark = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    Some((code.width() as u16, dark))
+}
+
 /// A clear frame of `frame` with the code of `url`, black on white, at its
 /// bottom right. `None` when the code cannot be made or the frame is too
 /// small to hold it.
@@ -36,6 +49,16 @@ pub fn picture(url: &str, frame: (u32, u32)) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cells_are_a_square_with_finder_corners() {
+        let (side, dark) = cells("WIFI:T:WPA;S:x;P:y;;").expect("a code");
+        assert_eq!(dark.len(), usize::from(side) * usize::from(side));
+        // the three finder patterns' corner modules are dark
+        let at = |x: u16, y: u16| dark[usize::from(y) * usize::from(side) + usize::from(x)];
+        assert!(at(0, 0) && at(side - 1, 0) && at(0, side - 1));
+        assert!(cells(&"x".repeat(10_000)).is_none());
+    }
 
     const FRAME: (u32, u32) = (1920, 1080);
 

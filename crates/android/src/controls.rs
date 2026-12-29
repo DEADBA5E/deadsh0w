@@ -167,6 +167,8 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
     if matches!(s.lights, LightsStatus::Blocked | LightsStatus::Unplugged) {
         list.push(control("lights.ask", "LIGHTS ASK AGAIN", Setting::Press));
     }
+    // where the phone is, and its own wifi for the phones that hold the tracker
+    list.extend(crate::hotspot::controls());
     // the word the type cuts set: picked from the phrases kept, typed where
     // there is a keyboard (a browser), forgotten when it is not the default
     list.push(Control {
@@ -206,6 +208,9 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
 }
 
 pub fn apply(show: &mut Show, key: &str, value: Setting) {
+    if crate::hotspot::apply(key, &value) {
+        return;
+    }
     if let ("auto", Setting::On(on)) = (key, &value) {
         return show.act(hud::Action::PresetAuto(*on));
     }

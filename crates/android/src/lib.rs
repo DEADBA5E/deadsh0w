@@ -8,6 +8,7 @@
 mod bundle;
 mod controls;
 mod cuts;
+mod hotspot;
 mod huddraw;
 mod input;
 mod lights;
@@ -15,6 +16,7 @@ mod link;
 mod mic;
 mod model;
 mod native;
+mod net;
 mod output;
 mod paint;
 mod perf;
