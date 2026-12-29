@@ -8,20 +8,25 @@
 // Where Schwarz's P opens its tunnels wide, Neovius walls its cells in: a
 // cubical honeycomb of chambers, each joining its six neighbours through a
 // near-circular porthole. It is the most architectural of the periodic
-// minimal surfaces, and it is drawn as architecture: a slow drift through
-// the halls while the one light — a single orbiting key, the show's one
-// bounce — sweeps the vaults, and the mids carry the fog from haze to dark.
+// minimal surfaces, and it is drawn as architecture: the camera sits in one
+// chamber while the walls and their portholes slide past on irrational
+// cycles, and the one light — a single orbiting key, the show's one bounce —
+// sweeps the vaults; the mids carry the fog from haze to dark.
 //
 // |grad N| <= 7 (each component is -sin x (3 + 4 cos y cos z)), so the field
 // is marched divided by four and |N/4|/1.9 bounds the true distance: a safe
 // sphere trace.
 
 const TAU: f32 = 6.283185307179586;
-const K: f32 = 1.7;
-const FAR: f32 = 8.0;
-const STEPS: i32 = 46;
+const K: f32 = 2.6;
+const FAR: f32 = 6.5;
+const STEPS: i32 = 44;
 const LIPS: f32 = 1.9;
-const FOG: f32 = 0.30;
+const FOG: f32 = 0.26;
+// the middle of a chamber, N/4 = 13/4 there
+const RO: vec3<f32> = vec3<f32>(0.0, 0.0, 0.0);
+const FLT: vec3<f32> = vec3<f32>(0.13, 0.17, 0.11);
+const SPEED: f32 = 2.0;
 
 fn neo(q: vec3<f32>) -> f32 {
     let c = cos(q);
@@ -38,50 +43,24 @@ fn neo_grad(q: vec3<f32>) -> vec3<f32> {
     );
 }
 
-fn drift(t: f32, fl: vec3<f32>) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    var p = vec3<f32>(
-        2.9 * sin(7.7 * a + 1.4) + 0.5 * sin(3.3 * a),
-        2.6 * sin(9.9 * a + 3.8) + 0.4 * sin(4.1 * a + 2.0),
-        2.7 * sin(8.3 * a + 5.6) + 0.5 * sin(2.7 * a + 0.9),
-    );
-    // descended toward a chamber's middle, so the walls and their portholes
-    // ring the camera
-    for (var i = 0; i < 6; i = i + 1) {
-        let q = p * K - fl;
-        let v = neo(q);
-        let g = neo_grad(q);
-        let err = v + 2.0;
-        let step = clamp(err / max(dot(g, g), 0.5), -0.6, 0.6);
-        p = p - g * (step / K);
-    }
-    return p;
-}
-
-fn flow(t: f32) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    return vec3<f32>(
-        1.1 * sin(1.6 * a + 0.8),
-        1.3 * sin(1.3 * a + 2.9),
-        1.2 * sin(1.9 * a + 4.5),
-    );
-}
-
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let aspect = u.resolution.x / max(u.resolution.y, 1.0);
     let bass = 1.0 - exp(-1.4 * u.bass);
     let level = 0.22 * (bass - 0.55);
-    let fl = flow(u.time);
-    let ro = drift(u.time, fl);
-    let ta = drift(u.time + 1.8, fl);
-    let fwd = normalize(ta - ro);
-    let roll = 0.18 * sin(u.time * 0.052);
+
+    let d = u.time * SPEED;
+    let fl = vec3<f32>(fract(d * FLT.x) * TAU, fract(d * FLT.y) * TAU, fract(d * FLT.z) * TAU);
+
+    let a = u.time * TAU / 240.0;
+    let ro = RO + vec3<f32>(0.14 * sin(a * 1.9), 0.14 * sin(a * 1.4 + 1.0), 0.14 * sin(a * 1.2 + 2.0));
+    let fwd = normalize(vec3<f32>(1.0, 0.12 * sin(a * 0.9 + 0.5), 0.12 * sin(a * 0.7 + 2.0)));
+    let roll = 0.18 * sin(a * 0.7);
     let sright = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
     let right = sright * cos(roll) + cross(fwd, sright) * sin(roll);
     let up = cross(right, fwd);
     let px = (in.uv - vec2<f32>(0.5)) * vec2<f32>(2.0 * aspect, 2.0);
-    let rd = normalize(fwd * 1.35 + right * px.x + up * px.y);
+    let rd = normalize(fwd * 1.0 + right * px.x + up * px.y);
 
     // the one light, orbiting the halls slowly
     let la = u.time * TAU / 180.0;
@@ -96,14 +75,14 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     for (var i = 0; i < STEPS; i = i + 1) {
         p = ro + rd * t;
         let f = neo(p * K - fl) - level;
-        let d = abs(f) / (K * LIPS);
-        glow = glow + exp(-3.4 * abs(f)) * max(d, 0.02);
+        let d2 = abs(f) / (K * LIPS);
+        glow = glow + exp(-3.4 * abs(f)) * max(d2, 0.02);
         let eps = 0.0010 + 0.0017 * t;
-        if (d < eps) {
+        if (d2 < eps) {
             hit = true;
             break;
         }
-        t = t + min(d * 0.95, 0.6);
+        t = t + min(d2 * 0.95, 0.6);
         if (t > FAR) {
             break;
         }

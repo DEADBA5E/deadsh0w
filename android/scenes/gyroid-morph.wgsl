@@ -9,8 +9,8 @@
 // of the same family — the handles let go and rejoin in the lidinoid's
 // tighter knot as s crosses the middle, the pinch-offs a copolymer melt
 // passes through. The camera barely moves; the surface itself is the
-// animation, the mids pushing it along the family while a slow cycle sweeps
-// the whole route there and back.
+// animation, a slow cycle sweeping the whole route there and back, the mids
+// leaning on it.
 //
 // Both terms are normalized so their gradients are bounded by 1, so the
 // blend's is too, and |F| * 0.8 is a safe sphere trace. Near the middle of
@@ -18,10 +18,14 @@
 // epsilon and the fog keep those honest.
 
 const TAU: f32 = 6.283185307179586;
-const K: f32 = 2.3;
-const FAR: f32 = 7.0;
+const K: f32 = 3.0;
+const FAR: f32 = 6.5;
 const STEPS: i32 = 44;
-const FOG: f32 = 0.34;
+const FOG: f32 = 0.30;
+// the camera's place: deep in the gyroid's <111> channel, held nearly still
+const RO: vec3<f32> = vec3<f32>(0.2618, 0.2618, 0.2618);
+const FLT: vec3<f32> = vec3<f32>(0.13, 0.17, 0.11);
+const SPEED: f32 = 0.8;
 
 fn gyro(p: vec3<f32>) -> f32 {
     return (sin(p.x) * cos(p.y) + sin(p.y) * cos(p.z) + sin(p.z) * cos(p.x)) / 1.732;
@@ -40,52 +44,24 @@ fn field(p: vec3<f32>, s: f32, fl: vec3<f32>) -> f32 {
     return mix(gyro(q), lidi(q), s);
 }
 
-fn drift(t: f32, s: f32, fl: vec3<f32>) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    var p = vec3<f32>(
-        1.1 * sin(5.3 * a + 1.1) + 0.3 * sin(2.1 * a),
-        1.0 * sin(6.7 * a + 3.0) + 0.3 * sin(3.3 * a + 0.7),
-        1.2 * sin(4.1 * a + 5.2) + 0.3 * sin(2.9 * a + 1.9),
-    );
-    // climbed toward the moving surface's channel spine, so the re-tiling
-    // walls stand off as they let go and rejoin
-    for (var i = 0; i < 6; i = i + 1) {
-        let v = field(p, s, fl);
-        let e = 0.012;
-        let g = vec3<f32>(
-            field(p + vec3<f32>(e, 0.0, 0.0), s, fl) - field(p - vec3<f32>(e, 0.0, 0.0), s, fl),
-            field(p + vec3<f32>(0.0, e, 0.0), s, fl) - field(p - vec3<f32>(0.0, e, 0.0), s, fl),
-            field(p + vec3<f32>(0.0, 0.0, e), s, fl) - field(p - vec3<f32>(0.0, 0.0, e), s, fl),
-        );
-        let err = v - 0.45 * sign(v);
-        let step = clamp(err / max(dot(g, g), 0.05), -0.5, 0.5);
-        p = p - g * step;
-    }
-    return p;
-}
-
-fn flow(t: f32) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    return vec3<f32>(
-        1.4 * sin(1.7 * a + 0.5),
-        1.2 * sin(2.3 * a + 2.7),
-        1.5 * sin(1.3 * a + 4.6),
-    );
-}
-
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let aspect = u.resolution.x / max(u.resolution.y, 1.0);
     // the route along the family: a slow sweep, the mids leaning on it
-    let s = clamp(0.5 + 0.42 * sin(u.time * TAU / 47.0) + 0.18 * (clamp(u.mid * 0.55, 0.0, 1.0) - 0.5), 0.0, 1.0);
-    let fl = flow(u.time);
-    let ro = drift(u.time, s, fl);
-    let ta = drift(u.time + 2.2, s, fl);
-    let fwd = normalize(ta - ro);
+    let s = clamp(0.5 + 0.45 * sin(u.time * TAU / 40.0) + 0.18 * (clamp(u.mid * 0.55, 0.0, 1.0) - 0.5), 0.0, 1.0);
+
+    let d = u.time * SPEED;
+    let fl = vec3<f32>(fract(d * FLT.x) * TAU, fract(d * FLT.y) * TAU, fract(d * FLT.z) * TAU);
+
+    let a = u.time * TAU / 300.0;
+    let ro = RO + vec3<f32>(0.12 * sin(a * 1.7), 0.12 * sin(a * 1.3 + 1.0), 0.12 * sin(a * 1.1 + 2.0));
+    let fwd = normalize(vec3<f32>(1.0, 1.0, 1.0) + vec3<f32>(0.10 * sin(a * 0.9 + 0.5), 0.10 * sin(a * 0.7 + 2.0), 0.0));
+    let roll = 0.18 * sin(a * 0.6);
     let sright = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
-    let up = cross(sright, fwd);
+    let right = sright * cos(roll) + cross(fwd, sright) * sin(roll);
+    let up = cross(right, fwd);
     let px = (in.uv - vec2<f32>(0.5)) * vec2<f32>(2.0 * aspect, 2.0);
-    let rd = normalize(fwd * 1.3 + sright * px.x + up * px.y);
+    let rd = normalize(fwd * 1.0 + right * px.x + up * px.y);
 
     var t = 0.0;
     var glow = 0.0;
@@ -94,14 +70,14 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     for (var i = 0; i < STEPS; i = i + 1) {
         p = ro + rd * t;
         let f = field(p, s, fl);
-        let d = abs(f) / K * 0.8;
-        glow = glow + exp(-3.0 * abs(f)) * max(d, 0.02);
+        let d2 = abs(f) / K * 0.8;
+        glow = glow + exp(-3.0 * abs(f)) * max(d2, 0.02);
         let eps = 0.0009 + 0.0016 * t;
-        if (d < eps) {
+        if (d2 < eps) {
             hit = true;
             break;
         }
-        t = t + min(d * 0.95, 0.55);
+        t = t + min(d2 * 0.95, 0.55);
         if (t > FAR) {
             break;
         }

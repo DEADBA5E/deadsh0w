@@ -11,18 +11,25 @@
 // lets the fog carry the light, so the structure arrives as silhouette and
 // rim, hall after hall out of the dark.
 //
-// The mids breathe the fog's density and the bass deepens the halls (the
-// level value drifts with it); the kick is a warmth rising through the fog,
-// never a flash.
+// The camera holds the <111> junction (where |D| = sqrt 2, its maximum) and
+// the lattice slides past it at an irrational rate, wrapped on the field's
+// 2 pi period: the tetrahedral junctions flow toward the camera forever and
+// never repeat. The mids breathe the fog's density, the bass deepens the
+// halls, the kick is a warmth rising through the fog.
 //
-// Each gradient component of D is cos x cos(y-z) - sin x sin(y+z), bounded
-// by sqrt(2), so |D|/2 is a safe step and the march is a sphere trace.
+// |grad D| <= sqrt(3) (each component is cos x cos(y-z) - sin x sin(y+z),
+// bounded by sqrt 2, and the three never peak together), so |D|/(K sqrt 3)
+// is a true lower bound and the march is a safe sphere trace.
 
 const TAU: f32 = 6.283185307179586;
-const K: f32 = 1.55;
-const FAR: f32 = 8.5;
+const K: f32 = 2.8;
+const FAR: f32 = 7.0;
 const STEPS: i32 = 44;
 const LIPS: f32 = 2.1;
+// the camera's place in the <111> junction (|D| = sqrt 2 there)
+const RO: vec3<f32> = vec3<f32>(0.2805, 0.2805, 0.2805);
+const FLT: vec3<f32> = vec3<f32>(0.13, 0.17, 0.11);
+const SPEED: f32 = 2.0;
 
 fn dia(q: vec3<f32>) -> f32 {
     return sin(q.x) * sin(q.y) * sin(q.z) + sin(q.x) * cos(q.y) * cos(q.z)
@@ -37,49 +44,24 @@ fn dia_grad(q: vec3<f32>) -> vec3<f32> {
     );
 }
 
-fn drift(t: f32, fl: vec3<f32>) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    var p = vec3<f32>(
-        3.1 * sin(7.9 * a + 0.8) + 0.6 * sin(3.1 * a),
-        2.9 * sin(9.3 * a + 2.6) + 0.5 * sin(4.3 * a + 1.0),
-        3.3 * sin(6.7 * a + 4.9) + 0.5 * sin(2.7 * a + 0.3),
-    );
-    // climbed toward a channel's spine, so the vaults stand off at arm's length
-    for (var i = 0; i < 6; i = i + 1) {
-        let q = p * K - fl;
-        let v = dia(q);
-        let g = dia_grad(q);
-        let err = v - 1.0 * sign(v);
-        let step = clamp(err / max(dot(g, g), 0.35), -0.7, 0.7);
-        p = p - g * (step / K);
-    }
-    return p;
-}
-
-fn flow(t: f32) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    return vec3<f32>(
-        1.6 * sin(1.7 * a + 1.1),
-        1.8 * sin(2.1 * a + 3.3),
-        1.5 * sin(1.3 * a + 5.0),
-    );
-}
-
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let aspect = u.resolution.x / max(u.resolution.y, 1.0);
     let bass = 1.0 - exp(-1.4 * u.bass);
     let level = 0.30 * (bass - 0.55);
-    let fl = flow(u.time);
-    let ro = drift(u.time, fl);
-    let ta = drift(u.time + 1.7, fl);
-    let fwd = normalize(ta - ro);
-    let roll = 0.26 * sin(u.time * 0.083);
+
+    let d = u.time * SPEED;
+    let fl = vec3<f32>(fract(d * FLT.x) * TAU, fract(d * FLT.y) * TAU, fract(d * FLT.z) * TAU);
+
+    let a = u.time * TAU / 240.0;
+    let ro = RO + vec3<f32>(0.16 * sin(a * 1.9), 0.16 * sin(a * 1.4 + 1.0), 0.16 * sin(a * 1.2 + 2.0));
+    let fwd = normalize(vec3<f32>(1.0, 1.0, 1.0) + vec3<f32>(0.10 * sin(a * 0.8 + 0.5), 0.10 * sin(a * 0.6 + 2.0), 0.0));
+    let roll = 0.22 * sin(a * 0.9);
     let sright = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
     let right = sright * cos(roll) + cross(fwd, sright) * sin(roll);
     let up = cross(right, fwd);
     let px = (in.uv - vec2<f32>(0.5)) * vec2<f32>(2.0 * aspect, 2.0);
-    let rd = normalize(fwd * 1.3 + right * px.x + up * px.y);
+    let rd = normalize(fwd * 0.95 + right * px.x + up * px.y);
 
     // the mids thin and thicken the air itself
     let fogd = 0.22 + 0.18 * clamp(u.mid * 0.55, 0.0, 1.0);
@@ -91,14 +73,14 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     for (var i = 0; i < STEPS; i = i + 1) {
         p = ro + rd * t;
         let f = dia(p * K - fl) - level;
-        let d = abs(f) / (K * LIPS);
-        glow = glow + exp(-2.2 * abs(f)) * max(d, 0.02);
+        let d2 = abs(f) / (K * LIPS);
+        glow = glow + exp(-2.2 * abs(f)) * max(d2, 0.02);
         let eps = 0.0010 + 0.0016 * t;
-        if (d < eps) {
+        if (d2 < eps) {
             hit = true;
             break;
         }
-        t = t + min(d * 0.95, 0.6);
+        t = t + min(d2 * 0.95, 0.6);
         if (t > FAR) {
             break;
         }
@@ -107,16 +89,18 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     // luminous fog, dark structure: the inverse of a lit cave. The airlight
     // is gathered over the hall's own depth, not the march's far plane.
     let fog_amt = 1.0 - exp(-fogd * min(t, 2.2));
-    let fogc = u.accents[2] * 0.16 + u.accents[0] * 0.06 + u.accents[1] * 0.04;
+    let fogc = u.accents[2] * 0.32 + u.accents[0] * 0.12 + u.accents[1] * 0.08;
     var col = fogc * fog_amt;
     if (hit) {
         var n = normalize(dia_grad(p * K - fl));
         if (dot(n, rd) > 0.0) {
             n = -n;
         }
-        // the walls are near-black stone; the light is only their rim
-        let rim = pow(clamp(1.0 + dot(n, rd), 0.0, 1.0), 3.0);
-        var surf = u.accents[0] * 0.06 + u.accents[1] * (0.10 * rim) + u.accents[2] * (0.30 * rim * rim);
+        // dark stone, but the rim and the vault light read as structure
+        let key = normalize(vec3<f32>(0.5, 0.7, 0.4));
+        let rim = pow(clamp(1.0 + dot(n, rd), 0.0, 1.0), 2.5);
+        let dif = pow(0.5 + 0.5 * dot(n, key), 1.3);
+        var surf = u.accents[0] * (0.06 + 0.18 * dif) + u.accents[1] * (0.22 * rim) + u.accents[2] * (0.45 * rim * rim);
         col = mix(surf, fogc * 1.7, fog_amt);
     }
     col = col + u.accents[2] * (glow * 0.20) + u.accents[0] * (glow * 0.06);

@@ -10,20 +10,25 @@
 // labyrinths themselves stand as tube networks; every tube is tinted by
 // which labyrinth it belongs to, so the weave of the twins is the picture.
 //
-// The camera wanders inside one labyrinth's void (its drift is Newton-
-// projected into the slab, as in gyroid-nave), so the near tubes fill the
-// frame and the twin network shows through every opening. The bass breathes
-// the tubes' calibre, the mids drift the field, the treble glints.
+// The camera rides the matrix — the thin slab |G| < 0.55 left where the wall
+// stood — wandering the plane tangent to the surface (where G stays near 0:
+// the two tangent directions hold |G| < 0.2), so the tubes of both twins
+// flank it at arm's length and the twin network shows through every opening.
+// The frequencies are irrational: it never repeats. The bass breathes the
+// tubes' calibre, the mids drift the field, the treble glints.
 //
 // |grad G| <= sqrt(3), so |G|/sqrt(3) bounds the true distance and the
 // march is a safe sphere trace.
 
 const TAU: f32 = 6.283185307179586;
-const K: f32 = 2.2;
-const FAR: f32 = 7.0;
-const STEPS: i32 = 46;
+const K: f32 = 2.8;
+const FAR: f32 = 6.0;
+const STEPS: i32 = 44;
 const LIPS: f32 = 1.95;
-const FOG: f32 = 0.36;
+const FOG: f32 = 0.30;
+// the two tangent directions at the origin (grad G = (1,1,1) there)
+const T1: vec3<f32> = vec3<f32>(0.7071, -0.7071, 0.0);
+const T2: vec3<f32> = vec3<f32>(0.4082, 0.4082, -0.8165);
 
 fn gyro(p: vec3<f32>) -> f32 {
     return sin(p.x) * cos(p.y) + sin(p.y) * cos(p.z) + sin(p.z) * cos(p.x);
@@ -37,53 +42,18 @@ fn gyro_grad(q: vec3<f32>) -> vec3<f32> {
     );
 }
 
-// the drift, descended (six Newton steps) into the gap between the two
-// networks, so the tubes of both twins flank the camera at arm's length
-fn in_void(p0: vec3<f32>, fl: vec3<f32>) -> vec3<f32> {
-    var p = p0;
-    for (var i = 0; i < 6; i = i + 1) {
-        let q = p * K - fl;
-        let v = gyro(q);
-        if (abs(v) < 0.10) {
-            break;
-        }
-        let g = gyro_grad(q);
-        let step = clamp(v / max(dot(g, g), 0.35), -0.7, 0.7);
-        p = p - g * (step / K);
-    }
-    return p;
-}
-
-fn drift(t: f32, fl: vec3<f32>) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    let raw = vec3<f32>(
-        2.4 * sin(12.1 * a + 0.7) + 0.5 * sin(4.3 * a),
-        2.6 * sin(9.7 * a + 2.9) + 0.4 * sin(5.7 * a + 1.4),
-        2.5 * sin(10.9 * a + 4.8) + 0.5 * sin(3.3 * a + 2.2),
-    );
-    return in_void(raw, fl);
-}
-
-fn flow(t: f32) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    return vec3<f32>(
-        1.5 * sin(2.7 * a + 1.2),
-        1.7 * sin(2.1 * a + 3.6),
-        1.6 * sin(2.4 * a + 5.1),
-    );
-}
-
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let aspect = u.resolution.x / max(u.resolution.y, 1.0);
     let bass = 1.0 - exp(-1.4 * u.bass);
     // the tubes' calibre breathes with the bass
     let level = 0.55 + 0.13 * (bass - 0.5);
-    let fl = flow(u.time);
-    let ro = drift(u.time, fl);
-    let ta = drift(u.time + 1.5, fl);
-    let fwd = normalize(ta - ro);
-    let roll = 0.3 * sin(u.time * 0.094);
+
+    // the camera wanders the matrix plane, irrational ratios
+    let a = u.time * TAU / 300.0;
+    let ro = T1 * (0.30 * sin(a * 2.3)) + T2 * (0.30 * sin(a * 1.7 + 1.0));
+    let fwd = normalize(T1 + T2 * (0.40 * sin(a * 0.9)) + vec3<f32>(0.0, 0.0, 0.18 * sin(a * 0.7 + 2.0)));
+    let roll = 0.3 * sin(a * 0.6);
     let sright = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
     let right = sright * cos(roll) + cross(fwd, sright) * sin(roll);
     let up = cross(right, fwd);
@@ -97,7 +67,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     var f = 0.0;
     for (var i = 0; i < STEPS; i = i + 1) {
         p = ro + rd * t;
-        f = gyro(p * K - fl);
+        f = gyro(p * K);
         // the tube walls stand at |G| = level; the camera rides the matrix
         // between them (|G| < level), so the distance is level - |G|
         let d = (level - abs(f)) / (K * LIPS);
@@ -117,7 +87,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let fogc = u.accents[0] * 0.10 + u.accents[1] * 0.04;
     var col = fogc * fog_amt;
     if (hit) {
-        var n = normalize(gyro_grad(p * K - fl));
+        var n = normalize(gyro_grad(p * K));
         // the twin each tube belongs to: the sign of the field on it
         let twin = 0.5 + 0.5 * sign(f);
         if (dot(n, rd) > 0.0) {

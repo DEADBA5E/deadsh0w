@@ -12,18 +12,24 @@
 // surface reads as an iridescent mineral and its orientation field is
 // visible at a glance.
 //
-// The bass rocks the whole lattice (a slow tilt of the world), the mids
-// thicken the walls, the kick is the usual warmth, the treble a wet glint.
+// The camera holds a deep knot of the lattice and the surface slides past on
+// irrational cycles, wrapped to [0, 2 pi). The bass rocks the whole lattice
+// (a slow tilt of the world), the mids thicken the walls, the kick is the
+// usual warmth, the treble a wet glint.
 //
 // |grad L| stays under 3 sqrt(3)/2 = 2.6, so |L|/3.0 bounds the true
 // distance and the march is a safe sphere trace.
 
 const TAU: f32 = 6.283185307179586;
-const K: f32 = 2.1;
-const FAR: f32 = 7.5;
-const STEPS: i32 = 46;
+const K: f32 = 2.8;
+const FAR: f32 = 6.5;
+const STEPS: i32 = 44;
 const LIPS: f32 = 3.0;
-const FOG: f32 = 0.38;
+const FOG: f32 = 0.32;
+// a deep knot of the lattice, |L| = 3/2 there
+const RO: vec3<f32> = vec3<f32>(0.5610, -0.5610, 0.5610);
+const FLT: vec3<f32> = vec3<f32>(0.13, 0.17, 0.11);
+const SPEED: f32 = 2.0;
 
 fn lidi(q: vec3<f32>) -> f32 {
     let s2 = vec3<f32>(sin(2.0 * q.x), sin(2.0 * q.y), sin(2.0 * q.z));
@@ -42,25 +48,6 @@ fn lidi_grad(q: vec3<f32>) -> vec3<f32> {
     ) / (2.0 * e);
 }
 
-fn drift(t: f32) -> vec3<f32> {
-    let a = t * TAU / 3600.0;
-    var p = vec3<f32>(
-        2.2 * sin(11.3 * a + 1.9) + 0.4 * sin(4.7 * a),
-        2.5 * sin(8.9 * a + 3.7) + 0.5 * sin(3.1 * a + 0.8),
-        2.3 * sin(12.7 * a + 5.3) + 0.4 * sin(5.9 * a + 2.2),
-    );
-    // climbed toward a channel's spine, so the knotted walls stand off
-    for (var i = 0; i < 6; i = i + 1) {
-        let q = p * K;
-        let v = lidi(q);
-        let g = lidi_grad(q);
-        let err = v - 0.8 * sign(v);
-        let step = clamp(err / max(dot(g, g), 0.5), -0.6, 0.6);
-        p = p - g * (step / K);
-    }
-    return p;
-}
-
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let aspect = u.resolution.x / max(u.resolution.y, 1.0);
@@ -70,13 +57,16 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let tilt = 0.30 * (bass - 0.5) + 0.2 * sin(u.time * 0.07);
     let ct = vec2<f32>(cos(tilt), sin(tilt));
 
-    let ro = drift(u.time);
-    let ta = drift(u.time + 1.5);
-    let fwd = normalize(ta - ro);
+    let d = u.time * SPEED;
+    let fl = vec3<f32>(fract(d * FLT.x) * TAU, fract(d * FLT.y) * TAU, fract(d * FLT.z) * TAU);
+
+    let a = u.time * TAU / 240.0;
+    let ro = RO + vec3<f32>(0.14 * sin(a * 1.9), 0.14 * sin(a * 1.4 + 1.0), 0.14 * sin(a * 1.2 + 2.0));
+    let fwd = normalize(vec3<f32>(1.0, 1.0, 1.0) + vec3<f32>(0.10 * sin(a * 0.8 + 0.5), 0.10 * sin(a * 0.6 + 2.0), 0.0));
     let sright = normalize(cross(fwd, vec3<f32>(0.0, 1.0, 0.0)));
     let up = cross(sright, fwd);
     let px = (in.uv - vec2<f32>(0.5)) * vec2<f32>(2.0 * aspect, 2.0);
-    let rd = normalize(fwd * 1.3 + sright * px.x + up * px.y);
+    let rd = normalize(fwd * 1.0 + sright * px.x + up * px.y);
 
     var t = 0.0;
     var glow = 0.0;
@@ -87,16 +77,16 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         p = ro + rd * t;
         // the tilted world
         let xy = vec2<f32>(p.x * ct.x - p.y * ct.y, p.x * ct.y + p.y * ct.x);
-        q = vec3<f32>(xy, p.z) * K;
+        q = vec3<f32>(xy, p.z) * K - fl;
         let f = lidi(q) - level;
-        let d = abs(f) / (K * LIPS);
-        glow = glow + exp(-2.4 * abs(f)) * max(d, 0.02);
+        let d2 = abs(f) / (K * LIPS);
+        glow = glow + exp(-2.4 * abs(f)) * max(d2, 0.02);
         let eps = 0.0012 + 0.0016 * t;
-        if (d < eps) {
+        if (d2 < eps) {
             hit = true;
             break;
         }
-        t = t + min(d * 0.95, 0.55);
+        t = t + min(d2 * 0.95, 0.55);
         if (t > FAR) {
             break;
         }
