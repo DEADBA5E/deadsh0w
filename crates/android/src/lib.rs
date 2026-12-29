@@ -6,6 +6,7 @@
 #![cfg(target_os = "android")]
 
 mod bundle;
+mod cuts;
 mod input;
 mod link;
 mod model;
@@ -148,6 +149,7 @@ impl Screen {
 struct Stage {
     blit: Blit,
     comp: Compositor,
+    cuts: Option<cuts::Cuts>,
     frame: wgpu::BindGroup,
     model: model::Builder,
     painter: Option<Painter>,
@@ -166,7 +168,7 @@ impl Stage {
     ) -> anyhow::Result<Self> {
         let size = size_property("debug.deadsh0w.output").unwrap_or(OUTPUT);
         let scene = size_property("debug.deadsh0w.scene").unwrap_or(SCENE);
-        let comp = Compositor::new(Options {
+        let mut comp = Compositor::new(Options {
             target: Target::Offscreen {
                 instance: instance.clone(),
             },
@@ -200,11 +202,24 @@ impl Stage {
             .or_else(|| app.internal_data_path())
             .map(|p| p.join("cues"));
         let presets = show.presets();
+        let cuts = match cuts::Cuts::start(comp.gpu().device.clone(), comp.gpu().queue.clone()) {
+            Ok(c) => {
+                comp.add_layer(c.slot.clone());
+                Some(c)
+            }
+            Err(e) => {
+                show.hub()
+                    .log("cuts", hud::Level::Warn, format!("no cuts: {e:#}"));
+                None
+            }
+        };
+        show.hub().update(|s| s.cut_opacity = 1.0);
         Ok(Self {
             blit,
             comp,
+            cuts,
             frame,
-            model: model::Builder::new(presets),
+            model: model::Builder::new(presets, cuts::names()),
             painter: None,
             preview: None,
             show,
@@ -220,15 +235,22 @@ impl Stage {
         if self.blackout && action != CueAction::Blackout {
             self.blackout = false;
             self.show.blackout(false);
+            self.comp.set_layers_visible(true);
         }
         match action {
             CueAction::PresetNext => self.show.act(Action::PresetNext),
             CueAction::PresetRandom => self.show.act(Action::PresetRandom),
             CueAction::Preset(name) => self.show.act(Action::PresetLoad(name)),
-            CueAction::Cut(name) => self.show.act(Action::CutLoad(name)),
+            CueAction::Cut(name) => {
+                if let Some(cuts) = &self.cuts {
+                    cuts.load(&name);
+                }
+                self.show.hub().update(|s| s.cut = name);
+            }
             CueAction::Blackout => {
                 self.blackout = !self.blackout;
                 self.show.blackout(self.blackout);
+                self.comp.set_layers_visible(!self.blackout);
             }
         }
     }
@@ -352,6 +374,19 @@ impl Host {
 
         let state = stage.show.hub().state();
         let model = stage.model.build(&state, stage.show.decks());
+        if let Some(cuts) = &stage.cuts {
+            let opacity = if state.cut_opacity > 0.0 {
+                state.cut_opacity
+            } else {
+                1.0
+            };
+            match &stage.model.air {
+                Some((track, position, playing, tempo)) => {
+                    cuts.follow(Some(track), *position, *playing, *tempo, opacity)
+                }
+                None => cuts.follow(None, 0, false, 1.0, opacity),
+            }
+        }
         for action in stage.tracker.due(&model) {
             stage.fire(action);
         }

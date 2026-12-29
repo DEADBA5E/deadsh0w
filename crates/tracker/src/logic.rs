@@ -115,9 +115,15 @@ pub struct Playhead {
     base_t: f64,
     heard_t: f64,
     tempo: f64,
+    /// A small change of rate that closes the last disagreement with the deck
+    /// over the next `GLIDE_S`, so the picture never steps.
+    trim: f64,
     playing: bool,
     sample: Option<(u32, bool)>,
 }
+
+/// How long a small disagreement with the deck takes to close.
+const GLIDE_S: f64 = 0.5;
 
 impl Playhead {
     /// Give it the latest reading every frame; only a changed one counts.
@@ -130,9 +136,15 @@ impl Playhead {
         let predicted = self.at(now);
         let fresh = f64::from(position_ms);
         let err = fresh - predicted;
-        // a small disagreement is clock jitter: slew toward it instead of jumping
-        let slew = self.sample.is_some() && self.playing && playing && err.abs() < 120.0;
-        self.base_ms = if slew { predicted + err * 0.25 } else { fresh };
+        // a small disagreement is clock jitter: glide toward it instead of
+        // jumping, by running a touch fast or slow, and never backwards
+        let glide = self.sample.is_some() && self.playing && playing && err.abs() < 120.0;
+        self.base_ms = if glide { predicted } else { fresh };
+        self.trim = if glide {
+            (err / (GLIDE_S * 1000.0)).clamp(-0.5 * tempo, 0.5)
+        } else {
+            0.0
+        };
         self.base_t = now;
         self.heard_t = now;
         self.tempo = tempo;
@@ -145,8 +157,8 @@ impl Playhead {
         if !self.playing {
             return self.base_ms;
         }
-        let end = now.min(self.heard_t + COAST_S);
-        self.base_ms + (end - self.base_t).max(0.0) * 1000.0 * self.tempo
+        let run = (now.min(self.heard_t + COAST_S) - self.base_t).max(0.0);
+        self.base_ms + run * 1000.0 * self.tempo + run.min(GLIDE_S) * 1000.0 * self.trim
     }
 
     pub fn reset(&mut self) {
@@ -336,12 +348,17 @@ mod tests {
     fn playhead_slews_small_errors_and_jumps_big_ones() {
         let mut p = Playhead::default();
         p.feed(1000, true, 1.0, 0.0);
-        // predicted 1100 at t=0.1, told 1108: moves a quarter of the way
+        // predicted 1100 at t=0.1, told 1108: no step now, the 8 ms closes
+        // over the next half second
         p.feed(1108, true, 1.0, 0.1);
-        assert!((p.at(0.1) - 1102.0).abs() < 1e-6);
-        // never steps backwards over a small error
-        p.feed(1190, true, 1.0, 0.2);
-        assert!(p.at(0.2) >= 1102.0);
+        assert!((p.at(0.1) - 1100.0).abs() < 1e-6);
+        assert!((p.at(0.35) - (1350.0 + 4.0)).abs() < 1e-6);
+        assert!((p.at(0.6) - (1600.0 + 8.0)).abs() < 1e-6);
+        // told it is behind: it slows, and never runs backwards
+        let mut q = Playhead::default();
+        q.feed(1000, true, 1.0, 0.0);
+        q.feed(1010, true, 1.0, 0.1);
+        assert!(q.at(0.1) < q.at(0.11) && q.at(0.5) < q.at(0.51));
         // a seek lands exactly
         p.feed(90_000, true, 1.0, 0.3);
         assert!((p.at(0.3) - 90_000.0).abs() < 1e-6);

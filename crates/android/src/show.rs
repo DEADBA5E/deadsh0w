@@ -353,13 +353,11 @@ impl Show {
         self.avoid(&path);
     }
 
-
     fn set_auto(&mut self, on: bool) {
         self.rotation.auto = on;
         self.rotation.switched(Instant::now());
         self.hub().update(|s| s.auto_switch = on);
     }
-
 
     /// The time to sleep before the next frame, to hold the output's rate.
     pub fn wait(&mut self) -> Duration {

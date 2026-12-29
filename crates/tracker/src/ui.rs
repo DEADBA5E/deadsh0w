@@ -426,11 +426,13 @@ fn body_ui(
         t.zoom = Some(mpp);
     }
 
-    // lanes across: the waveform, then our cues beside it
+    // three timelines across: the waveform, V1Z's cues, the cuts' cues
     let cross = ax.cross();
-    let split = (cross * if landscape { 0.62 } else { 0.60 }).round();
+    let split = (cross * 0.46).round();
+    let mid = ((split + cross) / 2.0).round();
     let (wc0, wc1) = (0.0, split - 1.0);
     let (cc0, cc1) = (split + 1.0, cross);
+    let (vc, kc) = ((cc0, mid - 1.0), (mid + 1.0, cc1));
     let wave_rect = ax.span((0.0, len), (wc0, wc1));
     let cue_rect = ax.span((0.0, len), (cc0, cc1));
 
@@ -460,7 +462,9 @@ fn body_ui(
     if has_track {
         t.view_ms = t.view_ms.clamp(0.0, duration);
     }
-    let view = t.view_ms;
+    // the picture moves in whole device pixels, so nothing shimmers as it scrolls
+    let px_ms = f64::from(mpp / ui.ctx().pixels_per_point().max(0.5));
+    let view = (t.view_ms / px_ms).round() * px_ms;
     let head_t = (len * HEAD_AT).round();
     let to_t = |ms: f64| head_t + ((ms - view) / f64::from(mpp)) as f32;
     let to_ms = |pt: f32| view + f64::from((pt - head_t) * mpp);
@@ -475,7 +479,19 @@ fn body_ui(
         };
         if let Some(at) = dropped {
             let beat = grid.snap(to_ms(ax.t_of(at)), model.duration_ms);
-            t.selected = t.add_cue(beat, t.last_action.clone());
+            let c = if ax.vert {
+                at.x - ax.rect.left()
+            } else {
+                at.y - ax.rect.top()
+            };
+            // the lane the finger is on says what kind of cue this is
+            let action = if c >= kc.0 && lane.clicked() {
+                let cut = t.last_cut.clone().or_else(|| model.cuts.first().cloned());
+                CueAction::Cut(cut.unwrap_or_default())
+            } else {
+                t.last_action.clone()
+            };
+            t.selected = t.add_cue(beat, action);
         } else if wave.clicked() {
             t.selected = None;
         }
@@ -491,7 +507,8 @@ fn body_ui(
     if has_track && last_ms > first_ms {
         let ext = (to_t(first_ms), to_t(last_ms));
         p.rect_filled(ax.span(ext, (wc0, wc1)), 0.0, LANE);
-        p.rect_filled(ax.span(ext, (cc0, cc1)), 0.0, PANEL);
+        p.rect_filled(ax.span(ext, vc), 0.0, PANEL);
+        p.rect_filled(ax.span(ext, kc), 0.0, PANEL);
         waveform(
             &p,
             ax,
@@ -548,26 +565,33 @@ fn body_ui(
 
     // our cues
     if let Some(grid) = grid {
-        chips(
-            t,
-            ui,
-            &p,
-            ax,
-            &grid,
-            model.duration_ms,
-            (cc0, cc1),
-            &to_t,
-            &to_ms,
-        );
-        if t.cues.is_empty() && !t.track.is_empty() {
-            p.text(
-                cue_rect.center(),
-                Align2::CENTER_CENTER,
-                "TAP TO DROP A CUE",
-                FontId::monospace(11.0),
-                DIM,
+        for (cuts, lane_c) in [(false, vc), (true, kc)] {
+            chips(
+                t,
+                ui,
+                &p,
+                ax,
+                &grid,
+                model.duration_ms,
+                (cuts, lane_c),
+                &to_t,
+                &to_ms,
             );
         }
+    }
+    // each cue lane says what it is, at the end the track is coming from
+    for (name, lane_c, color) in [("V1Z", vc, TEAL), ("CUTS", kc, ORANGE)] {
+        let tag = if landscape {
+            ax.pt(len - 6.0, lane_c.0 + 4.0)
+        } else {
+            ax.pt(len - 6.0, lane_c.0 + 6.0)
+        };
+        let align = if landscape {
+            Align2::RIGHT_TOP
+        } else {
+            Align2::LEFT_BOTTOM
+        };
+        p.text(tag, align, name, FontId::monospace(11.0), scale(color, 0.8));
     }
 
     // the playhead
@@ -657,17 +681,20 @@ fn waveform(
         return;
     }
     let col_ms = f64::from(model.duration_ms) / n as f64;
+    // buckets are whole device pixels wide and fixed to track time: each
+    // column of pixels shows the same slice of the track on every frame
     let px_ms = f64::from(mpp / p.ctx().pixels_per_point().max(0.5));
-    let per = ((px_ms / col_ms).ceil() as usize).max(1);
-    let bucket_ms = col_ms * per as f64;
-    let k0 = (first_ms / bucket_ms).floor() as usize;
-    let k1 = ((last_ms / bucket_ms).ceil() as usize).min(n.div_ceil(per));
+    let bucket_ms = px_ms * (col_ms / px_ms).floor().max(1.0);
+    let k0 = (first_ms / bucket_ms).floor().max(0.0) as usize;
+    let k1 = ((last_ms.min(f64::from(model.duration_ms)) / bucket_ms).ceil()).max(0.0) as usize;
     let loud = logic::loudest(columns);
     let mid = (c0 + c1) / 2.0;
     let half = (c1 - c0) / 2.0 - 3.0;
     let mut mesh = Mesh::default();
     for k in k0..k1 {
-        let cols = &columns[k * per..((k + 1) * per).min(n)];
+        let a = ((k as f64 * bucket_ms / col_ms) as usize).min(n - 1);
+        let b = (((k + 1) as f64 * bucket_ms / col_ms).ceil() as usize).clamp(a + 1, n);
+        let cols = &columns[a..b];
         let Some(col) = cols.iter().max_by_key(|c| c[0].max(c[1]).max(c[2])) else {
             continue;
         };
@@ -754,14 +781,19 @@ fn chips(
     ax: Axis,
     grid: &Grid,
     duration_ms: u32,
-    (c0, c1): (f32, f32),
+    (cuts, (c0, c1)): (bool, (f32, f32)),
     to_t: &dyn Fn(f64) -> f32,
     to_ms: &dyn Fn(f32) -> f64,
 ) {
-    const SLOTS: usize = 3;
+    const SLOTS: usize = 2;
     let chip_len = if ax.vert { 40.0 } else { 116.0 };
     let len = ax.len();
-    let mut order: Vec<Cue> = t.cues.clone();
+    let mut order: Vec<Cue> = t
+        .cues
+        .iter()
+        .filter(|c| c.action.is_cut() == cuts)
+        .cloned()
+        .collect();
     order.sort_by_key(|c| (c.beat, c.id));
     let mut slot_end = [f32::MIN; SLOTS];
     let font = FontId::proportional(12.0);
@@ -965,7 +997,30 @@ fn sheet_ui(
     let next = set("NEXT", CueAction::PresetNext);
     let random = set("RANDOM", CueAction::PresetRandom);
     let blackout = set("BLACKOUT", CueAction::Blackout);
-    let rows: Vec<Vec<(&'static str, Act)>> = if landscape {
+    let rows: Vec<Vec<(&'static str, Act)>> = if cue.action.is_cut() {
+        let _ = (next, random, blackout);
+        vec![
+            vec![("− BAR", Act::Nudge(-4)), ("− BEAT", Act::Nudge(-1))],
+            vec![("+ BEAT", Act::Nudge(1)), ("+ BAR", Act::Nudge(4))],
+            if landscape {
+                vec![("FIRE NOW", Act::Fire), ("DELETE", Act::Delete)]
+            } else {
+                vec![
+                    ("FIRE NOW", Act::Fire),
+                    ("DELETE", Act::Delete),
+                    ("CLOSE", Act::Close),
+                ]
+            },
+            if landscape {
+                vec![("CLOSE", Act::Close)]
+            } else {
+                vec![]
+            },
+        ]
+        .into_iter()
+        .filter(|r: &Vec<(&'static str, Act)>| !r.is_empty())
+        .collect()
+    } else if landscape {
         vec![
             vec![next, random],
             vec![blackout, ("FIRE NOW", Act::Fire)],
@@ -1014,14 +1069,14 @@ fn sheet_ui(
 
     // the long lists: cuts (when there are any), then the preset library
     let mut picks = Vec::with_capacity(model.cuts.len() + model.presets.len() + 3);
-    if !model.cuts.is_empty() {
+    if cue.action.is_cut() {
         picks.push(Row::Head("CUTS"));
         picks.push(Row::Pick(CueAction::Cut(String::new()), "cut off".into()));
         for c in &model.cuts {
             picks.push(Row::Pick(CueAction::Cut(c.clone()), c.clone()));
         }
     }
-    if !model.presets.is_empty() {
+    if !cue.action.is_cut() && !model.presets.is_empty() {
         picks.push(Row::Head("PRESETS"));
         for name in &model.presets {
             picks.push(Row::Pick(
@@ -1114,7 +1169,10 @@ fn sheet_ui(
 
     match hit {
         Some(Act::Set(action)) => {
-            t.last_action = action.clone();
+            match &action {
+                CueAction::Cut(name) => t.last_cut = Some(name.clone()),
+                _ => t.last_action = action.clone(),
+            }
             if let Some(c) = t.cue_mut(cue.id) {
                 c.action = action;
             }

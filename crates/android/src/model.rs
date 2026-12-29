@@ -4,17 +4,21 @@ use std::sync::Arc;
 use tracker::{Deck, HotCue, Model};
 
 pub struct Builder {
+    /// The deck on air, for the cuts: its track, position (ms), playing, tempo.
+    pub air: Option<(Arc<prodjlink::Track>, u32, bool, f32)>,
     focus: Option<u8>,
     model: Arc<Model>,
     track: usize,
 }
 
 impl Builder {
-    pub fn new(presets: Vec<String>) -> Self {
+    pub fn new(presets: Vec<String>, cuts: Vec<String>) -> Self {
         Self {
+            air: None,
             focus: None,
             model: Arc::new(Model {
                 presets,
+                cuts,
                 ..Default::default()
             }),
             track: 0,
@@ -41,6 +45,18 @@ impl Builder {
         let deck = snap.decks.iter().find(|d| d.player == focus);
         let track = deck.and_then(|d| d.track.as_ref());
         let key = track.map_or(0, |t| Arc::as_ptr(t) as usize);
+        let tempo = |d: &prodjlink::Deck| {
+            if d.bpm > 0.0 && d.track_bpm > 0.0 {
+                (d.bpm / d.track_bpm) as f32
+            } else {
+                1.0
+            }
+        };
+        self.air = snap
+            .decks
+            .iter()
+            .find(|d| d.player == snap.focus)
+            .and_then(|d| Some((d.track.clone()?, d.position, d.playing, tempo(d))));
         let m = Arc::make_mut(&mut self.model);
         if key != self.track {
             self.track = key;
@@ -48,16 +64,10 @@ impl Builder {
                 .map(|t| format!("{} - {} [{}]", t.artist, t.title, t.duration))
                 .unwrap_or_default();
             m.columns = track
-                .map(|t| {
-                    t.waveform
-                        .as_chunks::<3>().0.to_vec()
-                })
+                .map(|t| t.waveform.as_chunks::<3>().0.to_vec())
                 .unwrap_or_default();
             m.detail = track
-                .map(|t| {
-                    t.detail
-                        .as_chunks::<3>().0.to_vec()
-                })
+                .map(|t| t.detail.as_chunks::<3>().0.to_vec())
                 .unwrap_or_default();
             m.grid = track.map(|t| t.grid.clone()).unwrap_or_default();
             m.duration_ms = track.map_or(0, |t| t.duration.saturating_mul(1000));

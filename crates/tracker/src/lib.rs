@@ -88,6 +88,11 @@ pub enum CueAction {
 }
 
 impl CueAction {
+    /// Cuts have a lane of their own; everything else drives V1Z.
+    pub fn is_cut(&self) -> bool {
+        matches!(self, Self::Cut(_))
+    }
+
     /// Short label, as shown on a chip.
     pub fn label(&self) -> String {
         match self {
@@ -131,6 +136,8 @@ pub struct Tracker {
     next_id: u64,
     selected: Option<u64>,
     last_action: CueAction,
+    /// The cut the next tap in the cuts lane drops.
+    last_cut: Option<String>,
     // grid
     grid: Option<Grid>,
     anchor: Option<f64>,
@@ -159,6 +166,7 @@ impl Tracker {
             next_id: 1,
             selected: None,
             last_action: CueAction::PresetNext,
+            last_cut: None,
             grid: None,
             anchor: None,
             beat_len: None,
