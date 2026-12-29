@@ -118,6 +118,47 @@ pub struct Cue {
     pub id: u64,
     pub beat: u32,
     pub action: CueAction,
+    /// On a V1Z cue, the cut it switches to on the same beat ("" = cut off):
+    /// a cue on both lines. Always `None` when `action` is itself a cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<String>,
+}
+
+/// The line a cue acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    V1z,
+    Cuts,
+    Both,
+}
+
+impl Cue {
+    pub fn scope(&self) -> Scope {
+        match (self.action.is_cut(), &self.cut) {
+            (true, _) => Scope::Cuts,
+            (false, Some(_)) => Scope::Both,
+            (false, None) => Scope::V1z,
+        }
+    }
+
+    /// Everything the cue does, V1Z first.
+    pub fn actions(&self) -> Vec<CueAction> {
+        let mut all = vec![self.action.clone()];
+        if let (false, Some(cut)) = (self.action.is_cut(), &self.cut) {
+            all.push(CueAction::Cut(cut.clone()));
+        }
+        all
+    }
+
+    /// Short label, as shown on a chip.
+    pub fn label(&self) -> String {
+        match (&self.action, self.scope(), self.cut.as_deref()) {
+            (CueAction::Blackout, Scope::Both, Some("")) => "BLACKOUT ALL".into(),
+            (a, Scope::Both, Some("")) => format!("{} + CUT OFF", a.label()),
+            (a, Scope::Both, Some(cut)) => format!("{} + {cut}", a.label()),
+            (a, ..) => a.label(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,6 +307,7 @@ impl Tracker {
             id,
             beat: beat.max(1),
             action,
+            cut: None,
         });
         self.commit();
         Some(id)
@@ -352,7 +394,7 @@ pub fn due_cues(cues: &[Cue], grid: &Grid, prev_ms: f64, cur_ms: f64) -> Vec<Cue
     let jump = grid.beat_ms * logic::JUMP_BEATS;
     cues.iter()
         .filter(|c| logic::crossed(prev_ms, cur_ms, grid.time_of(c.beat), jump))
-        .map(|c| c.action.clone())
+        .flat_map(Cue::actions)
         .collect()
 }
 
@@ -391,6 +433,24 @@ mod tests {
         assert_eq!(t.due(&model(2095, true)), vec![CueAction::PresetNext]);
         t.nudge_delay(-1000);
         assert_eq!(t.delay_ms(), -500);
+    }
+
+    #[test]
+    fn a_cue_on_both_lines_does_both() {
+        let mut t = tracker();
+        let id = t.add_cue(5, CueAction::Blackout).unwrap();
+        t.cue_mut(id).unwrap().cut = Some(String::new());
+        let cue = t.cues().iter().find(|c| c.id == id).unwrap().clone();
+        assert_eq!(cue.scope(), Scope::Both);
+        assert_eq!(cue.label(), "BLACKOUT ALL");
+        t.due(&model(2000, true));
+        let fired = t.due(&model(2080, true));
+        assert!(
+            fired.contains(&CueAction::Blackout) && fired.contains(&CueAction::Cut(String::new()))
+        );
+        // an old file, without the field, still reads
+        let old: Cue = serde_json::from_str(r#"{"id":1,"beat":5,"action":"PresetNext"}"#).unwrap();
+        assert_eq!(old.scope(), Scope::V1z);
     }
 
     fn tracker() -> Tracker {
@@ -467,16 +527,19 @@ mod tests {
                 id: 1,
                 beat: 5,
                 action: CueAction::PresetNext,
+                cut: None,
             },
             Cue {
                 id: 2,
                 beat: 5,
                 action: CueAction::Cut("strobe".into()),
+                cut: None,
             },
             Cue {
                 id: 3,
                 beat: 6,
                 action: CueAction::Blackout,
+                cut: None,
             },
         ];
         assert_eq!(due_cues(&cues, &g, 2000.0, 2600.0).len(), 3);

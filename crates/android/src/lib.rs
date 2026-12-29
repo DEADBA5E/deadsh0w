@@ -232,10 +232,10 @@ impl Stage {
     fn fire(&mut self, action: CueAction) {
         use hud::Action;
         self.show.hub().log("cue", hud::Level::Info, action.label());
-        if self.blackout && action != CueAction::Blackout {
+        // ! Blackout is V1Z's: it leaves the cut on air, and only a V1Z cue lifts it.
+        if self.blackout && action != CueAction::Blackout && !action.is_cut() {
             self.blackout = false;
             self.show.blackout(false);
-            self.comp.set_layers_visible(true);
         }
         match action {
             CueAction::PresetNext => self.show.act(Action::PresetNext),
@@ -250,7 +250,6 @@ impl Stage {
             CueAction::Blackout => {
                 self.blackout = !self.blackout;
                 self.show.blackout(self.blackout);
-                self.comp.set_layers_visible(!self.blackout);
             }
         }
     }

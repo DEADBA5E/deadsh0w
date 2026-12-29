@@ -108,6 +108,7 @@ mod tests {
             id: 1,
             beat: 17,
             action: CueAction::PresetNext,
+            cut: None,
         }];
         save_all(&dir, "track/d", &cues, -15).unwrap();
         assert_eq!(load_all(&dir, "track/d"), (cues, -15));
@@ -123,31 +124,37 @@ mod tests {
                 id: 2,
                 beat: 65,
                 action: CueAction::Cut("strobe".into()),
+                cut: None,
             },
             Cue {
                 id: 1,
                 beat: 17,
                 action: CueAction::PresetNext,
+                cut: None,
             },
             Cue {
                 id: 3,
                 beat: 129,
                 action: CueAction::Preset("geiss/tunnel.milk".into()),
+                cut: None,
             },
             Cue {
                 id: 4,
                 beat: 130,
                 action: CueAction::Blackout,
+                cut: None,
             },
             Cue {
                 id: 5,
                 beat: 131,
                 action: CueAction::PresetRandom,
+                cut: None,
             },
             Cue {
                 id: 6,
                 beat: 132,
                 action: CueAction::Cut(String::new()),
+                cut: None,
             },
         ];
         save(&dir, "track/one", &cues).unwrap();

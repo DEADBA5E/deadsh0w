@@ -3,7 +3,7 @@
 //! to run the context; touch targets are at least 48 pt.
 
 use crate::logic::{self, Grid};
-use crate::{preset_name, Cue, CueAction, Deck, Intent, Model, Tracker};
+use crate::{preset_name, Cue, CueAction, Deck, Intent, Model, Scope, Tracker};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Id, Mesh, Order, Painter, Pos2, Rect, Sense, Shape,
     Stroke, StrokeKind, TextureId, Ui, UiBuilder, Vec2,
@@ -565,7 +565,12 @@ fn body_ui(
 
     // our cues
     if let Some(grid) = grid {
-        for (cuts, lane_c) in [(false, vc), (true, kc)] {
+        // a cue on both lines runs across both lanes
+        for (cuts, lane_c) in [
+            (Scope::V1z, vc),
+            (Scope::Cuts, kc),
+            (Scope::Both, (vc.0, kc.1)),
+        ] {
             chips(
                 t,
                 ui,
@@ -818,26 +823,27 @@ fn chips(
     ax: Axis,
     grid: &Grid,
     duration_ms: u32,
-    (cuts, (c0, c1)): (bool, (f32, f32)),
+    (scope, (c0, c1)): (Scope, (f32, f32)),
     to_t: &dyn Fn(f64) -> f32,
     to_ms: &dyn Fn(f32) -> f64,
 ) {
-    const SLOTS: usize = 2;
+    // a cue on both lines takes the whole width, so it reads as both
+    let slots: usize = if scope == Scope::Both { 1 } else { 2 };
     let chip_len = if ax.vert { 40.0 } else { 116.0 };
     let len = ax.len();
     let mut order: Vec<Cue> = t
         .cues
         .iter()
-        .filter(|c| c.action.is_cut() == cuts)
+        .filter(|c| c.scope() == scope)
         .cloned()
         .collect();
     order.sort_by_key(|c| (c.beat, c.id));
-    let mut slot_end = [f32::MIN; SLOTS];
+    let mut slot_end = [f32::MIN; 2];
     let font = FontId::proportional(12.0);
     for cue in order {
         let t0 = to_t(grid.time_of(cue.beat));
-        let slot = (0..SLOTS).find(|k| slot_end[*k] <= t0).unwrap_or_else(|| {
-            (0..SLOTS)
+        let slot = (0..slots).find(|k| slot_end[*k] <= t0).unwrap_or_else(|| {
+            (0..slots)
                 .min_by(|a, b| slot_end[*a].total_cmp(&slot_end[*b]))
                 .unwrap_or(0)
         });
@@ -845,13 +851,13 @@ fn chips(
         if t0 > len || t0 + chip_len < 0.0 {
             continue;
         }
-        let from = c0 + slot as f32 * ((c1 - c0) / SLOTS as f32) + 2.0;
+        let from = c0 + slot as f32 * ((c1 - c0) / slots as f32) + 2.0;
         // portrait: a chip runs to the lane's edge, later ones overlap it;
         // landscape: chips sit in rows
         let to = if ax.vert {
             c1 - 3.0
         } else {
-            from + (c1 - c0) / SLOTS as f32 - 4.0
+            from + (c1 - c0) / slots as f32 - 4.0
         };
         let rect = ax.span((t0, t0 + chip_len), (from, to));
         let grow = ((TOUCH - rect.width()) / 2.0).max(0.0);
@@ -892,7 +898,7 @@ fn chips(
             };
         }
 
-        let color = action_color(&cue.action);
+        let color = cue_color(&cue);
         let selected = t.selected == Some(cue.id);
         let held = resp.dragged() || resp.is_pointer_button_down_on();
         // the beat itself: a tick across the lane, then the chip after it
@@ -913,7 +919,7 @@ fn chips(
             },
             StrokeKind::Inside,
         );
-        let label = fit(p, &cue.action.label(), &font, rect.width() - 12.0);
+        let label = fit(p, &cue.label(), &font, rect.width() - 12.0);
         let ink = if selected {
             ink_on(color)
         } else {
@@ -934,6 +940,7 @@ fn chips(
 #[derive(Clone)]
 enum Act {
     Set(CueAction),
+    Scope(Scope),
     Nudge(i64),
     Fire,
     Delete,
@@ -959,7 +966,8 @@ fn sheet_ui(
     ui.interact(rect, Id::unique("tracker-sheet"), Sense::click_and_drag());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, PANEL);
-    let color = action_color(&cue.action);
+    let color = cue_color(cue);
+    let scope = cue.scope();
     if landscape {
         p.rect_filled(
             Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
@@ -1011,7 +1019,7 @@ fn sheet_ui(
         )
     } else {
         let top = inner.top() + title_h;
-        let h = 3.0 * TOUCH + 2.0 * GAP;
+        let h = 4.0 * TOUCH + 3.0 * GAP;
         (
             Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), top + h)),
             Rect::from_min_max(pos2(inner.left(), top + h + GAP), inner.max),
@@ -1025,62 +1033,45 @@ fn sheet_ui(
     p.text(
         inner.left_top() + vec2(title_w + 12.0, title_h / 2.0 - 2.0),
         Align2::LEFT_CENTER,
-        fit(&p, &cue.action.label(), &name_font, name_w),
+        fit(&p, &cue.label(), &name_font, name_w),
         name_font,
         Color32::WHITE,
     );
 
     let set = |label: &'static str, a: CueAction| (label, Act::Set(a));
     let next = set("NEXT", CueAction::PresetNext);
-    let random = set("RANDOM", CueAction::PresetRandom);
-    let blackout = set("BLACKOUT", CueAction::Blackout);
-    let rows: Vec<Vec<(&'static str, Act)>> = if cue.action.is_cut() {
-        let _ = (next, random, blackout);
-        vec![
-            vec![("− BAR", Act::Nudge(-4)), ("− BEAT", Act::Nudge(-1))],
-            vec![("+ BEAT", Act::Nudge(1)), ("+ BAR", Act::Nudge(4))],
-            if landscape {
-                vec![("FIRE NOW", Act::Fire), ("DELETE", Act::Delete)]
-            } else {
-                vec![
-                    ("FIRE NOW", Act::Fire),
-                    ("DELETE", Act::Delete),
-                    ("CLOSE", Act::Close),
-                ]
-            },
-            if landscape {
-                vec![("CLOSE", Act::Close)]
-            } else {
-                vec![]
-            },
-        ]
-        .into_iter()
-        .filter(|r: &Vec<(&'static str, Act)>| !r.is_empty())
-        .collect()
-    } else if landscape {
-        vec![
-            vec![next, random],
-            vec![blackout, ("FIRE NOW", Act::Fire)],
-            vec![("− BAR", Act::Nudge(-4)), ("− BEAT", Act::Nudge(-1))],
-            vec![("+ BEAT", Act::Nudge(1)), ("+ BAR", Act::Nudge(4))],
-            vec![("DELETE", Act::Delete), ("CLOSE", Act::Close)],
-        ]
+    let random = set(
+        if landscape { "RAND" } else { "RANDOM" },
+        CueAction::PresetRandom,
+    );
+    let blackout = set(
+        if landscape { "BLACK" } else { "BLACKOUT" },
+        CueAction::Blackout,
+    );
+    // which line the cue is on comes first: V1Z, the cuts, or both
+    let lines = vec![
+        ("V1Z", Act::Scope(Scope::V1z)),
+        ("CUTS", Act::Scope(Scope::Cuts)),
+        ("BOTH", Act::Scope(Scope::Both)),
+    ];
+    let v1z = vec![next, random, blackout];
+    let back = vec![("− BAR", Act::Nudge(-4)), ("− BEAT", Act::Nudge(-1))];
+    let on = vec![("+ BEAT", Act::Nudge(1)), ("+ BAR", Act::Nudge(4))];
+    let ends = vec![
+        (if landscape { "FIRE" } else { "FIRE NOW" }, Act::Fire),
+        (if landscape { "DEL" } else { "DELETE" }, Act::Delete),
+        ("CLOSE", Act::Close),
+    ];
+    let mut rows: Vec<Vec<(&'static str, Act)>> = vec![lines];
+    if scope != Scope::Cuts {
+        rows.push(v1z);
+    }
+    if landscape {
+        rows.extend([back, on]);
     } else {
-        vec![
-            vec![next, random, blackout],
-            vec![
-                ("− BAR", Act::Nudge(-4)),
-                ("− BEAT", Act::Nudge(-1)),
-                ("+ BEAT", Act::Nudge(1)),
-                ("+ BAR", Act::Nudge(4)),
-            ],
-            vec![
-                ("FIRE NOW", Act::Fire),
-                ("DELETE", Act::Delete),
-                ("CLOSE", Act::Close),
-            ],
-        ]
-    };
+        rows.push(back.into_iter().chain(on).collect());
+    }
+    rows.push(ends);
     let mut hit: Option<Act> = None;
     let n = rows.len() as f32;
     let row_h = ((buttons.height() - GAP * (n - 1.0)) / n).min(54.0);
@@ -1094,6 +1085,7 @@ fn sheet_ui(
             );
             let look = match act {
                 Act::Set(a) if *a == cue.action => Look::On,
+                Act::Scope(s) if *s == scope => Look::On,
                 Act::Fire => Look::Call,
                 Act::Delete => Look::Danger,
                 _ => Look::Plain,
@@ -1106,14 +1098,14 @@ fn sheet_ui(
 
     // the long lists: cuts (when there are any), then the preset library
     let mut picks = Vec::with_capacity(model.cuts.len() + model.presets.len() + 3);
-    if cue.action.is_cut() {
+    if scope != Scope::V1z {
         picks.push(Row::Head("CUTS"));
         picks.push(Row::Pick(CueAction::Cut(String::new()), "cut off".into()));
         for c in &model.cuts {
             picks.push(Row::Pick(CueAction::Cut(c.clone()), c.clone()));
         }
     }
-    if !cue.action.is_cut() && !model.presets.is_empty() {
+    if scope != Scope::Cuts && !model.presets.is_empty() {
         picks.push(Row::Head("PRESETS"));
         for name in &model.presets {
             picks.push(Row::Pick(
@@ -1171,7 +1163,8 @@ fn sheet_ui(
                             );
                         }
                         Row::Pick(action, label) => {
-                            let on = *action == cue.action;
+                            let on = *action == cue.action
+                                || matches!((action, &cue.cut), (CueAction::Cut(a), Some(b)) if a == b);
                             let c = action_color(action);
                             if on {
                                 p.rect_filled(r, 0.0, scale(c, 0.45));
@@ -1211,7 +1204,33 @@ fn sheet_ui(
                 _ => t.last_action = action.clone(),
             }
             if let Some(c) = t.cue_mut(cue.id) {
-                c.action = action;
+                match (action, c.scope()) {
+                    // on a cue on both lines a cut is its cut half
+                    (CueAction::Cut(name), Scope::Both) => c.cut = Some(name),
+                    (action, _) => c.action = action,
+                }
+            }
+            t.commit();
+        }
+        Some(Act::Scope(to)) => {
+            let last_cut = t.last_cut.clone().or_else(|| model.cuts.first().cloned());
+            let last_v1z = t.last_action.clone();
+            if let Some(c) = t.cue_mut(cue.id) {
+                // keep each half the cue already has; fill the other from the last one used
+                let (v1z, cut) = match (&c.action, &c.cut) {
+                    (CueAction::Cut(name), _) => (None, Some(name.clone())),
+                    (a, cut) => (Some(a.clone()), cut.clone()),
+                };
+                let v1z = v1z.unwrap_or(last_v1z);
+                (c.action, c.cut) = match to {
+                    Scope::V1z => (v1z, None),
+                    Scope::Cuts => (CueAction::Cut(cut.or(last_cut).unwrap_or_default()), None),
+                    // a blackout on both lines takes the cut off too
+                    Scope::Both if v1z == CueAction::Blackout => {
+                        (v1z, Some(cut.unwrap_or_default()))
+                    }
+                    Scope::Both => (v1z, Some(cut.or(last_cut).unwrap_or_default())),
+                };
             }
             t.commit();
         }
@@ -1225,7 +1244,7 @@ fn sheet_ui(
             }
             t.commit();
         }
-        Some(Act::Fire) => out.push(Intent::Fire(cue.action.clone())),
+        Some(Act::Fire) => out.extend(cue.actions().into_iter().map(Intent::Fire)),
         Some(Act::Delete) => t.remove_cue(cue.id),
         Some(Act::Close) => t.selected = None,
         None => {}
@@ -1280,6 +1299,14 @@ fn button(
         ink,
     );
     resp.clicked()
+}
+
+/// A cue's color says its line: V1Z teal, cuts orange, both violet.
+fn cue_color(cue: &Cue) -> Color32 {
+    match cue.scope() {
+        Scope::Both => Color32::from_rgb(0x9b, 0x6d, 0xff),
+        _ => action_color(&cue.action),
+    }
 }
 
 fn action_color(a: &CueAction) -> Color32 {
