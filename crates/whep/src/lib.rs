@@ -111,6 +111,9 @@ pub struct Options {
     pub ip: Option<IpAddr>,
     /// The one UDP port all viewers' media shares. 0 lets the OS pick.
     pub udp_port: u16,
+    /// How many sessions may run at once; beyond it a WHEP POST is answered
+    /// 503.
+    pub max_sessions: usize,
 }
 
 impl Default for Options {
@@ -118,6 +121,7 @@ impl Default for Options {
         Self {
             ip: None,
             udp_port: DEFAULT_UDP_PORT,
+            max_sessions: 8,
         }
     }
 }
@@ -136,6 +140,8 @@ struct Inner {
     keyframe: [AtomicBool; 2],
     mux: OnceCell<(Arc<UDPMuxDefault>, u16)>,
     next_id: AtomicU64,
+    /// Sessions running (or being set up) now.
+    sessions: AtomicU32,
 }
 
 struct Peer {
@@ -169,6 +175,7 @@ impl Feed {
                 keyframe: Default::default(),
                 mux: OnceCell::new(),
                 next_id: AtomicU64::new(0),
+                sessions: AtomicU32::new(0),
             }),
         }
     }
@@ -289,10 +296,21 @@ impl Inner {
         let peer = self.peers.lock().unwrap().remove(id);
         let Some(peer) = peer else { return false };
         peer.connected.store(false, Ordering::Relaxed);
+        self.sessions.fetch_sub(1, Ordering::Relaxed);
         tokio::spawn(async move {
             let _ = peer.pc.close().await;
         });
         true
+    }
+
+    /// Take a session slot; `false` once the cap is reached.
+    fn reserve(&self) -> bool {
+        let max = self.opts.max_sessions as u32;
+        self.sessions
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .is_ok()
     }
 
     fn session_id(&self) -> String {
@@ -685,6 +703,10 @@ async fn whep(State(feed): State<Feed>, req: Request) -> Response {
         )
             .into_response();
     }
+    // Each session holds a slot until it ends; beyond the cap, say so.
+    if !feed.inner.reserve() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     match open_session(&feed.inner, offer, how).await {
         Ok((id, answer)) => (
             StatusCode::CREATED,
@@ -696,6 +718,7 @@ async fn whep(State(feed): State<Feed>, req: Request) -> Response {
         )
             .into_response(),
         Err(err) => {
+            feed.inner.sessions.fetch_sub(1, Ordering::Relaxed);
             // A bad offer is the client's; anything else is ours.
             let code = if err.to_string() == "offer" {
                 StatusCode::BAD_REQUEST

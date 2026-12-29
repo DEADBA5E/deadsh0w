@@ -6,18 +6,19 @@
 use eframe::egui;
 use eframe::wasm_bindgen::{self, prelude::*};
 use std::sync::{Arc, Mutex};
+use tracker::sync::{Action, CueSync};
 use tracker::wire::{Heavy, Live};
 use tracker::{Model, Sheet, Thumb, Tracker};
 
 const LIVE_EVERY: f64 = 0.08;
-/// How long a cue edit made here stands against the droid's older stamp.
-const SETTLE: f64 = 1.5;
 
 #[derive(Default)]
 struct Inbox {
     live: Option<Live>,
     heavy: Option<Heavy>,
     sheet: Option<Sheet>,
+    /// The stamp the droid answered our cue post with.
+    ack: Option<u64>,
     thumbs: Vec<Thumb>,
     live_out: bool,
     heavy_out: bool,
@@ -35,10 +36,8 @@ struct App {
     heavy: Heavy,
     model: Model,
     asked: f64,
-    /// The stamp both sides last agreed on, and the track it was for.
-    synced: u64,
-    track: String,
-    sent: f64,
+    /// Keeps this tracker's cues and the droid's the same.
+    sync: CueSync,
     thumbs_for: usize,
     /// Scene pictures asked for, once each.
     pictures: std::collections::HashSet<String>,
@@ -92,6 +91,26 @@ fn post<T: serde::Serialize>(url: &str, value: &T) {
     ehttp::fetch(req, |_| {});
 }
 
+/// Post a sheet and hand the droid's answer — the stamp it produced — back,
+/// so an edit stays pending until the droid has acknowledged it.
+fn post_sheet(url: &str, value: &Sheet, to: &Arc<Mutex<Inbox>>) {
+    let Ok(body) = serde_json::to_vec(value) else {
+        return;
+    };
+    let mut req = ehttp::Request::post(url, body);
+    req.headers.insert("Content-Type", "application/json");
+    let to = to.clone();
+    ehttp::fetch(req, move |res| {
+        let stamp = res
+            .ok()
+            .filter(|r| r.ok)
+            .and_then(|r| serde_json::from_slice::<u64>(&r.bytes).ok());
+        if let Some(stamp) = stamp {
+            to.lock().unwrap().ack = Some(stamp);
+        }
+    });
+}
+
 impl App {
     fn new() -> Self {
         Self {
@@ -101,9 +120,7 @@ impl App {
             heavy: Heavy::default(),
             model: Model::default(),
             asked: f64::MIN,
-            synced: 0,
-            track: String::new(),
-            sent: f64::MIN,
+            sync: CueSync::new(),
             thumbs_for: 0,
             pictures: Default::default(),
             tape: 0,
@@ -240,38 +257,38 @@ impl App {
     /// Keep this tracker's cues and the droid's the same: an edit here goes
     /// to the droid, a change there comes here.
     fn sync_cues(&mut self, ctx: &egui::Context, now: f64) {
-        let sheet = self.tracker.export();
-        if sheet.track != self.track {
-            // a new track starts empty here: the droid's cues are the truth
-            self.track.clone_from(&sheet.track);
-            self.synced = self.tracker.stamp();
-            self.sent = f64::MIN;
-        }
-        let mine = self.tracker.stamp();
-        if mine != self.synced {
-            post("/api/tracker/cues", &sheet);
-            self.synced = mine;
-            self.sent = now;
-            return;
-        }
-        if let Some(theirs) = self.inbox.lock().unwrap().sheet.take() {
-            if now - self.sent >= SETTLE && self.tracker.import(theirs) {
-                self.synced = self.tracker.stamp();
+        let (theirs, ack) = {
+            let mut inbox = self.inbox.lock().unwrap();
+            (inbox.sheet.take(), inbox.ack.take())
+        };
+
+        let actions = self.sync.step(
+            &mut self.tracker,
+            now,
+            self.live.stamp,
+            &self.live.model.track,
+            theirs,
+            ack,
+        );
+
+        let mut fetch = false;
+        for action in actions {
+            match action {
+                Action::Fetch => fetch = true,
+                Action::Post(sheet) => post_sheet("/api/tracker/cues", &sheet, &self.inbox),
             }
         }
-        let behind = self.live.stamp != mine
-            && self.live.model.track == self.track
-            && !self.track.is_empty()
-            && now - self.sent >= SETTLE;
-        let mut inbox = self.inbox.lock().unwrap();
-        if behind && !inbox.sheet_out {
-            inbox.sheet_out = true;
-            let to = self.inbox.clone();
-            get::<Sheet>(ctx, "/api/tracker/cues", move |sheet| {
-                let mut inbox = to.lock().unwrap();
-                inbox.sheet_out = false;
-                inbox.sheet = sheet;
-            });
+        if fetch {
+            let mut inbox = self.inbox.lock().unwrap();
+            if !inbox.sheet_out {
+                inbox.sheet_out = true;
+                let to = self.inbox.clone();
+                get::<Sheet>(ctx, "/api/tracker/cues", move |sheet| {
+                    let mut inbox = to.lock().unwrap();
+                    inbox.sheet_out = false;
+                    inbox.sheet = sheet;
+                });
+            }
         }
     }
 }
@@ -333,4 +350,80 @@ pub async fn start() -> Result<(), JsValue> {
             Box::new(|_cc| Ok(Box::new(App::new()))),
         )
         .await
+}
+
+/// The headless-browser check drives this: prove, in a real browser against a
+/// fake droid that drops the first POST, that a cue edit is retried until the
+/// droid acknowledges it. `scripts/check-trackweb-sync.mjs` builds the wasm,
+/// serves a fake droid and calls [`sync_check_start`], then reads
+/// [`sync_check_result`]. Not part of the tracker's UI.
+mod sync_check {
+    use super::*;
+    use std::sync::OnceLock;
+
+    static RESULT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    pub(super) fn slot() -> &'static Mutex<Option<String>> {
+        RESULT.get_or_init(|| Mutex::new(None))
+    }
+
+    /// The sheet the check posts: one cue the droid should end up holding.
+    fn sheet() -> Sheet {
+        Sheet {
+            track: "check".into(),
+            cues: vec![tracker::Cue {
+                id: 1,
+                beat: 5,
+                action: tracker::CueAction::PresetNext,
+                cut: None,
+            }],
+            delay_ms: 0,
+        }
+    }
+
+    pub(super) fn post(attempt: u32) {
+        let body = serde_json::to_vec(&sheet()).unwrap();
+        let mut req = ehttp::Request::post("/api/tracker/cues", body);
+        req.headers.insert("Content-Type", "application/json");
+        ehttp::fetch(req, move |res| {
+            let ack = res
+                .ok()
+                .filter(|r| r.ok)
+                .and_then(|r| serde_json::from_slice::<u64>(&r.bytes).ok());
+            match ack {
+                Some(stamp) => {
+                    *slot().lock().unwrap() =
+                        Some(format!("ack {stamp} after {attempt} post(s)"));
+                }
+                None if attempt < 4 => retry(attempt + 1),
+                None => {
+                    *slot().lock().unwrap() = Some(format!("no ack after {attempt} posts"));
+                }
+            }
+        });
+    }
+
+    fn retry(attempt: u32) {
+        let again = Closure::wrap(Box::new(move || post(attempt)) as Box<dyn FnMut()>);
+        let _ = web_sys::window().and_then(|w| {
+            w.set_timeout_with_callback_and_timeout_and_arguments_0(
+                again.as_ref().unchecked_ref(),
+                150,
+            )
+            .ok()
+        });
+        again.forget();
+    }
+}
+
+/// Start the headless-browser check's scenario (see [`sync_check_result`]).
+#[wasm_bindgen]
+pub fn sync_check_start() {
+    *sync_check::slot().lock().unwrap() = None;
+    sync_check::post(1);
+}
+
+/// The check's result once it has run: `Some("ack <stamp> after N post(s)")`.
+#[wasm_bindgen]
+pub fn sync_check_result() -> Option<String> {
+    sync_check::slot().lock().unwrap().clone()
 }

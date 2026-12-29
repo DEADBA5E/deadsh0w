@@ -43,6 +43,8 @@ the activity, no sidecar processes.
   `crates/trackweb`, the tracker crate compiled to wasm. The droid sends it the
   model it draws from and takes back what was touched; cues are the droid's to
   keep and the two stay in step. Its preview is the stream.
+- **no accounts**: like V1Z's own, this is a LAN controller by design, and
+  anyone on the wifi can drive it.
 - **the cuts** are V1Z's own (45: gaskets, plates, polychora), JavaScript on a
   canvas. The phone's WebView runs V1Z's display page on a display nobody
   sees; each frame is laid over MilkDrop, so a cut is in everything the

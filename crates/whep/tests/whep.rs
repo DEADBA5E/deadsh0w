@@ -186,7 +186,11 @@ async fn until(what: &str, secs: u64, cond: impl Fn() -> bool) {
 
 /// Start a server on ephemeral ports with the test pattern playing into it.
 fn serve(ip: Option<IpAddr>) -> (Feed, SocketAddr, Arc<AtomicBool>) {
-    let opts = Options { ip, udp_port: 0 };
+    let opts = Options {
+        ip,
+        udp_port: 0,
+        max_sessions: 8,
+    };
     let (feed, addr) = whep::spawn_bound("127.0.0.1:0".parse().unwrap(), opts).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let (player, stopped) = (feed.clone(), stop.clone());
@@ -280,6 +284,7 @@ async fn the_page_and_the_http_surface() {
     let opts = Options {
         ip: None,
         udp_port: 0,
+        max_sessions: 8,
     };
     let (_feed, addr) = whep::spawn_bound("127.0.0.1:0".parse().unwrap(), opts).unwrap();
 
@@ -331,4 +336,28 @@ async fn the_page_and_the_http_surface() {
             "{path}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_session_cap_answers_503_beyond() {
+    let opts = Options {
+        ip: None,
+        udp_port: 0,
+        max_sessions: 1,
+    };
+    let (feed, addr) = whep::spawn_bound("127.0.0.1:0".parse().unwrap(), opts).unwrap();
+
+    // one viewer holds the only slot
+    let (pc, _seen, _reply) = view(addr).await;
+    until("one viewer", 15, || feed.viewers() == 1).await;
+
+    // a second offer is turned away before any session is built
+    let offer = "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=-\r\nc=IN IP4 0.0.0.0\r\n\
+                 t=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n";
+    let reply = http(addr, "POST", "/live/whep", offer).await;
+    assert_eq!(reply.status, 503, "{}", reply.body);
+
+    // the slot is freed when the viewer goes away
+    pc.close().await.unwrap();
+    until("slot freed", 40, || feed.viewers() == 0).await;
 }

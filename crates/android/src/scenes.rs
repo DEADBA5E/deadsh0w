@@ -19,6 +19,9 @@ const SETTLE: Duration = Duration::from_secs(6);
 const TAKEN: (u32, u32) = (320, 180);
 const KEPT: (u32, u32) = (160, 90);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// How many pictures may wait to be read: bounds the work a burst of
+/// thumbnail requests can ask for.
+const PENDING: usize = 64;
 
 pub type Picture = (String, [usize; 2], Vec<u8>);
 
@@ -59,10 +62,20 @@ pub struct Scenes {
     /// Scenes looked at this run: taken, or found to have a picture already.
     seen: HashSet<String>,
     asked: HashSet<String>,
+    /// The names that may be asked for: the presets the rotation can play.
+    presets: HashSet<String>,
+    /// One worker reads the pictures; the queue bounds the work in flight.
+    work: std::sync::mpsc::SyncSender<String>,
 }
 
 impl Scenes {
-    pub fn new(device: &wgpu::Device, dir: PathBuf, pushed: PathBuf, to: Sender<Picture>) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        dir: PathBuf,
+        pushed: PathBuf,
+        to: Sender<Picture>,
+        presets: &[String],
+    ) -> Self {
         let small = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("scene picture"),
             size: wgpu::Extent3d {
@@ -86,6 +99,25 @@ impl Scenes {
         });
         let _ = DIR.set(dir.clone());
         let _ = PUSHED.set(pushed.clone());
+        let (work, jobs) = std::sync::mpsc::sync_channel::<String>(PENDING);
+        let worker = to.clone();
+        let _ = std::thread::Builder::new()
+            .name("scene-pictures".into())
+            .spawn(move || {
+                for name in jobs {
+                    let Some(bytes) = read(&name) else {
+                        continue;
+                    };
+                    let Ok(img) = image::load_from_memory(&bytes) else {
+                        continue;
+                    };
+                    let img = img.to_rgba8();
+                    let size = [img.width() as usize, img.height() as usize];
+                    if worker.send((name, size, img.into_raw())).is_err() {
+                        return;
+                    }
+                }
+            });
         Self {
             dir,
             to,
@@ -95,6 +127,8 @@ impl Scenes {
             pending: None,
             seen: HashSet::new(),
             asked: HashSet::new(),
+            presets: presets.iter().cloned().collect(),
+            work,
         }
     }
 
@@ -104,33 +138,18 @@ impl Scenes {
 
     /// The tracker has room for these: read the ones there are, off the loop.
     pub fn want(&mut self, names: Vec<String>) {
-        let mut new: Vec<String> = vec![];
         for name in names {
-            if self.asked.insert(name.clone()) {
-                new.push(name);
+            // Only a scene we have, by name: an absolute path or a made-up
+            // name from the network is never ours to read, and a name already
+            // asked for is not read twice.
+            if !self.presets.contains(&name) || !self.asked.insert(name.clone()) {
+                continue;
+            }
+            if self.work.try_send(name.clone()).is_err() {
+                // the queue is full: let the next ask try again
+                self.asked.remove(&name);
             }
         }
-        if new.is_empty() {
-            return;
-        }
-        let to = self.to.clone();
-        let _ = std::thread::Builder::new()
-            .name("scene-pictures".into())
-            .spawn(move || {
-                for name in new {
-                    let Some(bytes) = read(&name) else {
-                        continue;
-                    };
-                    let Ok(img) = image::load_from_memory(&bytes) else {
-                        continue;
-                    };
-                    let img = img.to_rgba8();
-                    let size = [img.width() as usize, img.height() as usize];
-                    if to.send((name, size, img.into_raw())).is_err() {
-                        return;
-                    }
-                }
-            });
     }
 
     /// Once a frame: take the picture of the scene on air when it is due, and

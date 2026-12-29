@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracker::wire::{Heavy, Live};
-use tracker::{Intent, Model, Sheet, Tracker};
+use tracker::{stamp_of, Intent, Model, Sheet, Tracker};
 
 const PAGE: &str = include_str!("../../../target/trackweb/dist/index.html");
 const GLUE: &str = include_str!("../../../target/trackweb/dist/trackweb.js");
@@ -37,6 +37,8 @@ struct Shared {
     live: Arc<str>,
     heavy: Arc<str>,
     sheet: Arc<str>,
+    /// The track in the lane, for the cue POST to check against.
+    track: Arc<str>,
     inbox: Vec<Msg>,
 }
 
@@ -102,8 +104,19 @@ impl Remote {
                 get(|State(r): State<Remote>| async move { json(r.read(|s| s.sheet.clone())) })
                     .post(
                         |State(r): State<Remote>, Json(sheet): Json<Sheet>| async move {
-                            r.shared.lock().unwrap().inbox.push(Msg::Sheet(sheet));
-                            StatusCode::NO_CONTENT
+                            let mut shared = r.shared.lock().unwrap();
+                            // import refuses a sheet for another track than the
+                            // one in the lane; a POST for one is answered so,
+                            // and the edit is not ours to hold.
+                            if shared.track.is_empty() || sheet.track != shared.track {
+                                return StatusCode::CONFLICT.into_response();
+                            }
+                            let stamp = stamp_of(&sheet.track, &sheet.cues, sheet.delay_ms);
+                            shared.inbox.push(Msg::Sheet(sheet));
+                            typed(
+                                "application/json",
+                                serde_json::to_string(&stamp).unwrap_or_default(),
+                            )
                         },
                     ),
             )
@@ -143,6 +156,7 @@ impl Publisher {
             });
             let mut shared = self.remote.shared.lock().unwrap();
             shared.live = text.into();
+            shared.track = model.track.clone().into();
             if let Some(heavy) = heavy {
                 shared.heavy = heavy.into();
             }

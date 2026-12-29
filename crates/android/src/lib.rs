@@ -246,6 +246,7 @@ impl Stage {
             files.pictures.clone(),
             files.pushed_pictures.clone(),
             pictures,
+            &presets,
         );
         show.hub().update(|s| s.cut_opacity = 1.0);
         Ok(Self {

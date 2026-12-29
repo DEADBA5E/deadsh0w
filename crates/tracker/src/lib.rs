@@ -10,6 +10,7 @@
 
 pub mod logic;
 pub mod store;
+pub mod sync;
 mod ui;
 pub mod wire;
 
@@ -399,12 +400,7 @@ impl Tracker {
     /// A number that changes whenever the focused track's cues or delay do:
     /// two trackers showing the same track agree on it when they hold the same.
     pub fn stamp(&self) -> u64 {
-        let text =
-            serde_json::to_string(&(&self.track, &self.cues, self.delay_ms)).unwrap_or_default();
-        // FNV-1a, 64 bit
-        text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
+        hash_stamp(&self.track, &self.cues, self.delay_ms)
     }
 
     /// The focused track, its cues and its delay, to hand to another tracker.
@@ -623,6 +619,24 @@ pub fn due_cues(
         .filter(|c| logic::crossed(prev_ms, cur_ms, grid.time_of(c.beat), jump, stalled))
         .flat_map(Cue::actions)
         .collect()
+}
+
+/// The stamp of a track's cues and delay as [`Tracker::import`] would hold
+/// them: cues sorted by beat then id, delay clamped to ±500 ms. Two trackers
+/// holding the same agree on it; a droid answers a cue POST with this number,
+/// so a browser knows the droid has the edit.
+pub fn stamp_of(track: &str, cues: &[Cue], delay_ms: i32) -> u64 {
+    let mut cues = cues.to_vec();
+    cues.sort_by_key(|c| (c.beat, c.id));
+    hash_stamp(track, &cues, delay_ms.clamp(-500, 500))
+}
+
+/// FNV-1a, 64 bit, over the track, its cues and its delay.
+fn hash_stamp(track: &str, cues: &[Cue], delay_ms: i32) -> u64 {
+    let text = serde_json::to_string(&(track, cues, delay_ms)).unwrap_or_default();
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]
@@ -921,5 +935,77 @@ mod tests {
         let look: Cue = serde_json::from_str(r#"{"id":2,"beat":6,"action":{"Look":3}}"#).unwrap();
         assert_eq!(look.action, CueAction::Look(3));
         assert_eq!(look.scope(), Scope::Lights);
+    }
+
+    #[test]
+    fn import_refuses_a_sheet_for_another_track() {
+        let mut t = tracker();
+        let before = t.stamp();
+        let mut other = t.export();
+        other.track = "t2".into();
+        assert!(!t.import(other), "another track's sheet is refused");
+        assert_eq!(t.stamp(), before, "our cues are untouched");
+        let mut empty = t.export();
+        empty.track = String::new();
+        assert!(!t.import(empty), "an empty track's sheet is refused");
+    }
+
+    #[test]
+    fn import_accepts_the_lane_track_and_agrees_with_stamp_of() {
+        let mut t = tracker();
+        let sheet = Sheet {
+            track: "t1".into(),
+            cues: vec![
+                Cue {
+                    id: 2,
+                    beat: 3,
+                    action: CueAction::Blackout,
+                    cut: None,
+                },
+                Cue {
+                    id: 1,
+                    beat: 5,
+                    action: CueAction::PresetNext,
+                    cut: None,
+                },
+            ],
+            delay_ms: 12,
+        };
+        assert!(t.import(sheet.clone()));
+        assert_eq!(t.cues()[0].beat, 3, "sorted by beat");
+        assert_eq!(t.stamp(), stamp_of("t1", &sheet.cues, sheet.delay_ms));
+    }
+
+    #[test]
+    fn stamp_of_sorts_and_clamps_like_import() {
+        let late = Cue {
+            id: 2,
+            beat: 9,
+            action: CueAction::Blackout,
+            cut: None,
+        };
+        let early = Cue {
+            id: 1,
+            beat: 5,
+            action: CueAction::PresetNext,
+            cut: None,
+        };
+        // import sorts by beat: the order in the sheet does not matter
+        assert_eq!(
+            stamp_of("t", &[late.clone(), early.clone()], 0),
+            stamp_of("t", &[early.clone(), late.clone()], 0)
+        );
+        // import clamps the delay to ±500 ms
+        assert_eq!(
+            stamp_of("t", std::slice::from_ref(&early), 600),
+            stamp_of("t", std::slice::from_ref(&early), 500)
+        );
+        assert_eq!(
+            stamp_of("t", std::slice::from_ref(&early), -600),
+            stamp_of("t", std::slice::from_ref(&early), -500)
+        );
+        // a tracker holding the same agrees
+        let t = tracker();
+        assert_eq!(t.stamp(), stamp_of("t1", t.cues(), t.delay_ms()));
     }
 }
