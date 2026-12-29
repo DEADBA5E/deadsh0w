@@ -19,6 +19,7 @@ mod qr;
 mod remote;
 mod scenes;
 mod show;
+mod source;
 mod stream;
 mod webcuts;
 
@@ -171,7 +172,6 @@ struct Stage {
     /// Follows the deck on air when the lane shows another; see `frame`.
     air: Tracker,
     air_in_lane: bool,
-    blackout: bool,
 }
 
 impl Stage {
@@ -220,6 +220,7 @@ impl Stage {
             .or_else(|| app.internal_data_path())
         {
             mic::restore(dir.join("mic"));
+            source::restore(dir.join("source"));
         }
         let presets = show.presets();
         // V1Z's cuts: the page the WebView runs draws them, the hub deals them.
@@ -250,7 +251,6 @@ impl Stage {
             air: Tracker::new(cues.clone()),
             air_in_lane: true,
             tracker: Tracker::new(cues),
-            blackout: false,
         })
     }
 
@@ -258,9 +258,8 @@ impl Stage {
         use hud::Action;
         self.show.hub().log("cue", hud::Level::Info, action.label());
         // ! Blackout is V1Z's: it leaves the cut on air, and only a V1Z cue lifts it.
-        if self.blackout && action != CueAction::Blackout && !action.is_cut() {
-            self.blackout = false;
-            self.show.blackout(false);
+        if self.show.blackout() && action != CueAction::Blackout && !action.is_cut() {
+            self.show.set_blackout(false);
         }
         match action {
             CueAction::PresetNext => self.show.act(Action::PresetNext),
@@ -271,8 +270,8 @@ impl Stage {
                 lights::advance(hud::CUE_BLEND);
             }
             CueAction::Blackout => {
-                self.blackout = !self.blackout;
-                self.show.blackout(self.blackout);
+                let on = !self.show.blackout();
+                self.show.set_blackout(on);
             }
         }
     }
@@ -417,10 +416,12 @@ impl Host {
                 &mut stage.blit,
                 stage.comp.scene_texture(),
                 &state.preset,
-                stage.blackout,
+                stage.show.blackout(),
             );
         }
-        let model = stage.model.build(&state, stage.show.decks());
+        let model = stage
+            .model
+            .build(&state, stage.show.decks(), stage.show.blackout());
         // Only the deck on air fires cues. When it is the one in the lane the
         // lane's tracker fires them; when the lane shows another deck (cues
         // being laid for what comes next) a second tracker follows the air.

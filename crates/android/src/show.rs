@@ -60,21 +60,23 @@ impl Scene for Stage {
 impl Stage {
     /// What MilkDrop hears: the microphone when it is on, else the lead
     /// deck's track played back from its waveform (V1Z's synth), else
-    /// MilkDrop's own test pulse.
+    /// MilkDrop's own test pulse. The drawer's audio source pick can force
+    /// any of the three; "auto" keeps this preference order.
     fn listen(&mut self) -> Option<(Vec<u8>, Vec<u8>)> {
         let frames = milkdrop::window_size();
         let mic = crate::mic::window(frames);
         let lead = self.hub.lead();
-        let audio = match (&mic, &lead) {
-            (Some(_), _) => "microphone",
-            (None, Some(_)) => "Link",
-            (None, None) => "test pulse",
-        };
+        let heard = mix::resolve(crate::source::source(), mic.is_some(), lead.is_some());
+        let audio = heard.label();
         if audio != self.audio {
             self.audio = audio;
             self.hub.update(|s| s.audio = audio.into());
         }
-        let window = mic.or_else(|| Some(self.synth.window(&lead?, Instant::now(), frames)))?;
+        let window = match heard {
+            mix::Heard::Microphone => mic,
+            mix::Heard::Deck => Some(self.synth.window(&lead?, Instant::now(), frames)),
+            mix::Heard::TestPulse => None,
+        }?;
         self.hub.publish_audio(&window.0, &window.1);
         Some(window)
     }
@@ -114,6 +116,7 @@ fn library(
 
 pub struct Show {
     abandoned: u32,
+    blackout: bool,
     drawn: Option<Instant>,
     followed: Option<PathBuf>,
     heavy: HashSet<PathBuf>,
@@ -176,6 +179,7 @@ impl Show {
         });
         let mut show = Self {
             abandoned: 0,
+            blackout: false,
             drawn: None,
             followed: None,
             heavy: HashSet::new(),
@@ -414,10 +418,16 @@ impl Show {
             .collect()
     }
 
-    /// Blackout: the visuals fade to nothing, or come back.
-    pub fn blackout(&mut self, on: bool) {
-        self.hub()
-            .update(|s| s.viz_opacity = if on { 0.0 } else { 1.0 });
+    /// Whether the stage is blacked out: V1Z (MilkDrop and art) dark, the cut
+    /// untouched.
+    pub fn blackout(&self) -> bool {
+        self.blackout
+    }
+
+    /// Blackout or come back: the flag only. The level stays whatever the
+    /// slider says, and the slider never changes this flag.
+    pub fn set_blackout(&mut self, on: bool) {
+        self.blackout = on;
     }
 
     pub fn act(&mut self, action: Action) {
@@ -480,7 +490,9 @@ impl Show {
             self.palette.clone_from(&state.art_palette);
             comp.set_palette(&self.palette);
         }
-        comp.set_look(state.look());
+        let mut look = state.look();
+        look.viz = mix::effective_viz(self.blackout, state.viz_opacity);
+        comp.set_look(look);
     }
 
     pub fn frame(&mut self, comp: &mut Compositor) -> anyhow::Result<()> {

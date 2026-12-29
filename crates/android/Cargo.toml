@@ -27,6 +27,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 jni-sys = "0.3"
 libc = "0.2"
 milkdrop = { path = "../../target/v1z/crates/milkdrop" }
+mix = { path = "../mix" }
 ndk = { version = "0.9", features = ["media", "api-level-28"] }
 prodjlink = { path = "../prodjlink" }
 raw-window-handle = "0.6"

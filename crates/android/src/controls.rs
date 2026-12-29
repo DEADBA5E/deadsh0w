@@ -24,7 +24,7 @@ fn control(key: &str, label: &str, value: Setting) -> Control {
     }
 }
 
-pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
+pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
     let effect = EFFECTS
         .iter()
         .find(|(_, e)| *e == s.art_effect)
@@ -37,7 +37,7 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
         control("v1z.prev", "PREV", Setting::Press),
         control("v1z.random", "RANDOM", Setting::Press),
         control("v1z.next", "NEXT", Setting::Press),
-        control("v1z.blackout", "BLACKOUT", Setting::Press),
+        control("v1z.blackout", "BLACKOUT", Setting::On(blackout)),
         Control {
             options: cut_names,
             ..control("cut", "CUT", Setting::Pick(s.cut.clone()))
@@ -51,6 +51,17 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
             },
             Setting::On(crate::mic::status() != crate::mic::Status::Off),
         ),
+        Control {
+            options: mix::Source::OPTIONS
+                .iter()
+                .map(|o| (*o).to_string())
+                .collect(),
+            ..control(
+                "audio.source",
+                "AUDIO",
+                Setting::Pick(crate::source::source().id().to_string()),
+            )
+        },
         control("lights", "LIGHTS", Setting::On(s.lights_on)),
         control("lights.strobe", "STROBE", Setting::On(s.lights_strobe)),
         control(
@@ -129,6 +140,11 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
             }
         }
         ("art.palette", Setting::Pick(name)) => hub.update(|s| s.art_palette = name),
+        ("audio.source", Setting::Pick(name)) => {
+            if let Some(source) = mix::Source::parse(&name) {
+                crate::source::set(source);
+            }
+        }
         (key, value) => hub.log(
             "deadsh0w",
             hud::Level::Warn,

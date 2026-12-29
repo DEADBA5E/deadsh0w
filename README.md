@@ -35,8 +35,9 @@ the activity, no sidecar processes.
   track and fire when the deck crosses them. No keyboard anywhere.
   A track has a delay (`- +0 ms +`, 5 ms a tap) that trues its grid up. A cue is
   for V1Z, the cuts, or both. Tap the output preview for the MIX drawer: prev,
-  random, next, blackout, art and the rest of the renderer's switches and
-  levels, and the cuts by picture.
+  random, next, blackout (a switch: it dims V1Z — MilkDrop and art — and
+  leaves the cut, without touching the V1Z level), the audio source, art and
+  the rest of the renderer's switches and levels, and the cuts by picture.
 - **the same tracker in a browser**: `http://DROID:8790/tracker` is
   `crates/trackweb`, the tracker crate compiled to wasm. The droid sends it the
   model it draws from and takes back what was touched; cues are the droid's to
@@ -64,7 +65,9 @@ the activity, no sidecar processes.
   that fills with what is heard, under a grid at a tempo you nudge (0.5 bpm) or
   TAP in; the delay buttons slide the grid. With no deck playing its beat
   drives the cuts and the lights. With the mic off, MilkDrop hears the lead
-  deck's track played back from its waveform (V1Z's synth).
+  deck's track played back from its waveform (V1Z's synth). The drawer's AUDIO
+  pick overrides that: auto (the default) prefers the mic, then the lead deck,
+  then MilkDrop's test pulse; microphone, deck and test pulse force one.
 - **scenes**: the MIX drawer's SCENES page picks a preset by folder and
   picture. No preset ships with a picture, so the droid takes one of each
   scene once it has played six seconds and keeps it in `pictures/` in its own

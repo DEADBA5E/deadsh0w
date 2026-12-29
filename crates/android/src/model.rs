@@ -70,6 +70,7 @@ impl Builder {
         &mut self,
         state: &hud::State,
         decks: Option<&Arc<prodjlink::Link>>,
+        blackout: bool,
     ) -> Arc<Model> {
         let mut snap = decks.map(|d| d.snapshot()).unwrap_or_default();
         // ! Players are numbered 1-6; anything above is a mixer or a laptop, never a deck to cue from.
@@ -214,7 +215,7 @@ impl Builder {
             m.playing = live.on;
             m.bpm = live.bpm;
             m.tempo = 1.0;
-            return self.finish(state);
+            return self.finish(state, blackout);
         }
         m.focus = focus.into();
         m.position_ms = deck.map_or(0, |d| d.position);
@@ -224,11 +225,11 @@ impl Builder {
         m.tempo = deck
             .filter(|d| d.bpm > 0.0 && d.track_bpm > 0.0)
             .map_or(1.0, |d| (d.bpm / d.track_bpm) as f32);
-        self.finish(state)
+        self.finish(state, blackout)
     }
 
     /// The part of the model that is the show's, whatever deck is in the lane.
-    fn finish(&mut self, state: &hud::State) -> Arc<Model> {
+    fn finish(&mut self, state: &hud::State, blackout: bool) -> Arc<Model> {
         let m = Arc::make_mut(&mut self.model);
         if m.preset != state.preset {
             m.preset.clone_from(&state.preset);
@@ -236,7 +237,7 @@ impl Builder {
         if m.cut != state.cut {
             m.cut.clone_from(&state.cut);
         }
-        let controls = crate::controls::list(state, &m.cuts);
+        let controls = crate::controls::list(state, &m.cuts, blackout);
         if m.controls != controls {
             m.controls = controls;
         }
