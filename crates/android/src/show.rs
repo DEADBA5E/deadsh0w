@@ -247,7 +247,8 @@ impl Show {
             preset_dir: Some(files.presets.clone()),
             width,
             height,
-            seed: 1,
+            // MilkDrop's own dice (a preset's random start), by the clock too
+            seed: seed as u32 | 1,
             mesh: crate::property("debug.v1z.mesh")
                 .and_then(|m| m.parse().ok())
                 .unwrap_or(MESH),

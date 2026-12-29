@@ -157,8 +157,9 @@ no sidecar processes.
   fetches mesa's software Vulkan with nix and draws with that: a few minutes
   a scene, and still a fair judge of the GPU's cost, since the yardstick is
   drawn again beside every scene. What such a host cannot judge it says it
-  has not judged: a kernel scene's CPU time, and a WebGL cut's cost (Canvas
-  2D cuts are judged everywhere). Several runs on one host do not meet (each
+  has not judged: a kernel scene's CPU time, a WebGL cut's cost, and the
+  canvas's raster of a Canvas 2D cut (its own JavaScript is timed
+  everywhere, against limits scaled to the machine). Several runs on one host do not meet (each
   takes its own ports).
   - a scene must compile with no GPU error, dissolve in over the frame
     before it, cover the frame, not be blank, move, wrap clean if it is an
@@ -168,7 +169,8 @@ no sidecar processes.
     most 1 ms of an M1 Max's CPU, scaled to the machine it runs on.
   - a cut must load, draw without throwing, light something, move, leave
     the scene under it showing (cover under 90% of the frame), and average
-    under 4 ms a frame with none over 16.
+    under 4 ms a frame with 98 frames in 100 under 16 (an M1 Max's
+    milliseconds, scaled to the machine it runs on).
   - the scenes are the `scenes` crate (`crates/scenes`: the `Native` trait,
     the drop-in runner, the kernel scenes, and the `scene-harness` binary),
     which the droid app draws with and which builds on any machine.

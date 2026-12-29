@@ -81,7 +81,9 @@ async function main() {
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 960, height: 540, deviceScaleFactor: 1, mobile: false });
-    await cdp.send("Page.navigate", { url: `${BASE}?check=${names.join(",")}` });
+    // the page is told when its WebGL is the CPU's (the renderer's own name is not always readable)
+    const soft = GL.some((f) => f.includes("swiftshader")) ? "&softgl=1" : "";
+    await cdp.send("Page.navigate", { url: `${BASE}?check=${names.join(",")}${soft}` });
     for (let i = 0; i < 1200 && !results; i++) {
       await sleep(250);
       const r = await cdp.send("Runtime.evaluate", { expression: `document.getElementById('results').textContent`, returnByValue: true });

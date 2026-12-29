@@ -250,7 +250,12 @@ impl Stage {
         let qr = qr::Qr::new();
         comp.add_layer(qr.slot.clone());
         let names = cuts::web_names(&files.root);
-        show.hub().set_cuts(hud::bundled_cuts(1));
+        // the cuts are dealt from a bag shuffled by the clock: no two launches
+        // deal them in the same order
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64);
+        show.hub().set_cuts(hud::bundled_cuts(seed));
         let (pictures, previews) = std::sync::mpsc::channel();
         cuts::web_previews(pictures.clone(), files.root.clone());
         let _ = scenes::BUNDLED.set(files.root.join("native-pictures"));
