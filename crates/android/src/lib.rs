@@ -228,7 +228,12 @@ impl Stage {
         show.hub().set_cuts(hud::bundled_cuts(1));
         let (pictures, previews) = std::sync::mpsc::channel();
         cuts::web_previews(pictures.clone(), files.root.clone());
-        let scenes = scenes::Scenes::new(&comp.gpu().device, files.pictures.clone(), pictures);
+        let scenes = scenes::Scenes::new(
+            &comp.gpu().device,
+            files.pictures.clone(),
+            files.pushed_pictures.clone(),
+            pictures,
+        );
         show.hub().update(|s| s.cut_opacity = 1.0);
         Ok(Self {
             blit,

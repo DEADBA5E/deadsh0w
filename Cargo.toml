@@ -7,4 +7,5 @@ members = [
   "crates/deadsh0w",
   "crates/prodjlink",
   "crates/reading",
+  "tools/scene-pictures",
 ]

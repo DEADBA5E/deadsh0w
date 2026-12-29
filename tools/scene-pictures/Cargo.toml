@@ -1,0 +1,12 @@
+[package]
+name = "scene-pictures"
+version = "0.1.0"
+edition = "2021"
+description = "Make the tracker's scene pictures: each of V1Z's preset previews, 160x90 JPEG quality 80."
+
+[[bin]]
+name = "scene-pictures"
+path = "src/main.rs"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }

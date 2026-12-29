@@ -75,6 +75,11 @@ the activity, no sidecar processes.
   LIGHTS, STROBE and a level in the MIX drawer. Android asks once to allow it.
 - **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
   whole Cream of the Crop library to the droid.
+- **scene pictures**: `sh android/pictures.sh` pushes a 160x90 preview of every
+  one of the 9,795 presets to the droid, so the tracker's SCENES page is full
+  before each scene has played. The previews come from ISOSCELES's original
+  Cream of the Crop archive (the presets repo carries none); the app reads its
+  own pictures first and keeps taking them as scenes play.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever
   sent that controls a deck).
 

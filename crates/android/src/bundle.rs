@@ -9,6 +9,9 @@ pub struct Files {
     pub presets: PathBuf,
     /// Where the droid keeps the pictures it takes of scenes.
     pub pictures: PathBuf,
+    /// The scene pictures pushed to the droid (`android/pictures.sh`), read
+    /// after the droid's own: a folder adb made, so the droid never writes here.
+    pub pushed_pictures: PathBuf,
     pub root: PathBuf,
     pub skipped: PathBuf,
 }
@@ -42,11 +45,10 @@ pub fn unpack(app: &AndroidApp) -> anyhow::Result<Files> {
         .external_data_path()
         .map(|p| p.join("presets"))
         .filter(|p| p.is_dir());
+    let external = app.external_data_path().unwrap_or_else(|| base.clone());
     Ok(Files {
-        pictures: app
-            .external_data_path()
-            .unwrap_or_else(|| base.clone())
-            .join("pictures"),
+        pictures: external.join("pictures"),
+        pushed_pictures: external.join("scene-pictures"),
         presets: pushed.unwrap_or_else(|| dir.join("presets")),
         root: dir,
         skipped: base.join("skipped.txt"),
