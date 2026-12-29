@@ -102,6 +102,20 @@ mod tests {
     }
 
     #[test]
+    fn the_delay_is_kept_with_the_cues() {
+        let dir = scratch("delay");
+        let cues = vec![Cue {
+            id: 1,
+            beat: 17,
+            action: CueAction::PresetNext,
+        }];
+        save_all(&dir, "track/d", &cues, -15).unwrap();
+        assert_eq!(load_all(&dir, "track/d"), (cues, -15));
+        assert_eq!(load_all(&dir, "none"), (Vec::new(), 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn round_trip() {
         let dir = scratch("round");
         let cues = vec![
@@ -144,10 +158,6 @@ mod tests {
             assert!(back.contains(c));
         }
         assert!(load(&dir, "track/two").is_empty());
-        save_all(&dir, "track/d", &cues, -15).unwrap();
-        let mut sorted = cues.clone();
-        sorted.sort_by_key(|c| (c.beat, c.id));
-        assert_eq!(load_all(&dir, "track/d"), (sorted, -15));
         // no temp file left behind
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
         assert_eq!(left.len(), 1);
