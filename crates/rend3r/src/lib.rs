@@ -27,8 +27,8 @@ pub use export::{
     Shape,
 };
 pub use viz::{
-    catalog, draw, find, live, Bz, Clip, Draw, DrawCtx, Landscape, Loom, Rings, Sand, SandPlate,
-    Turing, Wave, E8,
+    catalog, draw, find, live, Bz, Clip, Draw, DrawCtx, Landscape, Loom, Mandelbrot, Rings, Sand,
+    SandPlate, Turing, Wave, E8,
 };
 
 /// A frame's dimensions in pixels.

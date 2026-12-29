@@ -12,6 +12,7 @@ pub mod clip;
 pub mod e8;
 pub mod landscape;
 pub mod loom;
+pub mod mandelbrot;
 pub mod reading;
 pub mod rings;
 pub mod sand;
@@ -25,6 +26,7 @@ pub use clip::Clip;
 pub use e8::E8;
 pub use landscape::Landscape;
 pub use loom::Loom;
+pub use mandelbrot::Mandelbrot;
 pub use rings::Rings;
 pub use sand::Sand;
 pub use sandplate::SandPlate;
@@ -123,6 +125,7 @@ pub fn live(name: &str, seed: u32) -> Option<Box<dyn Draw + Send>> {
         "wave" => Box::new(Wave),
         "turing" => Box::new(Turing::init(seed)),
         "bz" => Box::new(Bz::init(seed)),
+        "mandelbrot" => Box::new(Mandelbrot::init(seed)),
         "landscape" => Box::new(Landscape::init(seed)),
         "e8" => Box::new(E8::init(seed)),
         "sandplate" => Box::new(SandPlate::init(seed)),

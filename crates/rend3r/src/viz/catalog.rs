@@ -211,6 +211,24 @@ pub fn catalog() -> Vec<Viz> {
                 patch("bloom", &[("gain", 1.6), ("rings", 4.0)]),
             ],
         },
+        Viz {
+            name: "mandelbrot".to_string(),
+            params: vec![
+                param("rate", 0.2, 4.0, 1.3),
+                param("fade", 0.5, 8.0, 3.8),
+                param("iter", 16.0, 256.0, 64.0),
+                param("hue", 0.0, 360.0, 0.0),
+                param("bright", 0.0, 1.0, 0.6),
+            ],
+            follow: follow_all(),
+            choices: vec![shape_choice()],
+            patches: vec![
+                patch("live", &[]),
+                patch("deep dive", &[("rate", 1.0), ("iter", 96.0)]),
+                patch("breathe", &[("rate", 0.9), ("bright", 0.8)]),
+                patch("tight", &[("iter", 128.0), ("bright", 0.5)]),
+            ],
+        },
         // Media: the picture is the media, not the reading, so it follows
         // nothing (the empty follow declaration is what the editor reads as
         // "no follow").
@@ -262,6 +280,7 @@ mod tests {
                 "e8",
                 "sandplate",
                 "rings",
+                "mandelbrot",
                 "clip"
             ]
         );
