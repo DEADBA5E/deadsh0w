@@ -101,6 +101,8 @@ pub struct Control {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
+    /// A button: do it now.
+    Press,
     On(bool),
     /// 0 to 1.
     Level(f32),

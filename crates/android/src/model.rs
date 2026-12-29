@@ -132,7 +132,7 @@ impl Builder {
         if m.cut != state.cut {
             m.cut.clone_from(&state.cut);
         }
-        let controls = crate::controls::list(state);
+        let controls = crate::controls::list(state, &m.cuts);
         if m.controls != controls {
             m.controls = controls;
         }

@@ -320,4 +320,15 @@ async fn the_page_and_the_http_surface() {
         400
     );
     assert_eq!(http(addr, "POST", "/live/whip", "").await.status, 404);
+    // the page and the endpoint under other names
+    for path in ["/sh0w", "/stream", "/stream/"] {
+        assert_eq!(http(addr, "GET", path, "").await.status, 200, "{path}");
+    }
+    for path in ["/rtc", "/stream/whep"] {
+        assert_eq!(
+            http(addr, "POST", path, "not sdp").await.status,
+            400,
+            "{path}"
+        );
+    }
 }

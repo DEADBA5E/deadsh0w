@@ -289,11 +289,6 @@ impl Store {
         self.publish(now);
     }
 
-    /// The address a player announced from, if it has been heard.
-    pub fn address_of(&self, player: u8) -> Option<Ipv4Addr> {
-        self.addrs.get(&player).copied()
-    }
-
     pub fn beat(&mut self, b: &Beat, now: Instant) {
         if !is_player(b.player) {
             return;

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use axum::extract::connect_info::{ConnectInfo, Connected};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Request, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::http::{StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
@@ -467,13 +467,22 @@ impl Connected<IncomingStream<'_, TcpListener>> for LocalAddr {
     }
 }
 
-/// The routes: the player page at `/live/`, WHEP at `/live/whep`.
+/// The routes. WebRTC is spoken at `/rtc` (WHEP: POST an SDP offer, get the
+/// answer; a browser cannot open that by itself, so `/sh0w` is the page that
+/// does). `/live/` and `/live/whep` are the same two under the paths
+/// MediaMTX gives them, and so is any other word: `/anything/` is the page
+/// and `/anything/whep` the endpoint.
 pub fn router(feed: Feed) -> Router {
     Router::new()
+        .route("/sh0w", get(page))
+        .route("/rtc", any(whep))
+        .route("/rtc/{id}", any(whep_session))
         .route("/live", get(redirect))
-        .route("/live/", get(page))
-        .route("/live/whep", any(whep))
-        .route("/live/whep/{id}", any(whep_session))
+        // any other word works the same way, in case a viewer has one fixed
+        .route("/{word}", get(page))
+        .route("/{word}/", get(page))
+        .route("/{word}/whep", any(whep))
+        .route("/{word}/whep/{id}", any(whep_session))
         .layer(axum::middleware::map_response(cors))
         .with_state(feed)
 }
@@ -592,6 +601,7 @@ fn host_ip(headers: &HeaderMap) -> Option<IpAddr> {
 }
 
 async fn whep(State(feed): State<Feed>, req: Request) -> Response {
+    let at = req.uri().path().trim_end_matches('/').to_owned();
     let method = req.method().as_str();
     if method == "OPTIONS" {
         return preflight();
@@ -612,12 +622,21 @@ async fn whep(State(feed): State<Feed>, req: Request) -> Response {
     let Ok(offer) = String::from_utf8(body.to_vec()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    // The stream is H.264 and nothing else: a viewer that does not offer it
+    // is told so, in words its page can show.
+    if offer.contains("m=video") && !offer.to_ascii_uppercase().contains("H264/90000") {
+        return (
+            StatusCode::NOT_ACCEPTABLE,
+            "this browser did not offer H.264, and the stream is H.264",
+        )
+            .into_response();
+    }
     match open_session(&feed.inner, offer, how).await {
         Ok((id, answer)) => (
             StatusCode::CREATED,
             [
                 (header::CONTENT_TYPE, "application/sdp".to_owned()),
-                (header::LOCATION, format!("/live/whep/{id}")),
+                (header::LOCATION, format!("{at}/{id}")),
             ],
             answer,
         )
@@ -634,7 +653,14 @@ async fn whep(State(feed): State<Feed>, req: Request) -> Response {
     }
 }
 
-async fn whep_session(State(feed): State<Feed>, Path(id): Path<String>, req: Request) -> Response {
+async fn whep_session(State(feed): State<Feed>, req: Request) -> Response {
+    let id = req
+        .uri()
+        .path()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
     match req.method().as_str() {
         "OPTIONS" => preflight(),
         // Trickle ICE: nothing to add, the answer was complete.

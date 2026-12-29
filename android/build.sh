@@ -10,6 +10,16 @@ textures="${TEXTURES:-$v1z/web/site/public/milkdrop/textures}"
 out="$repo/target/android"
 abi=arm64-v8a
 
+# V1Z is pinned: one commit of the public repo, fetched once into target/v1z,
+# plus the small patch this app needs. No sibling checkout, no npm, no rustup.
+v1z_commit=ac7df46df8a6436cb1b68066313e861ff1d42767
+if [ -z "${V1Z_DIR:-}" ]; then
+	[ -d "$v1z/.git" ] || git clone -q https://github.com/DEADBA5E/V1Z.git "$v1z"
+	if [ "$(git -C "$v1z" rev-parse HEAD)" != "$v1z_commit" ]; then
+		git -C "$v1z" checkout -q -- . && { git -C "$v1z" cat-file -e "$v1z_commit" 2>/dev/null || git -C "$v1z" fetch -q origin; }
+		git -C "$v1z" checkout -q "$v1z_commit"
+	fi
+fi
 git -C "$v1z" apply --reverse --check "$repo/android/v1z-render.patch" 2>/dev/null ||
 	git -C "$v1z" apply "$repo/android/v1z-render.patch"
 sh "$repo/android/hud.sh" >/dev/null
@@ -29,7 +39,11 @@ cp -R "$v1z/crates/milkdrop/root/data" "$out/bundle/data"
 cp -RL "$presets" "$out/bundle/presets"
 cp -RL "$textures" "$out/bundle/textures"
 cp "$v1z/assets/presets.json" "$out/bundle/presets.json"
-COPYFILE_DISABLE=1 tar -C "$out/bundle" --format pax -cf "$out/apk/assets/bundle.tar" data presets presets.json textures
+# V1Z's cuts by name, and the thumbnail it ships for each
+mkdir -p "$out/bundle/cuts"
+cp "$v1z"/web/ui/cuts/thumbs/*.jpg "$out/bundle/cuts/"
+(cd "$v1z/web/ui/cuts" && ls *.js | sed 's/\.js$//' | LC_ALL=C sort) >"$out/bundle/cuts.txt"
+COPYFILE_DISABLE=1 tar -C "$out/bundle" --format pax -cf "$out/apk/assets/bundle.tar" cuts cuts.txt data presets presets.json textures
 (cd "$out/bundle" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256 | cut -c1-16 >"$out/apk/assets/bundle.id"
 
 "$tools/aapt2" compile --dir "$repo/android/res" -o "$out/res.zip"

@@ -4,7 +4,7 @@
 use crate::bundle::Files;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use hud::link::Feed;
+use hud::link::{Feed, Show as _};
 use hud::{Action, Hub, HudMode, Level, Mdns, State};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -24,7 +24,7 @@ impl Link {
     pub fn start(files: &Files, hidden: Vec<String>) -> anyhow::Result<Self> {
         let name = std::env::var("DEADSH0W_NAME").unwrap_or_else(|_| "DEADSH0W".into());
         let ip = hud::lan_ip().map_or_else(|| "localhost".into(), |ip| ip.to_string());
-        let url = format!("http://{ip}:{PORT}/admin");
+        let url = format!("http://{ip}:{PORT}/play");
         let (hub, actions) = Hub::new(State {
             mode: HudMode::Compact,
             url: url.clone(),
@@ -130,6 +130,7 @@ fn feed(snap: &prodjlink::Snapshot) -> Feed {
                     hot: c.hot.clone(),
                     name: c.name.clone(),
                     time: c.time,
+                    moment: None,
                 })
                 .collect(),
             waveform: String::new(),
@@ -145,6 +146,7 @@ fn feed(snap: &prodjlink::Snapshot) -> Feed {
 
 /// Mirror the decks into the hub until the process ends.
 fn publish(link: &prodjlink::Link, hub: &Hub) {
+    let mut lead = hud::LeadTracker::default();
     let (mut art, mut wave): (String, (usize, String)) = (String::new(), (0, String::new()));
     loop {
         std::thread::sleep(POLL);
@@ -180,6 +182,7 @@ fn publish(link: &prodjlink::Link, hub: &Hub) {
         } else {
             ""
         };
+        hub.set_lead(lead.follow(&feed, None, std::time::Instant::now()));
         let (decks, focus, now) = (feed.decks(), feed.focus.into(), feed.now(shown));
         let (waveform, playhead) = (feed.waveform(&wave.1), feed.playhead());
         hub.update(|s| {

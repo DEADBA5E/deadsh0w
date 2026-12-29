@@ -44,9 +44,8 @@ the activity, no sidecar processes.
   The encoder only runs while someone is watching.
 - **the web admin** is V1Z's HUD at `http://DROID:8790/admin`, built by
   `android/hud.sh` with esbuild alone (no npm, no node_modules).
-- **the decks** are read in-process by `prodjlink` (a listener: by default
-  nothing it sends controls a deck; the write commands a virtual player may
-  send are built beside it, off until `Config.write`).
+- **the decks** are read in-process by `prodjlink` (read only: nothing is ever
+  sent that controls a deck).
 
 Build and run it (arm64; needs the Android SDK/NDK, esbuild, and a V1Z checkout
 beside this repo, or `V1Z_DIR`):

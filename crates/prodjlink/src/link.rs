@@ -2,15 +2,13 @@
 //! link as a virtual player the way L1NK does (`watch -link`, `cdj` mode),
 //! hears the three ports, and looks tracks up in the background.
 //!
-//! By default it only announces itself, answers what players ask a device,
-//! and reads. With [`Config::write`] it can also send the write commands —
-//! load, fader start, on air, sync and tempo master — through the methods on
-//! [`Link`]; a link that was not asked to write cannot send any of them.
+//! It only ever announces itself, answers what players ask a device, and
+//! reads. Nothing it sends loads, starts, stops or syncs a deck.
 
 use crate::announce::{self, Clash, Heard, Identity, Stopped, DEVICE_TIMEOUT, KEEP_ALIVE};
 use crate::resolve::Resolver;
 use crate::store::{parse_beat, parse_status, Key, Snapshot, Store};
-use crate::{fader, load, onair, parse_keep_alive, parse_position, port, sync, Kind, MAGIC};
+use crate::{parse_keep_alive, parse_position, port, Kind, MAGIC};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -43,10 +41,6 @@ pub struct Config {
     pub numbers: Vec<u8>,
     /// Told what happens: numbers claimed, tracks resolved, failures.
     pub trace: Option<Trace>,
-    /// Whether this link may send the write commands (load, fader start, on
-    /// air, sync, tempo master). Default false: a link that was not asked to
-    /// write cannot send any of them.
-    pub write: bool,
 }
 
 impl Config {
@@ -57,7 +51,6 @@ impl Config {
             broadcast: None,
             numbers: announce::NUMBERS.to_vec(),
             trace: None,
-            write: false,
         }
     }
 }
@@ -84,8 +77,6 @@ struct Shared {
     /// The announce port, to send from as rekordbox does.
     announce: UdpSocket,
     send: UdpSocket,
-    /// The beat port, to send the write commands that go on 50001.
-    beat: UdpSocket,
     stop: AtomicBool,
     store: Mutex<Store>,
     trace: Trace,
@@ -143,11 +134,6 @@ impl Shared {
 
     fn send_to(&self, packet: &[u8], to: Ipv4Addr, port: u16) {
         let _ = self.send.send_to(packet, SocketAddrV4::new(to, port));
-    }
-
-    /// A write command to the beat port (50001).
-    fn send_beat_to(&self, packet: &[u8], to: Ipv4Addr) {
-        let _ = self.beat.send_to(packet, SocketAddrV4::new(to, port::BEAT));
     }
 
     /// Run a change to the decks, then start the lookups it asked for.
@@ -548,32 +534,6 @@ fn statuses(shared: Arc<Shared>, socket: UdpSocket) {
     }
 }
 
-/// Why a write command did not go out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WriteError {
-    /// The link was not asked to write (`Config::write` is false).
-    Disabled,
-    /// The link holds no device number yet: nothing to send from.
-    NoNumber,
-    /// The player the command is for has not been heard.
-    Unheard(u8),
-    /// The link has no broadcast address yet.
-    NoBroadcast,
-}
-
-impl std::fmt::Display for WriteError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            WriteError::Disabled => write!(f, "the link was not asked to write"),
-            WriteError::NoNumber => write!(f, "no number on the link yet"),
-            WriteError::Unheard(player) => write!(f, "player {player} has not been heard"),
-            WriteError::NoBroadcast => write!(f, "this network has no broadcast address"),
-        }
-    }
-}
-
-impl std::error::Error for WriteError {}
-
 /// A place on the link. Dropping it says goodbye and stops its threads.
 pub struct Link {
     shared: Arc<Shared>,
@@ -604,7 +564,6 @@ impl Link {
             seen: Mutex::new(BTreeMap::new()),
             announce: announce.try_clone()?,
             send: status.try_clone()?,
-            beat: beat.try_clone()?,
             stop: AtomicBool::new(false),
             store: Mutex::new(Store::default()),
             trace,
@@ -640,80 +599,6 @@ impl Link {
     pub fn joined(&self) -> Joined {
         *lock(&self.shared.joined)
     }
-
-    /// The device number to send from, or why not. Write commands need the
-    /// link to have been asked to write and to hold a number.
-    fn device_for_write(&self) -> Result<u8, WriteError> {
-        if !self.shared.cfg.write {
-            return Err(WriteError::Disabled);
-        }
-        lock(&self.shared.joined).number.ok_or(WriteError::NoNumber)
-    }
-
-    /// A player's address, if it has been heard.
-    fn player_address(&self, target: u8) -> Result<Ipv4Addr, WriteError> {
-        lock(&self.shared.store)
-            .address_of(target)
-            .ok_or(WriteError::Unheard(target))
-    }
-
-    /// The network's broadcast address, once joining found it.
-    fn broadcast_for_write(&self) -> Result<Ipv4Addr, WriteError> {
-        lock(&self.shared.joined)
-            .broadcast
-            .ok_or(WriteError::NoBroadcast)
-    }
-
-    /// Load `track` on player `target`. Sent twice, as a rekordbox sends a
-    /// load; the deck answers on the status port. The track's media must be
-    /// on a player this link can name (the player whose slot it is on).
-    pub fn load(&self, target: u8, track: load::TrackKey) -> Result<(), WriteError> {
-        let device = self.device_for_write()?;
-        let to = self.player_address(target)?;
-        let packet = load::load(target, track, &self.shared.cfg.name, device);
-        self.shared.send_to(&packet, to, port::STATUS);
-        self.shared.send_to(&packet, to, port::STATUS);
-        Ok(())
-    }
-
-    /// The mixer's fader start: the players on the channels in `start` start,
-    /// those in `stop` go back to their cue, the rest are left. Channels are
-    /// 1–4. Broadcast to the link.
-    pub fn fader_start(&self, start: &[u8], stop: &[u8]) -> Result<(), WriteError> {
-        let device = self.device_for_write()?;
-        let to = self.broadcast_for_write()?;
-        let packet = fader::fader_start(start, stop, &self.shared.cfg.name, device);
-        self.shared.send_beat_to(&packet, to);
-        Ok(())
-    }
-
-    /// Which channels the audience hears, channel 1 first: four of them, or
-    /// six as a DJM-V10 says it. Broadcast to the link.
-    pub fn on_air(&self, channels: &[bool]) -> Result<(), WriteError> {
-        let device = self.device_for_write()?;
-        let to = self.broadcast_for_write()?;
-        let packet = onair::on_air(channels, &self.shared.cfg.name, device);
-        self.shared.send_beat_to(&packet, to);
-        Ok(())
-    }
-
-    /// Turn player `target`'s sync on or off.
-    pub fn sync(&self, target: u8, on: bool) -> Result<(), WriteError> {
-        let device = self.device_for_write()?;
-        let to = self.player_address(target)?;
-        let packet = sync::sync(on, &self.shared.cfg.name, device);
-        self.shared.send_beat_to(&packet, to);
-        Ok(())
-    }
-
-    /// Tell player `target` to take tempo master (the master handoff).
-    pub fn become_master(&self, target: u8) -> Result<(), WriteError> {
-        let device = self.device_for_write()?;
-        let to = self.player_address(target)?;
-        let packet = sync::become_master(&self.shared.cfg.name, device);
-        self.shared.send_beat_to(&packet, to);
-        Ok(())
-    }
 }
 
 impl Drop for Link {
@@ -746,31 +631,6 @@ mod tests {
         assert_eq!(
             local_address_to(Ipv4Addr::LOCALHOST).unwrap(),
             Ipv4Addr::LOCALHOST
-        );
-    }
-
-    #[test]
-    fn a_link_is_not_asked_to_write_by_default() {
-        assert!(!Config::new("prodjlink").write);
-    }
-
-    #[test]
-    fn write_errors_say_why() {
-        assert_eq!(
-            WriteError::Disabled.to_string(),
-            "the link was not asked to write"
-        );
-        assert_eq!(
-            WriteError::NoNumber.to_string(),
-            "no number on the link yet"
-        );
-        assert_eq!(
-            WriteError::Unheard(4).to_string(),
-            "player 4 has not been heard"
-        );
-        assert_eq!(
-            WriteError::NoBroadcast.to_string(),
-            "this network has no broadcast address"
         );
     }
 }

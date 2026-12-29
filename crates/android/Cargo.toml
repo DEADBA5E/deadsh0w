@@ -19,14 +19,15 @@ anyhow = "1"
 base64 = "0.23"
 bytemuck = { version = "1", features = ["derive"] }
 egui = { version = "0.38", default-features = false, features = ["default_fonts", "bytemuck"] }
-hud = { path = "../../../V1Z/crates/hud" }
+hud = { path = "../../target/v1z/crates/hud" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+jni-sys = "0.3"
 libc = "0.2"
-milkdrop = { path = "../../../V1Z/crates/milkdrop" }
+milkdrop = { path = "../../target/v1z/crates/milkdrop" }
 ndk = { version = "0.9", features = ["media", "api-level-28"] }
 prodjlink = { path = "../prodjlink" }
 raw-window-handle = "0.6"
-rend3r = { path = "../rend3r" }
-render = { path = "../../../V1Z/crates/render" }
+render = { path = "../../target/v1z/crates/render" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tar = { version = "0.4", default-features = false }
@@ -35,7 +36,7 @@ wgpu = "31"
 whep = { path = "../whep" }
 
 [patch.crates-io]
-wgpu-hal = { path = "../../../V1Z/third_party/wgpu-hal" }
+wgpu-hal = { path = "../../target/v1z/third_party/wgpu-hal" }
 
 # Tiny and fast: one stripped, link-time optimised lib. Panics still unwind,
 # so one bad web request can never take the show down.

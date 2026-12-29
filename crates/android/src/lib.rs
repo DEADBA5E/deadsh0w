@@ -15,6 +15,7 @@ mod output;
 mod paint;
 mod show;
 mod stream;
+mod webcuts;
 
 use android_activity::input::InputEvent;
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent, WindowManagerFlags};
@@ -150,12 +151,12 @@ impl Screen {
 struct Stage {
     blit: Blit,
     comp: Compositor,
-    cuts: Option<cuts::Cuts>,
     frame: wgpu::BindGroup,
     model: model::Builder,
     painter: Option<Painter>,
     preview: Option<egui::TextureId>,
-    previews: std::sync::mpsc::Receiver<(String, rend3r::Frame)>,
+    previews: std::sync::mpsc::Receiver<(String, [usize; 2], Vec<u8>)>,
+    web: webcuts::WebCuts,
     show: Show,
     stream: Option<stream::Stream>,
     tracker: Tracker,
@@ -204,27 +205,21 @@ impl Stage {
             .or_else(|| app.internal_data_path())
             .map(|p| p.join("cues"));
         let presets = show.presets();
-        let cuts = match cuts::Cuts::start(comp.gpu().device.clone(), comp.gpu().queue.clone()) {
-            Ok(c) => {
-                comp.add_layer(c.slot.clone());
-                Some(c)
-            }
-            Err(e) => {
-                show.hub()
-                    .log("cuts", hud::Level::Warn, format!("no cuts: {e:#}"));
-                None
-            }
-        };
+        // V1Z's cuts: the page the WebView runs draws them, the hub deals them.
+        let web = webcuts::WebCuts::new();
+        comp.add_layer(web.slot.clone());
+        let names = cuts::web_names(&files.root);
+        show.hub().set_cuts(hud::bundled_cuts(1));
         show.hub().update(|s| s.cut_opacity = 1.0);
         Ok(Self {
             blit,
             comp,
-            cuts,
             frame,
-            model: model::Builder::new(presets, cuts::names()),
+            model: model::Builder::new(presets, names),
             painter: None,
             preview: None,
-            previews: cuts::previews(),
+            previews: cuts::web_previews(files.root.clone()),
+            web,
             show,
             stream,
             tracker: Tracker::new(cues),
@@ -245,10 +240,7 @@ impl Stage {
             CueAction::PresetRandom => self.show.act(Action::PresetRandom),
             CueAction::Preset(name) => self.show.act(Action::PresetLoad(name)),
             CueAction::Cut(name) => {
-                if let Some(cuts) = &self.cuts {
-                    cuts.load(&name);
-                }
-                self.show.hub().update(|s| s.cut = name);
+                self.show.hub().load_cut(name);
             }
             CueAction::Blackout => {
                 self.blackout = !self.blackout;
@@ -375,20 +367,14 @@ impl Host {
         stage.show.frame(&mut stage.comp)?;
 
         let state = stage.show.hub().state();
-        while let Ok((name, f)) = stage.previews.try_recv() {
-            let size = [f.size.width as usize, f.size.height as usize];
-            stage.model.thumb(name, size, f.pixels);
+        while let Ok((name, size, pixels)) = stage.previews.try_recv() {
+            stage.model.thumb(name, size, pixels);
+        }
+        {
+            let gpu = stage.comp.gpu();
+            stage.web.tend(&gpu.device, &gpu.queue);
         }
         let model = stage.model.build(&state, stage.show.decks());
-        if let Some(cuts) = &stage.cuts {
-            let opacity = state.cut_opacity;
-            match &stage.model.air {
-                Some((track, position, playing, tempo)) => {
-                    cuts.follow(Some(track), *position, *playing, *tempo, opacity)
-                }
-                None => cuts.follow(None, 0, false, 1.0, opacity),
-            }
-        }
         for action in stage
             .tracker
             .due_at(&model, self.start.elapsed().as_secs_f64())
@@ -498,7 +484,14 @@ impl Host {
             match intent {
                 Intent::Focus(player) => stage.model.focus(player),
                 Intent::Fire(action) => stage.fire(action),
-                Intent::Set(key, value) => controls::apply(&mut stage.show, &key, value),
+                Intent::Set(key, value) => match (key.as_str(), value) {
+                    ("v1z.next", _) => stage.fire(CueAction::PresetNext),
+                    ("v1z.random", _) => stage.fire(CueAction::PresetRandom),
+                    ("v1z.prev", _) => stage.show.act(hud::Action::PresetPrev),
+                    ("v1z.blackout", _) => stage.fire(CueAction::Blackout),
+                    ("cut", tracker::Setting::Pick(name)) => stage.fire(CueAction::Cut(name)),
+                    (key, value) => controls::apply(&mut stage.show, key, value),
+                },
             }
         }
         // ! The external display's refresh paces the loop when there is one; otherwise the show's own clock does.

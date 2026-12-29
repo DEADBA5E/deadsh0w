@@ -24,14 +24,24 @@ fn control(key: &str, label: &str, value: Setting) -> Control {
     }
 }
 
-pub fn list(s: &hud::State) -> Vec<Control> {
+pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
     let effect = EFFECTS
         .iter()
         .find(|(_, e)| *e == s.art_effect)
         .map_or("none", |(n, _)| n);
     let mut palettes = vec![String::new()];
     palettes.extend(s.palettes.iter().map(|p| p.name.clone()));
+    let mut cut_names = vec![String::new()];
+    cut_names.extend(cuts.iter().cloned());
     vec![
+        control("v1z.prev", "PREV", Setting::Press),
+        control("v1z.random", "RANDOM", Setting::Press),
+        control("v1z.next", "NEXT", Setting::Press),
+        control("v1z.blackout", "BLACKOUT", Setting::Press),
+        Control {
+            options: cut_names,
+            ..control("cut", "CUT", Setting::Pick(s.cut.clone()))
+        },
         control("art", "ART", Setting::On(s.art)),
         control("art.follow", "COVER", Setting::On(s.art_follow)),
         control("auto", "AUTO", Setting::On(s.auto_switch)),

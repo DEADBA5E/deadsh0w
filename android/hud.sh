@@ -4,7 +4,7 @@
 # fetched as a pinned tarball from the registry and checked by sha256.
 set -eu
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-v1z="${V1Z_DIR:-$repo/../V1Z}"
+v1z="${V1Z_DIR:-$repo/target/v1z}"
 hud="$v1z/web/hud"
 cache="$repo/target/hud"
 msgpack_version=3.1.3
@@ -21,14 +21,42 @@ if [ ! -d "$pkg/package" ]; then
 	tar -xzf "$pkg.tgz" -C "$pkg"
 fi
 
-rm -rf "$hud/dist"
-mkdir -p "$hud/dist/assets"
-esbuild "$hud/src/main.ts" --bundle --format=esm --target=es2022 --minify \
-	--alias:@v1z/ui="$v1z/web/ui/src" \
+# The UI finds its cuts with a vite-only glob. Build from a copy whose catalog
+# names every cut file outright, so esbuild can bundle them (each cut its own
+# chunk, loaded when it is picked).
+ui="$cache/ui"
+rm -rf "$ui" "$hud/dist"
+mkdir -p "$ui" "$hud/dist/assets" "$hud/dist/cuts"
+cp -R "$v1z/web/ui/src" "$v1z/web/ui/cuts" "$ui/"
+{
+	echo 'import type { Animation, Kit } from "./layer";'
+	echo 'const files: Record<string, () => Promise<{ default: Animation }>> = {'
+	for f in "$ui"/cuts/*.js; do
+		n="$(basename "$f" .js)"
+		echo "  \"$n\": () => import(\"../../cuts/$n.js\"),"
+	done
+	echo '};'
+	cat <<'TS'
+const kit = () => import("../../cuts/kit/kit.js") as unknown as Promise<Kit>;
+export const CUT_NAMES: readonly string[] = Object.keys(files).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+export const cutThumb = (name: string) => (name in files ? `/cuts/thumbs/${name}.jpg` : "");
+export const cutTitle = (name: string) => name.replace(/^(wol-r\d+-)?\d+-/, "").replaceAll("-", " ");
+export async function loadCut(name: string): Promise<[Kit, Animation]> {
+  const file = files[name];
+  if (!file) throw new Error("no such cut");
+  const [k, { default: anim }] = await Promise.all([kit(), file()]);
+  return [k, anim];
+}
+TS
+} >"$ui/src/cuts/catalog.ts"
+cp -R "$ui/cuts/thumbs" "$hud/dist/cuts/thumbs"
+
+esbuild "$hud/src/main.ts" --bundle --format=esm --splitting --target=es2022 --minify \
+	--alias:@v1z/ui="$ui/src" \
 	--alias:@msgpack/msgpack="$pkg/package/dist.esm/index.mjs" \
-	--loader:.woff2=file --loader:.svg=file --loader:.png=file \
-	--asset-names=[name]-[hash] \
-	--outfile="$hud/dist/assets/main.js" --log-level=warning
+	--loader:.woff2=file --loader:.svg=file --loader:.png=file --loader:.ttf=file \
+	--asset-names=[name]-[hash] --chunk-names=[name]-[hash] --entry-names=main \
+	--outdir="$hud/dist/assets" --log-level=warning
 [ -d "$hud/public" ] && cp -R "$hud/public/." "$hud/dist/"
 cat >"$hud/dist/index.html" <<'HTML'
 <!doctype html>

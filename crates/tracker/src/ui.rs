@@ -1025,16 +1025,30 @@ fn drawer_ui(
                 let cell = |r: Rect, j: usize| {
                     Rect::from_min_size(r.min + vec2(j as f32 * (bw + GAP), 0.0), vec2(bw, TOUCH))
                 };
+                // what to do now comes first, then the switches
                 let switches: Vec<&Control> = model
                     .controls
                     .iter()
-                    .filter(|c| matches!(c.value, Setting::On(_)))
+                    .filter(|c| matches!(c.value, Setting::Press))
+                    .chain(
+                        model
+                            .controls
+                            .iter()
+                            .filter(|c| matches!(c.value, Setting::On(_))),
+                    )
                     .collect();
                 for row in switches.chunks(PER) {
                     let (r, _) = ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());
                     for (j, c) in row.iter().enumerate() {
-                        let Setting::On(on) = c.value else { continue };
-                        let look = if on { Look::On } else { Look::Plain };
+                        let (on, next) = match c.value {
+                            Setting::On(on) => (on, Setting::On(!on)),
+                            _ => (false, Setting::Press),
+                        };
+                        let look = match (&c.value, on) {
+                            (Setting::Press, _) => Look::Call,
+                            (_, true) => Look::On,
+                            _ => Look::Plain,
+                        };
                         if button(
                             ui,
                             cell(r, j),
@@ -1043,13 +1057,13 @@ fn drawer_ui(
                             look,
                             12.0,
                         ) {
-                            set(out, c, Setting::On(!on));
+                            set(out, c, next);
                         }
                     }
                 }
                 for c in &model.controls {
                     match &c.value {
-                        Setting::On(_) => {}
+                        Setting::On(_) | Setting::Press => {}
                         Setting::Level(v) => {
                             let (r, _) =
                                 ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());

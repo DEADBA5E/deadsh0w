@@ -1,3 +1,16 @@
+diff --git a/crates/hud/src/lib.rs b/crates/hud/src/lib.rs
+index ca2ea17..a52dc1a 100644
+--- a/crates/hud/src/lib.rs
++++ b/crates/hud/src/lib.rs
+@@ -20,7 +20,7 @@ pub use art::ArtCache;
+ pub use autopilot::{CUE_BLEND, Rotation, froze};
+ pub use cuts::bundled as bundled_cuts;
+ pub use hub::{CUT_OPACITY, Hub, LOG_LINES};
+-pub use lead::Lead;
++pub use lead::{Lead, Tracker as LeadTracker};
+ pub use listener::Listener;
+ pub use mdns::Mdns;
+ pub use meter::{Meter, Sound};
 diff --git a/crates/render/src/lib.rs b/crates/render/src/lib.rs
 index c921493..dfe407c 100644
 --- a/crates/render/src/lib.rs
