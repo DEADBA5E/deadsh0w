@@ -14,7 +14,9 @@ mod link;
 mod model;
 mod output;
 mod paint;
+mod qr;
 mod remote;
+mod scenes;
 mod show;
 mod stream;
 mod webcuts;
@@ -159,6 +161,8 @@ struct Stage {
     preview: Option<egui::TextureId>,
     previews: std::sync::mpsc::Receiver<(String, [usize; 2], Vec<u8>)>,
     web: webcuts::WebCuts,
+    scenes: scenes::Scenes,
+    qr: qr::Qr,
     remote: remote::Publisher,
     show: Show,
     stream: Option<stream::Stream>,
@@ -211,8 +215,13 @@ impl Stage {
         // V1Z's cuts: the page the WebView runs draws them, the hub deals them.
         let web = webcuts::WebCuts::new();
         comp.add_layer(web.slot.clone());
+        let qr = qr::Qr::new();
+        comp.add_layer(qr.slot.clone());
         let names = cuts::web_names(&files.root);
         show.hub().set_cuts(hud::bundled_cuts(1));
+        let (pictures, previews) = std::sync::mpsc::channel();
+        cuts::web_previews(pictures.clone(), files.root.clone());
+        let scenes = scenes::Scenes::new(&comp.gpu().device, files.pictures.clone(), pictures);
         show.hub().update(|s| s.cut_opacity = 1.0);
         Ok(Self {
             blit,
@@ -221,7 +230,9 @@ impl Stage {
             model: model::Builder::new(presets, names),
             painter: None,
             preview: None,
-            previews: cuts::web_previews(files.root.clone()),
+            previews,
+            scenes,
+            qr,
             web,
             remote: show.remote().publisher(),
             show,
@@ -379,6 +390,16 @@ impl Host {
             stage
                 .web
                 .tend(&gpu.device, &gpu.queue, stage.comp.palette());
+            let code = state.qr.unwrap_or(false).then_some(state.url.as_str());
+            stage.qr.tend(&gpu.device, &gpu.queue, code);
+            stage.scenes.tend(
+                &gpu.device,
+                &gpu.queue,
+                &mut stage.blit,
+                stage.comp.scene_texture(),
+                &state.preset,
+                stage.blackout,
+            );
         }
         let model = stage.model.build(&state, stage.show.decks());
         for action in stage
@@ -501,6 +522,7 @@ impl Host {
             match intent {
                 Intent::Focus(player) => stage.model.focus(player),
                 Intent::Fire(action) => stage.fire(action),
+                Intent::Thumbs(names) => stage.scenes.want(names),
                 Intent::Set(key, value) => match (key.as_str(), value) {
                     ("v1z.next", _) => stage.fire(CueAction::PresetNext),
                     ("v1z.random", _) => stage.fire(CueAction::PresetRandom),

@@ -59,6 +59,7 @@ impl Remote {
         Router::new()
             .route("/tracker", get(|| async { html(PAGE) }))
             .route("/tracker/", get(|| async { html(PAGE) }))
+            .route("/tracker/scene/{*name}", get(scene))
             .route(
                 "/tracker/trackweb.js",
                 get(|| async { typed("text/javascript", GLUE) }),
@@ -155,6 +156,20 @@ fn json(body: Arc<str>) -> Response {
 }
 
 /// V1Z's server with the tracker's routes beside its own, on one port.
+/// The droid's own picture of a scene: `/tracker/scene/<preset>.jpg`.
+async fn scene(axum::extract::Path(name): axum::extract::Path<String>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let found = name.strip_suffix(".jpg").map(str::to_owned);
+    let bytes =
+        tokio::task::spawn_blocking(move || found.and_then(|n| crate::scenes::jpeg(&n))).await;
+    match bytes {
+        Ok(Some(bytes)) => {
+            ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], bytes).into_response()
+        }
+        _ => axum::http::StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 pub fn spawn(
     hub: Arc<hud::Hub>,
     addr: std::net::SocketAddr,

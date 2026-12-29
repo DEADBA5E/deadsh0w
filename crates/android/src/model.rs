@@ -28,7 +28,17 @@ impl Builder {
     /// Show this player in the lane, whatever the mixer says is on air.
     /// A cut's preview has been drawn.
     pub fn thumb(&mut self, name: String, size: [usize; 2], rgba: Vec<u8>) {
-        Arc::make_mut(&mut self.model).thumbs.push(tracker::Thumb {
+        let thumbs = &mut Arc::make_mut(&mut self.model).thumbs;
+        // the tracker holds what it shows: here, only the newest scenes and every cut
+        if thumbs.len() > 300 {
+            let old = thumbs.len() - 200;
+            let mut n = 0;
+            thumbs.retain(|t| {
+                n += 1;
+                n > old || !t.name.contains('/')
+            });
+        }
+        thumbs.push(tracker::Thumb {
             name,
             size,
             rgba: Arc::new(rgba),

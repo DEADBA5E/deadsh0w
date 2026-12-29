@@ -128,7 +128,12 @@ pub(crate) fn draw(
                     (a, Some(b))
                 }
                 (true, false) => {
-                    let h = (rest.height() * 0.5).clamp(300.0, 430.0);
+                    // the drawer is tall: its cuts are picked by picture and need the room
+                    let h = if cue.is_none() {
+                        (rest.height() * 0.72).max(300.0)
+                    } else {
+                        (rest.height() * 0.5).clamp(300.0, 430.0)
+                    };
                     let (a, b) = rest.split_top_bottom_at_y(rest.bottom() - h);
                     (a, Some(b))
                 }
@@ -972,6 +977,25 @@ fn chips(
 
 // ---------------------------------------------------------------- drawer
 
+/// The drawer's pages.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tab {
+    /// Switches and levels.
+    Mix,
+    /// V1Z's scenes (the presets), by folder and picture.
+    Scenes,
+    /// The cuts, by picture.
+    Cuts,
+}
+
+/// The folder a scene is in: "" at the top.
+fn scene_dir(name: &str) -> &str {
+    name.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// How many pictures of scenes are kept before the ones off screen are let go.
+const SCENE_THUMBS: usize = 240;
+
 /// The renderer's controls: switches first, then levels and choices.
 fn drawer_ui(
     t: &mut Tracker,
@@ -999,13 +1023,42 @@ fn drawer_ui(
     p.rect_filled(edge, 0.0, TEAL);
     let inner = rect.shrink(8.0);
     let close = Rect::from_min_size(pos2(inner.right() - 76.0, inner.top()), vec2(76.0, 34.0));
-    p.text(
-        inner.left_top() + vec2(1.0, 17.0),
-        Align2::LEFT_CENTER,
-        "MIX",
-        FontId::monospace(12.0),
-        DIM,
-    );
+    for (i, (tab, label)) in [
+        (Tab::Mix, "MIX"),
+        (Tab::Scenes, "SCENES"),
+        (Tab::Cuts, "CUTS"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = Rect::from_min_size(
+            pos2(inner.left() + i as f32 * (78.0 + GAP), inner.top()),
+            vec2(78.0, 34.0),
+        );
+        let look = if t.tab == tab { Look::On } else { Look::Plain };
+        if button(ui, at, ("tracker-tab", label), label, look, 12.0) {
+            t.tab = tab;
+        }
+    }
+    let tab = t.tab;
+    // every folder of scenes, found once per list
+    if t.scene_dirs.0 != model.presets.len() {
+        let mut dirs: Vec<String> = model
+            .presets
+            .iter()
+            .map(|n| scene_dir(n).to_owned())
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        t.scene_dirs = (model.presets.len(), dirs);
+        if !t.scene_dirs.1.contains(&t.scene_dir) {
+            t.scene_dir = scene_dir(&model.preset).to_owned();
+        }
+    }
+    let dirs = t.scene_dirs.1.clone();
+    let mut dir = t.scene_dir.clone();
+    let mut open = t.scene_open;
+    let mut wanted: Vec<String> = vec![];
     if button(
         ui,
         close,
@@ -1035,11 +1088,13 @@ fn drawer_ui(
                 let switches: Vec<&Control> = model
                     .controls
                     .iter()
+                    .filter(|_| tab == Tab::Mix)
                     .filter(|c| matches!(c.value, Setting::Press))
                     .chain(
                         model
                             .controls
                             .iter()
+                            .filter(|_| tab == Tab::Mix)
                             .filter(|c| matches!(c.value, Setting::On(_))),
                     )
                     .collect();
@@ -1068,6 +1123,10 @@ fn drawer_ui(
                     }
                 }
                 for c in &model.controls {
+                    // the cuts have a page of their own, the scenes another
+                    if tab == Tab::Scenes || (tab == Tab::Cuts) != (c.key == "cut") {
+                        continue;
+                    }
                     match &c.value {
                         Setting::On(_) | Setting::Press => {}
                         Setting::Level(v) => {
@@ -1191,8 +1250,133 @@ fn drawer_ui(
                         }
                     }
                 }
+                if tab == Tab::Scenes {
+                    let chips = |ui: &mut Ui, names: &[(String, String)], on: &str, per: usize| {
+                        let mut picked = None;
+                        let cw = (w - GAP * (per as f32 - 1.0)) / per as f32;
+                        for row in names.chunks(per) {
+                            let (r, _) =
+                                ui.allocate_exact_size(vec2(w, 36.0 + GAP), Sense::hover());
+                            for (j, (path, label)) in row.iter().enumerate() {
+                                let at = Rect::from_min_size(
+                                    pos2(r.left() + j as f32 * (cw + GAP), r.top()),
+                                    vec2(cw, 36.0),
+                                );
+                                let look = if path == on { Look::On } else { Look::Plain };
+                                let font = FontId::proportional(11.0);
+                                let text = fit(ui.painter(), label, &font, cw - 10.0);
+                                if button(ui, at, ("tracker-scene-dir", path), &text, look, 11.0) {
+                                    picked = Some(path.clone());
+                                }
+                            }
+                        }
+                        picked
+                    };
+                    // a folder is open on its scenes, or the folders show: the
+                    // top ones, then those inside the one chosen
+                    let top = dir.split('/').next().unwrap_or("").to_owned();
+                    if open {
+                        let (r, _) = ui.allocate_exact_size(vec2(w, 36.0 + GAP), Sense::hover());
+                        let at = Rect::from_min_size(r.min, vec2(w, 36.0));
+                        let font = FontId::proportional(12.0);
+                        let name = if dir.is_empty() { "top" } else { &dir };
+                        let text = fit(ui.painter(), &format!("<  {name}"), &font, w - 12.0);
+                        if button(ui, at, "tracker-scene-up", &text, Look::Plain, 12.0) {
+                            open = false;
+                        }
+                    } else {
+                        let mut tops: Vec<(String, String)> = dirs
+                            .iter()
+                            .map(|d| d.split('/').next().unwrap_or("").to_owned())
+                            .map(|d| (d.clone(), if d.is_empty() { "top".into() } else { d }))
+                            .collect();
+                        tops.dedup();
+                        if let Some(to) = chips(ui, &tops, &top, 4) {
+                            // a folder that holds scenes itself opens; else its folders show
+                            open = dirs.contains(&to)
+                                && !dirs.iter().any(|d| d.starts_with(&format!("{to}/")));
+                            dir = to;
+                        }
+                        let top = dir.split('/').next().unwrap_or("").to_owned();
+                        let subs: Vec<(String, String)> = dirs
+                            .iter()
+                            .filter(|d| !top.is_empty() && d.starts_with(&format!("{top}/")))
+                            .map(|d| (d.clone(), d[top.len() + 1..].to_owned()))
+                            .collect();
+                        if !subs.is_empty() {
+                            ui.allocate_exact_size(vec2(w, GAP), Sense::hover());
+                            if let Some(to) = chips(ui, &subs, &dir, 3) {
+                                dir = to;
+                                open = true;
+                            }
+                        }
+                    }
+                    ui.allocate_exact_size(vec2(w, GAP), Sense::hover());
+                    // the scenes of the folder, by picture
+                    let here: Vec<&String> = model
+                        .presets
+                        .iter()
+                        .filter(|n| scene_dir(n) == dir)
+                        .collect();
+                    let tile = (w - GAP * (PER as f32 - 1.0)) / PER as f32;
+                    let tall = tile * 9.0 / 16.0 + 18.0;
+                    for row in here.chunks(PER) {
+                        let (r, _) = ui.allocate_exact_size(vec2(w, tall + GAP), Sense::hover());
+                        if !ui.is_rect_visible(r) {
+                            continue;
+                        }
+                        for (j, name) in row.iter().enumerate() {
+                            let at = Rect::from_min_size(
+                                pos2(r.left() + j as f32 * (tile + GAP), r.top()),
+                                vec2(tile, tall),
+                            );
+                            let hit = ui.interact(
+                                at,
+                                Id::unique(("tracker-scene", *name)),
+                                Sense::click(),
+                            );
+                            if hit.clicked() {
+                                out.push(Intent::Fire(CueAction::Preset((*name).clone())));
+                            }
+                            let p = ui.painter();
+                            p.rect_filled(at, 2.0, Color32::from_rgb(2, 3, 4));
+                            let pic = Rect::from_min_size(at.min, vec2(tile, tile * 9.0 / 16.0));
+                            match thumbs.get(*name) {
+                                Some(tex) => {
+                                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                                    p.image(tex.id(), pic, uv, Color32::WHITE);
+                                }
+                                None => wanted.push((*name).clone()),
+                            }
+                            let font = FontId::proportional(10.0);
+                            let label = name.rsplit('/').next().unwrap_or(name);
+                            p.text(
+                                pos2(at.left() + 3.0, at.bottom() - 9.0),
+                                Align2::LEFT_CENTER,
+                                fit(p, label, &font, tile - 6.0),
+                                font,
+                                Color32::WHITE,
+                            );
+                            let edge = if **name == model.preset {
+                                Stroke::new(2.0, TEAL)
+                            } else {
+                                Stroke::new(1.0, LINE)
+                            };
+                            p.rect_stroke(at, 2.0, edge, StrokeKind::Inside);
+                        }
+                    }
+                }
             });
     });
+    t.scene_dir = dir;
+    t.scene_open = open;
+    if !wanted.is_empty() {
+        // room for the pictures coming: let go of scenes' pictures off screen
+        if t.thumbs.len() > SCENE_THUMBS {
+            t.thumbs.retain(|name, _| !name.contains('/'));
+        }
+        out.push(Intent::Thumbs(wanted));
+    }
 }
 
 // ----------------------------------------------------------------- sheet

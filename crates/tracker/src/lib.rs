@@ -216,6 +216,9 @@ pub enum Intent {
     Fire(CueAction),
     /// Set this control (the drawer), by its key.
     Set(String, Setting),
+    /// The pictures the tracker has room to show and does not have: scenes
+    /// by name. The host sends each as a [`Thumb`] when it can.
+    Thumbs(Vec<String>),
 }
 
 pub struct Tracker {
@@ -250,6 +253,14 @@ pub struct Tracker {
     /// The cut previews as egui holds them, by name.
     thumbs: std::collections::HashMap<String, egui::TextureHandle>,
     drawer_seen_selected: Option<u64>,
+    /// The drawer's page.
+    tab: ui::Tab,
+    /// The folder of scenes the drawer shows, and every folder there is
+    /// (found once per preset list, by its length).
+    scene_dir: String,
+    scene_dirs: (usize, Vec<String>),
+    /// A folder is open, showing its scenes; closed, the folders show.
+    scene_open: bool,
     /// Where the output preview was last drawn, in points.
     preview_at: Option<egui::Rect>,
 }
@@ -282,6 +293,10 @@ impl Tracker {
             thumbs: Default::default(),
             drawer_seen_selected: None,
             preview_at: None,
+            tab: ui::Tab::Mix,
+            scene_dir: String::new(),
+            scene_dirs: (usize::MAX, Vec::new()),
+            scene_open: true,
         }
     }
 

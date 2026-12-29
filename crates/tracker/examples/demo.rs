@@ -234,6 +234,7 @@ impl eframe::App for Demo {
                 }
                 Intent::Fire(action) => self.act(&action),
                 Intent::Set(..) => {}
+                Intent::Thumbs(_) => {}
             }
         }
 

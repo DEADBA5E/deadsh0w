@@ -7,6 +7,8 @@ use std::time::Instant;
 
 pub struct Files {
     pub presets: PathBuf,
+    /// Where the droid keeps the pictures it takes of scenes.
+    pub pictures: PathBuf,
     pub root: PathBuf,
     pub skipped: PathBuf,
 }
@@ -41,6 +43,10 @@ pub fn unpack(app: &AndroidApp) -> anyhow::Result<Files> {
         .map(|p| p.join("presets"))
         .filter(|p| p.is_dir());
     Ok(Files {
+        pictures: app
+            .external_data_path()
+            .unwrap_or_else(|| base.clone())
+            .join("pictures"),
         presets: pushed.unwrap_or_else(|| dir.join("presets")),
         root: dir,
         skipped: base.join("skipped.txt"),

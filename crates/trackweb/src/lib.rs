@@ -36,6 +36,8 @@ struct App {
     track: String,
     sent: f64,
     thumbs_for: usize,
+    /// Scene pictures asked for, once each.
+    pictures: std::collections::HashSet<String>,
 }
 
 fn get<T: serde::de::DeserializeOwned + Send + 'static>(
@@ -50,6 +52,25 @@ fn get<T: serde::de::DeserializeOwned + Send + 'static>(
             .filter(|r| r.ok)
             .and_then(|r| serde_json::from_slice(&r.bytes).ok());
         done(value);
+        ctx.request_repaint();
+    });
+}
+
+/// Fetch a small picture and hand it to the tracker under `name`.
+fn fetch_picture(ctx: &egui::Context, to: &Arc<Mutex<Inbox>>, url: String, name: String) {
+    let (to, ctx) = (to.clone(), ctx.clone());
+    ehttp::fetch(ehttp::Request::get(url), move |res| {
+        let Ok(res) = res else { return };
+        let Ok(img) = image::load_from_memory(&res.bytes) else {
+            return;
+        };
+        let img = img.thumbnail(160, 90).to_rgba8();
+        let size = [img.width() as usize, img.height() as usize];
+        to.lock().unwrap().thumbs.push(Thumb {
+            name,
+            size,
+            rgba: Arc::new(img.into_raw()),
+        });
         ctx.request_repaint();
     });
 }
@@ -76,6 +97,7 @@ impl App {
             track: String::new(),
             sent: f64::MIN,
             thumbs_for: 0,
+            pictures: Default::default(),
         }
     }
 
@@ -142,23 +164,26 @@ impl App {
         if self.thumbs_for != self.heavy.cuts.len() {
             self.thumbs_for = self.heavy.cuts.len();
             for name in self.heavy.cuts.clone() {
-                let (to, ctx) = (self.inbox.clone(), ctx.clone());
-                let url = format!("/cuts/thumbs/{name}.jpg");
-                ehttp::fetch(ehttp::Request::get(url), move |res| {
-                    let Ok(res) = res else { return };
-                    let Ok(img) = image::load_from_memory(&res.bytes) else {
-                        return;
-                    };
-                    let img = img.thumbnail(160, 90).to_rgba8();
-                    let size = [img.width() as usize, img.height() as usize];
-                    to.lock().unwrap().thumbs.push(Thumb {
-                        name,
-                        size,
-                        rgba: Arc::new(img.into_raw()),
-                    });
-                    ctx.request_repaint();
-                });
+                fetch_picture(ctx, &self.inbox, format!("/cuts/thumbs/{name}.jpg"), name);
             }
+        }
+    }
+
+    fn fetch_scenes(&mut self, ctx: &egui::Context, names: Vec<String>) {
+        for name in names {
+            if !self.pictures.insert(name.clone()) {
+                continue;
+            }
+            let path: String = name
+                .bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                        (b as char).to_string()
+                    }
+                    b => format!("%{b:02X}"),
+                })
+                .collect();
+            fetch_picture(ctx, &self.inbox, format!("/tracker/scene/{path}.jpg"), name);
         }
     }
 
@@ -207,7 +232,11 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         self.take(&ctx, now);
         for intent in self.tracker.ui(&ctx, &self.model, None, now) {
-            post("/api/tracker/intent", &intent);
+            match intent {
+                // pictures are fetched here: the droid serves each beside its preset
+                tracker::Intent::Thumbs(names) => self.fetch_scenes(&ctx, names),
+                intent => post("/api/tracker/intent", &intent),
+            }
         }
         self.sync_cues(&ctx, now);
         place_preview(self.tracker.preview_rect());

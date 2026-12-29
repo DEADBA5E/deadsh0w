@@ -21,6 +21,7 @@ bytemuck = { version = "1", features = ["derive"] }
 egui = { version = "0.38", default-features = false, features = ["default_fonts", "bytemuck"] }
 axum = "0.8"
 dmx = { path = "../../target/v1z/crates/dmx" }
+qrcode = { version = "0.14", default-features = false }
 hud = { path = "../../target/v1z/crates/hud" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 jni-sys = "0.3"

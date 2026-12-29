@@ -15,9 +15,9 @@ pub fn web_names(root: &std::path::Path) -> Vec<String> {
 
 /// A small still of every one of V1Z's cuts: the thumbnail V1Z ships for it.
 pub fn web_previews(
+    tx: std::sync::mpsc::Sender<(String, [usize; 2], Vec<u8>)>,
     root: std::path::PathBuf,
-) -> std::sync::mpsc::Receiver<(String, [usize; 2], Vec<u8>)> {
-    let (tx, rx) = std::sync::mpsc::channel();
+) {
     let _ = std::thread::Builder::new()
         .name("cut-thumbs".into())
         .spawn(move || {
@@ -35,5 +35,4 @@ pub fn web_previews(
                 }
             }
         });
-    rx
 }

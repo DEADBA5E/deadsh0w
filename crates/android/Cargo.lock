@@ -743,6 +743,7 @@ dependencies = [
  "milkdrop",
  "ndk",
  "prodjlink",
+ "qrcode",
  "raw-window-handle",
  "render",
  "serde",
