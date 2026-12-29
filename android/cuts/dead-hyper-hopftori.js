@@ -28,7 +28,7 @@ function lastDrop(r, t) {
 
 // a few latitudes of the base sphere: rho = |z1/z0|, geometric from 0.12 to 8
 const RHOS = [0.12, 0.34, 0.72, 1.4, 3.0, 8.0];
-const A = 12, B = 12, SEG = 20;
+const A = 10, B = 10, SEG = 18;
 const loops = [];
 for (const rho of RHOS) {
   const nrm = 1 / Math.sqrt(1 + rho * rho);
