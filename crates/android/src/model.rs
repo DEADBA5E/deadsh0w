@@ -13,6 +13,10 @@ pub struct Builder {
     /// and the grid it was laid by.
     live: bool,
     taped: (usize, u64),
+    /// The deck on air as a model of its own, for the cues: what is in the
+    /// lane may be another deck, and only the one on air fires. Its track's
+    /// key, and whether a deck is on air at all.
+    on_air: (usize, Model, bool),
 }
 
 impl Builder {
@@ -28,6 +32,7 @@ impl Builder {
             track: 0,
             live: false,
             taped: (0, u64::MAX),
+            on_air: (0, Model::default(), false),
         }
     }
 
@@ -49,6 +54,11 @@ impl Builder {
             size,
             rgba: Arc::new(rgba),
         });
+    }
+
+    /// The deck on air, when there is one with a track: the cues that fire are its.
+    pub fn on_air(&self) -> Option<&Model> {
+        self.on_air.2.then_some(&self.on_air.1)
     }
 
     pub fn focus(&mut self, player: u32) {
@@ -83,14 +93,32 @@ impl Builder {
             .iter()
             .find(|d| d.player == snap.focus)
             .and_then(|d| Some((d.track.clone()?, d.position, d.playing, tempo(d))));
+        let air = snap.decks.iter().find(|d| d.player == snap.focus);
+        self.on_air.2 = air.is_some_and(|d| d.track.is_some());
+        if let Some((d, t)) = air.and_then(|d| Some((d, d.track.as_ref()?))) {
+            let a = &mut self.on_air;
+            if a.0 != Arc::as_ptr(t) as usize {
+                a.0 = Arc::as_ptr(t) as usize;
+                a.1 = Model {
+                    track: track_name(t),
+                    grid: t.grid.clone(),
+                    duration_ms: t.duration.saturating_mul(1000),
+                    ..Default::default()
+                };
+            }
+            a.1.focus = d.player.into();
+            a.1.position_ms = d.position;
+            a.1.beat = d.beat;
+            a.1.playing = d.playing;
+            a.1.bpm = d.bpm as f32;
+            a.1.tempo = tempo(d);
+        }
         let live = crate::mic::live();
         let taped = self.live || (snap.decks.is_empty() && live.on);
         let m = Arc::make_mut(&mut self.model);
         if !taped && key != self.track {
             self.track = key;
-            m.track = track
-                .map(|t| format!("{} - {} [{}]", t.artist, t.title, t.duration))
-                .unwrap_or_default();
+            m.track = track.map(|t| track_name(t)).unwrap_or_default();
             m.columns = track
                 .map(|t| t.waveform.as_chunks::<3>().0.to_vec())
                 .unwrap_or_default();
@@ -214,4 +242,9 @@ impl Builder {
         }
         self.model.clone()
     }
+}
+
+/// A track's stable name: its cues are kept under it.
+fn track_name(t: &prodjlink::Track) -> String {
+    format!("{} - {} [{}]", t.artist, t.title, t.duration)
 }

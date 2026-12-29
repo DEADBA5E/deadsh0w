@@ -26,6 +26,8 @@ final class Mic {
 
     private final Activity activity;
     private volatile boolean wanted;
+    // The prompt has been shown for this switching-on: a refusal is not asked about again.
+    private boolean asked;
     private Thread recorder;
 
     Mic(Activity activity) {
@@ -33,7 +35,10 @@ final class Mic {
         Thread asks = new Thread(() -> {
             while (true) {
                 wanted = awaitWanted();
-                activity.runOnUiThread(this::follow);
+                activity.runOnUiThread(() -> {
+                    asked = false;
+                    follow();
+                });
             }
         }, "mic-asks");
         asks.setDaemon(true);
@@ -51,7 +56,10 @@ final class Mic {
             state(0);
         } else if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             state(-1);
-            activity.requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST);
+            if (!asked) {
+                asked = true;
+                activity.requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST);
+            }
         } else if (recorder == null) {
             recorder = new Thread(this::record, "mic");
             recorder.setDaemon(true);
@@ -94,8 +102,10 @@ final class Mic {
         in.stop();
         in.release();
         if (recorder == Thread.currentThread()) {
+            // The recording broke off (another app took the microphone): try again shortly.
             recorder = null;
             state(0);
+            activity.getWindow().getDecorView().postDelayed(this::follow, 1000);
         }
     }
 }

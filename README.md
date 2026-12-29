@@ -71,15 +71,17 @@ the activity, no sidecar processes.
   storage; the web tracker gets them at `/tracker/scene/<preset>.jpg`.
 - **QR**: the tracker's address, drawn by the droid at the output's bottom right.
 - **lights**: an Open DMX USB adapter (FTDI FT232R) on a USB hub beside the
-  display is V1Z's `dmx` rig: lit from the show's palette and beat, with
-  LIGHTS, STROBE and a level in the MIX drawer. Android asks once to allow it.
+  display runs V1Z's `dmx` rig (one 14-channel fixture at address 1): its
+  colours are the show's, it moves to the lead deck's beat or, with no deck,
+  the microphone tape's, and it takes its next scene (beams, ball, UV) with
+  every scene and cut change. LIGHTS, STROBE and a level are in the MIX
+  drawer. Android asks once to allow it.
+- **only the deck on air fires cues.** The lane can show another deck, to lay
+  cues for what comes next; the deck on air keeps firing its own.
+- **Back does nothing**, and going to another app leaves the output up (the
+  show itself pauses until the app is in front again).
 - **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
   whole Cream of the Crop library to the droid.
-- **scene pictures**: `sh android/pictures.sh` pushes a 160x90 preview of every
-  one of the 9,795 presets to the droid, so the tracker's SCENES page is full
-  before each scene has played. The previews come from ISOSCELES's original
-  Cream of the Crop archive (the presets repo carries none); the app reads its
-  own pictures first and keeps taking them as scenes play.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever
   sent that controls a deck).
 

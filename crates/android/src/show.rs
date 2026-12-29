@@ -225,6 +225,7 @@ impl Show {
                     format!("{name} ({:.0} ms)", start.elapsed().as_secs_f32() * 1000.0),
                 );
                 self.hub().update(|s| s.preset = name.clone());
+                crate::lights::advance(blend);
                 true
             }
             Err(e) => {

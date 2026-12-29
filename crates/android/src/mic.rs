@@ -129,6 +129,10 @@ fn keep() {
 
 /// Turn the microphone on or off.
 pub fn want(on: bool) {
+    // asked again while it is on (a second tracker's switch): nothing to do
+    if on && status() != Status::Off {
+        return;
+    }
     tape(|t| {
         if on {
             // a new tape
@@ -194,6 +198,11 @@ pub fn live() -> Live {
             anchor: t.anchor,
         }
     })
+}
+
+/// How loud the low band is now, 0 to 1: the tape's newest column.
+pub fn low() -> f32 {
+    tape(|t| t.columns.last().map_or(0.0, |c| f32::from(c[0]) / 255.0))
 }
 
 /// Copy the columns the tape has gained since `have` of them were taken.

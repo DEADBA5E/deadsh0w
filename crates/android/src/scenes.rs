@@ -1,10 +1,8 @@
-//! Pictures of the scenes (V1Z's presets). The droid takes its own — once a
-//! scene has been on air a few seconds its frame is saved small, in the app's
-//! own folder (`pictures/`, named as the preset is) — and reads those first.
-//! Beside it sits a folder of pictures pushed whole (`scene-pictures/`, by
-//! `android/pictures.sh`), read next, so the tracker's SCENES page is full
-//! before every scene has played. Both are served to the web tracker, which
-//! asks for the pictures it has room to show.
+//! Pictures of the scenes (V1Z's presets). There are thousands and none comes
+//! with one, so the droid takes its own: once a scene has been on air a few
+//! seconds its frame is saved small, in the app's own folder (`pictures/`,
+//! named as the preset is), and served to the web tracker from there. The
+//! tracker asks for the pictures it has room to show.
 
 use crate::paint::Blit;
 use std::collections::HashSet;
@@ -22,30 +20,15 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 pub type Picture = (String, [usize; 2], Vec<u8>);
 
-/// The folder the droid writes its own pictures into, for the server.
+/// The folder of pictures, for the server.
 pub static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-/// The folder of pictures pushed to the droid (`android/pictures.sh`), read
-/// after the droid's own: a folder adb made, so the droid never writes here.
-pub static PUSHED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// The picture of the scene named, as the JPEG it is kept as: the droid's own
-/// first, then the pushed one.
+/// The picture of the scene named, as the JPEG it is kept as.
 pub fn jpeg(name: &str) -> Option<Vec<u8>> {
-    read(name)
-}
-
-/// Read the scene's picture, the droid's own first, then the pushed one.
-fn read(name: &str) -> Option<Vec<u8>> {
     let plain = name
         .split('/')
         .all(|s| !s.is_empty() && s != "." && s != "..");
-    if !plain {
-        return None;
-    }
-    let load = |dir: &PathBuf| std::fs::read(dir.join(format!("{name}.jpg"))).ok();
-    DIR.get()
-        .and_then(load)
-        .or_else(|| PUSHED.get().and_then(load))
+    std::fs::read(DIR.get().filter(|_| plain)?.join(format!("{name}.jpg"))).ok()
 }
 
 pub struct Scenes {
@@ -62,7 +45,7 @@ pub struct Scenes {
 }
 
 impl Scenes {
-    pub fn new(device: &wgpu::Device, dir: PathBuf, pushed: PathBuf, to: Sender<Picture>) -> Self {
+    pub fn new(device: &wgpu::Device, dir: PathBuf, to: Sender<Picture>) -> Self {
         let small = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("scene picture"),
             size: wgpu::Extent3d {
@@ -85,7 +68,6 @@ impl Scenes {
             mapped_at_creation: false,
         });
         let _ = DIR.set(dir.clone());
-        let _ = PUSHED.set(pushed.clone());
         Self {
             dir,
             to,
@@ -104,10 +86,11 @@ impl Scenes {
 
     /// The tracker has room for these: read the ones there are, off the loop.
     pub fn want(&mut self, names: Vec<String>) {
-        let mut new: Vec<String> = vec![];
+        let mut new: Vec<(String, PathBuf)> = vec![];
         for name in names {
             if self.asked.insert(name.clone()) {
-                new.push(name);
+                let file = self.file(&name);
+                new.push((name, file));
             }
         }
         if new.is_empty() {
@@ -117,8 +100,8 @@ impl Scenes {
         let _ = std::thread::Builder::new()
             .name("scene-pictures".into())
             .spawn(move || {
-                for name in new {
-                    let Ok(bytes) = read(&name) else {
+                for (name, file) in new {
+                    let Ok(bytes) = std::fs::read(file) else {
                         continue;
                     };
                     let Ok(img) = image::load_from_memory(&bytes) else {

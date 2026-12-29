@@ -38,6 +38,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
     private Output output;
     private Dmx dmx;
     private Mic mic;
+    private boolean started;
 
     // The native activity loads this library itself, where JNI can't see it.
     static {
@@ -92,6 +93,16 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
                 if (request.isForMainFrame()) {
                     view.postDelayed(() -> view.loadUrl(CUTS), RETRY_MS);
                 }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                // The cuts' page died (memory, a bad cut): the app and the output stay up, the page starts over.
+                view.post(() -> {
+                    stopCuts();
+                    startCuts();
+                });
+                return true;
             }
 
             @Override
@@ -206,21 +217,25 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
     @Override
     protected void onStart() {
         super.onStart();
-        displays.registerDisplayListener(this, null);
+        if (!started) {
+            started = true;
+            displays.registerDisplayListener(this, null);
+        }
         present();
         startCuts();
     }
 
     @Override
     protected void onStop() {
-        displays.unregisterDisplayListener(this);
-        stopCuts();
-        dismiss();
+        // Out of sight is not off: the output and the cuts stay up while the app is behind another.
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        displays.unregisterDisplayListener(this);
+        stopCuts();
+        dismiss();
         dmx.close();
         wifi.release();
         multicast.release();

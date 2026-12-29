@@ -381,6 +381,15 @@ impl Tracker {
         self.crossed(model, cur)
     }
 
+    /// Read the track's cues and delay from the store again: another tracker
+    /// (the lane's) may have changed them. The playhead is kept.
+    pub fn reload(&mut self) {
+        if let (Some(dir), false) = (&self.store, self.track.is_empty()) {
+            (self.cues, self.delay_ms) = store::load_all(dir, &self.track);
+            self.next_id = self.cues.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        }
+    }
+
     /// The focused track's delay in ms.
     pub fn delay_ms(&self) -> i32 {
         self.delay_ms

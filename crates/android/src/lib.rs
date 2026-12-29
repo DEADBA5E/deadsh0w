@@ -168,6 +168,9 @@ struct Stage {
     show: Show,
     stream: Option<stream::Stream>,
     tracker: Tracker,
+    /// Follows the deck on air when the lane shows another; see `frame`.
+    air: Tracker,
+    air_in_lane: bool,
     blackout: bool,
 }
 
@@ -228,12 +231,7 @@ impl Stage {
         show.hub().set_cuts(hud::bundled_cuts(1));
         let (pictures, previews) = std::sync::mpsc::channel();
         cuts::web_previews(pictures.clone(), files.root.clone());
-        let scenes = scenes::Scenes::new(
-            &comp.gpu().device,
-            files.pictures.clone(),
-            files.pushed_pictures.clone(),
-            pictures,
-        );
+        let scenes = scenes::Scenes::new(&comp.gpu().device, files.pictures.clone(), pictures);
         show.hub().update(|s| s.cut_opacity = 1.0);
         Ok(Self {
             blit,
@@ -249,6 +247,8 @@ impl Stage {
             remote: show.remote().publisher(),
             show,
             stream,
+            air: Tracker::new(cues.clone()),
+            air_in_lane: true,
             tracker: Tracker::new(cues),
             blackout: false,
         })
@@ -268,6 +268,7 @@ impl Stage {
             CueAction::Preset(name) => self.show.act(Action::PresetLoad(name)),
             CueAction::Cut(name) => {
                 self.show.hub().load_cut(name);
+                lights::advance(hud::CUE_BLEND);
             }
             CueAction::Blackout => {
                 self.blackout = !self.blackout;
@@ -382,6 +383,12 @@ impl Host {
                 input::touch(motion, scale, &mut self.finger, &mut self.events);
                 InputStatus::Handled
             }
+            // Back would leave the app, and the room dark: it does nothing here.
+            InputEvent::KeyEvent(key)
+                if key.key_code() == android_activity::input::Keycode::Back =>
+            {
+                InputStatus::Handled
+            }
             _ => InputStatus::Unhandled,
         }) {}
     }
@@ -414,10 +421,34 @@ impl Host {
             );
         }
         let model = stage.model.build(&state, stage.show.decks());
-        for action in stage
-            .tracker
-            .due_at(&model, self.start.elapsed().as_secs_f64())
-        {
+        // Only the deck on air fires cues. When it is the one in the lane the
+        // lane's tracker fires them; when the lane shows another deck (cues
+        // being laid for what comes next) a second tracker follows the air.
+        let now = self.start.elapsed().as_secs_f64();
+        let lane = stage.tracker.due_at(&model, now);
+        let aired = match stage.model.on_air() {
+            Some(air) if air.track != model.track => {
+                if stage.air_in_lane {
+                    stage.air.reload();
+                    stage.air_in_lane = false;
+                }
+                let due = stage.air.due_at(air, now);
+                // the microphone's tape leads only while no deck plays
+                if model.live && !air.playing {
+                    lane
+                } else {
+                    due
+                }
+            }
+            Some(air) => {
+                // kept in step, so it takes over without a backlog
+                let _ = stage.air.due_at(air, now);
+                stage.air_in_lane = true;
+                lane
+            }
+            None => lane,
+        };
+        for action in aired {
             stage.fire(action);
         }
 
