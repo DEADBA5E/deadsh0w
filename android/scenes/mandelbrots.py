@@ -23,9 +23,10 @@ SCENES = [
     ("mandelbrot-double", -0.8963108757633833 + 0.24200858188993965j, 21, 17, 34.0, "two arms winding round each other, above the period-2 bulb"),
     ("mandelbrot-three", -0.23055188781725558 + 0.7655014194924642j, 22, 20, 30.0, "three arms that keep turning, off the 1/3 bulb"),
     ("mandelbrot-pinwheel", -0.020464645659063183 + 0.7672848738250254j, 19, 22, 30.0, "a pinwheel of spirals near the top of the cardioid"),
+    ("mandelbrot-seahorse", -0.803252943233743 + 0.17804437382008653j, 17, 2, 40.0, "seahorse valley, where the big disc and the small one meet: a two-armed spiral of seahorses", 0.00006),
     ("mandelbrot-elephant", 0.2925 + 0.0149j, 15, 33, 40.0, "elephant valley: one wide spiral of trunks"),
 ]
-WIDTH = 0.00004
+WIDTH = 0.000004
 
 
 def point(seed, k):
@@ -49,7 +50,8 @@ def point(seed, k):
     return c, orbit
 
 
-def scene(name, seed, k, repeats, cycle, what):
+def scene(name, seed, k, repeats, cycle, what, width=None):
+    width = width or WIDTH
     c, orbit = point(seed, k)
     lam = 2 * orbit[k]
     period = repeats * math.log(abs(lam))
@@ -57,10 +59,10 @@ def scene(name, seed, k, repeats, cycle, what):
     turn -= 2 * math.pi * round(turn / (2 * math.pi))
     # enough steps for the pixel nearest the point to leave at the start of a
     # period, and some over; a period deeper it takes `repeats` more
-    base = int(k + math.log(2000 / WIDTH) / math.log(abs(lam)) + 40)
+    base = int(k + math.log(2000 / width) / math.log(abs(lam)) + 40)
     steps = base + repeats + 1
     return dict(name=name, c=c, orbit=orbit, k=k, repeats=repeats, period=period, turn=turn,
-                steps=steps, base=base, cycle=cycle, what=what, lam=lam)
+                steps=steps, base=base, cycle=cycle, what=what, lam=lam, width=width)
 
 
 TEMPLATE = """// native/{name}: a zoom into the Mandelbrot set that never ends and never
@@ -165,7 +167,7 @@ def write(s, folder):
         name=s["name"], what=s["what"], k=s["k"], n=s["k"] + 1, mag=abs(s["lam"]),
         deg=math.degrees(cmath.phase(s["lam"])), repeats=s["repeats"], s="" if s["repeats"] == 1 else "s",
         left=abs(math.degrees(s["turn"])), period=s["period"], cre=s["c"].real, cim=s["c"].imag,
-        orbit=orbit, turn=s["turn"], width=WIDTH, steps=s["steps"], base=s["base"], cycle=s["cycle"])
+        orbit=orbit, turn=s["turn"], width=s["width"], steps=s["steps"], base=s["base"], cycle=s["cycle"])
     with open(os.path.join(folder, s["name"] + ".wgsl"), "w") as f:
         f.write(text)
 
@@ -174,7 +176,7 @@ def frame(s, through, w=160, h=90):
     """The shader's arithmetic: each pixel's smooth escape time, less the period's share."""
     orbit, k, steps = s["orbit"], s["k"], s["steps"]
     rot = cmath.exp(-1j * s["turn"] * through)
-    sc = WIDTH * math.exp(-s["period"] * through)
+    sc = s["width"] * math.exp(-s["period"] * through)
     rows = []
     for y in range(h):
         row = []

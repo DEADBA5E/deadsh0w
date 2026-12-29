@@ -303,7 +303,7 @@ fn music(hub: &Hub, now: Instant) -> Option<dmx::Music> {
         low: l.levels(now)[0],
         playing: l.playing,
     });
-    let mic = crate::mic::live().filter(|l| l.on).map(|live| {
+    let mic = Some(crate::mic::live()).filter(|l| l.on).map(|live| {
         droid::lights::mic_music(
             droid::mic::beats(live.bpm, live.anchor, f64::from(live.position_ms)),
             live.bpm,
@@ -429,7 +429,7 @@ pub fn start_artnet(hub: Arc<Hub>, file: std::path::PathBuf) {
                     continue;
                 }
                 // the adapter's thread works the frame out when there is one
-                let universe = if SENDER.lock().unwrap().is_some() {
+                let frame = if SENDER.lock().unwrap().is_some() {
                     *LAST.lock().unwrap()
                 } else {
                     frame(&hub)
@@ -443,7 +443,7 @@ pub fn start_artnet(hub: Arc<Hub>, file: std::path::PathBuf) {
                 // 0 is "no sequence" in Art-Net: count 1..=255
                 sequence = sequence % 255 + 1;
                 match s.send_to(
-                    &art_dmx(sequence, universe(), &universe),
+                    &art_dmx(sequence, universe(), &frame),
                     ("255.255.255.255", ARTNET_PORT),
                 ) {
                     Ok(_) if !said => {

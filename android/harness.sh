@@ -1,0 +1,75 @@
+#!/bin/sh
+# The scene and cut harness: render every native scene and every dead-* cut
+# headless, check each one, and write pictures and a page to read them on.
+# Nothing here needs the phone: any machine with a GPU (scenes) and a Chromium
+# (cuts) will do.
+#
+#   sh android/harness.sh                  every scene and every cut
+#   sh android/harness.sh scenes [name..]  only scenes (android/scenes/*.wgsl and the kernel's)
+#   sh android/harness.sh cuts [name..]    only cuts (android/cuts/*.js, or any of V1Z's by name)
+#
+# A cut that passes and has no thumbnail gets android/cuts/thumbs/<name>.jpg
+# written (delete one to have it made again).
+#
+# Out: target/harness/index.html, with scenes/ and cuts/ beside it, each with
+# its own report.json. Exits non-zero if anything fails a check.
+#
+# What is checked, and the tolerances, are written at the top of
+# crates/scenes/src/bin/harness.rs (scenes) and in the validator section of
+# android/cuts/harness/harness.js (cuts).
+set -u
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+out="${HARNESS_OUT:-$repo/target/harness}"
+what="${1:-all}"
+[ $# -gt 0 ] && shift
+mkdir -p "$out"
+status=0
+
+if [ "$what" = all ] || [ "$what" = scenes ]; then
+  # cargo runs from outside the repo so the offline workspace's vendored
+  # sources do not apply: this crate needs wgpu with a real backend.
+  (cd / && CARGO_TARGET_DIR="$repo/target/scenes" cargo run -q --release \
+    --manifest-path "$repo/crates/scenes/Cargo.toml" --features harness --bin scene-harness -- \
+    "$repo/android/scenes" "$out/scenes" "$@") || status=1
+fi
+
+if [ "$what" = all ] || [ "$what" = cuts ]; then
+  if [ -z "${CHROME:-}" ]; then
+    for c in chromium chromium-browser google-chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "/Applications/Chromium.app/Contents/MacOS/Chromium"; do
+      if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then CHROME="$c"; break; fi
+    done
+  fi
+  if [ -z "${CHROME:-}" ]; then
+    echo "harness: no Chromium or Chrome found; set CHROME" >&2
+    status=2
+  else
+    # the harness has its own V1Z tree at the build's pin (the cuts run
+    # through V1Z's kit), with the dead-* cuts copied in as the build does
+    v1z="${V1Z_DIR:-$repo/target/v1z-harness}"
+    [ -d "$v1z/.git" ] || git clone -q https://github.com/DEADBA5E/V1Z.git "$v1z"
+    git -C "$v1z" checkout -q "$(cat "$repo/android/v1z-commit")"
+    cp "$repo"/android/cuts/*.js "$v1z/web/ui/cuts/"
+    if [ $# -gt 0 ]; then
+      names="$*"
+    else
+      names="$(cd "$repo/android/cuts" && ls *.js | sed 's/\.js$//' | tr '\n' ' ')"
+    fi
+    port="${PORT:-8793}"
+    PORT="$port" CUTS_ROOT="$v1z/web/ui/cuts" node "$repo/android/cuts/harness/serve.js" >/dev/null &
+    srv=$!
+    sleep 1
+    # shellcheck disable=SC2086
+    CHROME="$CHROME" PORT="$port" OUT="$out/cuts" THUMBS="$repo/android/cuts/thumbs" node "$repo/android/cuts/harness/check.js" $names || status=1
+    kill "$srv" 2>/dev/null
+  fi
+fi
+
+{
+  echo '<!doctype html><meta charset=utf-8><title>harness</title><body style="background:#0b0d10;color:#dde;font:16px system-ui;margin:2em">'
+  echo '<h1>scene and cut harness</h1><ul>'
+  [ -f "$out/scenes/index.html" ] && echo '<li><a style="color:#8cf" href="scenes/index.html">scenes</a></li>'
+  [ -f "$out/cuts/index.html" ] && echo '<li><a style="color:#8cf" href="cuts/index.html">cuts</a></li>'
+  echo '</ul>'
+} > "$out/index.html"
+echo "$out/index.html"
+exit $status

@@ -100,7 +100,11 @@ impl Scene for Stage {
                 queue: &self.queue,
                 enc,
                 target,
-                info,
+                info: native::Info {
+                    time: info.time,
+                    width: info.width,
+                    height: info.height,
+                },
                 beat,
                 levels: self.md.levels(),
                 accents: accents(&state),
@@ -385,10 +389,7 @@ impl Show {
         let start = Instant::now();
         self.rotation.switched(start);
         self.pace.restart(Instant::now());
-        match self
-            .native
-            .open(&self.stage.device, name, render::SCENE_FORMAT)
-        {
+        match self.native.open(&self.stage.device, name) {
             Ok(scene) => {
                 self.stage.native = Some(scene);
                 self.loaded = Instant::now();

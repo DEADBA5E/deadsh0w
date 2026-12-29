@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracker::wire::{Heavy, Live};
-use tracker::{stamp_of, Intent, Model, Sheet, Tracker};
+use tracker::{Intent, Model, Sheet, Tracker, stamp_of};
 
 const PAGE: &str = include_str!("../../../target/trackweb/dist/index.html");
 const GLUE: &str = include_str!("../../../target/trackweb/dist/trackweb.js");

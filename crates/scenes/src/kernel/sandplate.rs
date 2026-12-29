@@ -8,17 +8,19 @@
 //! the sand walks to the new figure.
 //!
 //! The sand steps on the CPU at 60 Hz and is drawn as one instanced quad a
-//! grain, over a dark plate that dissolves in from the scene before it.
-
-use std::time::Instant;
+//! grain, over a dark plate that dissolves in from the scene before it. The
+//! square plate is stretched over the whole frame, so the figure fills the
+//! picture; the grains stay round.
 
 use rend3r::cymatics::plate::{self, FieldBuf, Grains, MODEL, Plate};
 
-use crate::native::{Frame, Native};
+use crate::{BLEND, Frame, Native};
 
 const GRID: usize = 128;
 const RATE: f32 = 60.0;
-const GRAINS: usize = 24000;
+const GRAINS: usize = 90000;
+/// How many lots the sand is stepped in, one thread each.
+const CREWS: usize = 4;
 /// The note's peak acceleration at full drive, and the fifth's, in g.
 const MAX_G: f32 = 40.0;
 const CHORD_G: f32 = 12.0;
@@ -35,8 +37,6 @@ const DROP_SECONDS: f32 = 6.0;
 const STRIKE_SECONDS: f32 = 0.05;
 /// Beats a note is held before the chord moves on.
 const HOLD_BEATS: f32 = 32.0;
-/// How long the scene takes to dissolve in.
-const BLEND: f32 = 2.7;
 const SAND: [f32; 3] = [0.886, 0.855, 0.792];
 /// How far the sand leans toward the palette's first accent.
 const TINT: f32 = 0.3;
@@ -50,8 +50,6 @@ struct U {
 };
 @group(0) @binding(0) var<uniform> u: U;
 
-fn side() -> f32 { return min(u.res.x, u.res.y) * 0.88; }
-fn origin() -> vec2<f32> { return (u.res - vec2<f32>(side())) * 0.5; }
 
 @vertex
 fn plate_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -61,18 +59,15 @@ fn plate_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 
 @fragment
 fn plate_fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    let q = p.xy - origin();
-    let s = side();
-    let d = min(min(q.x, s - q.x), min(q.y, s - q.y));
-    let edge = (1.0 - smoothstep(0.5, 1.5, abs(d))) * 0.2;
-    let c = vec3<f32>(0.012, 0.014, 0.018) + u.sand.rgb * edge;
+    _ = p;
+    let c = vec3<f32>(0.012, 0.014, 0.018);
     return vec4<f32>(c * u.fade, u.fade);
 }
 
 @vertex
 fn grain_vs(@builtin(vertex_index) i: u32, @location(0) at: vec2<f32>) -> @builtin(position) vec4<f32> {
     let corner = vec2<f32>(f32(i & 1u), f32((i >> 1u) & 1u)) - vec2<f32>(0.5);
-    let px = origin() + at * side() + corner * u.dot;
+    let px = at * u.res + corner * u.dot;
     return vec4<f32>(px.x / u.res.x * 2.0 - 1.0, 1.0 - px.y / u.res.y * 2.0, 0.0, 1.0);
 }
 
@@ -102,7 +97,9 @@ struct Note {
 struct Sand {
     plate: Plate,
     stiffness: f64,
-    grains: Grains,
+    /// The sand, in `CREWS` lots stepped side by side: each lot has its own
+    /// dice, so the lots are independent.
+    grains: Vec<Grains>,
     notes: Vec<Note>,
     live: FieldBuf,
     section: usize,
@@ -117,8 +114,13 @@ impl Sand {
     fn new(seed: u32) -> Self {
         let material = plate::material("aluminium");
         let plate = Plate::new("square", "free", material.nu);
-        let mut grains = plate::grains(GRAINS, seed);
-        plate::scatter(&mut grains, &plate);
+        let grains = (0..CREWS)
+            .map(|i| {
+                let mut lot = plate::grains(GRAINS / CREWS, seed.wrapping_add(i as u32 * 7919));
+                plate::scatter(&mut lot, &plate);
+                lot
+            })
+            .collect();
         Self {
             plate,
             stiffness: plate::stiffness(material, 0.32, 0.001),
@@ -168,14 +170,14 @@ impl Sand {
         for (out, v) in self.live.im.iter_mut().zip(&note.im) {
             *out = v * peak;
         }
-        plate::step(
-            &mut self.grains,
-            &self.live,
-            false,
-            note.hop,
-            MODEL.gref,
-            MODEL.floor,
-        );
+        let (live, hop) = (&self.live, note.hop);
+        std::thread::scope(|crew| {
+            for lot in &mut self.grains {
+                crew.spawn(move || {
+                    plate::step(lot, live, false, hop, MODEL.gref, MODEL.floor);
+                });
+            }
+        });
     }
 
     /// One 1/60 s step with the bands at `[low, mid, high]`, each 0..1.
@@ -192,7 +194,9 @@ impl Sand {
             self.armed = false;
             if self.since_kick.is_finite() && self.since_kick >= DROP_SECONDS {
                 self.section = (self.section + 1) % DEGREES.len();
-                plate::scatter(&mut self.grains, &self.plate);
+                for lot in &mut self.grains {
+                    plate::scatter(lot, &self.plate);
+                }
                 self.since_strike = 0.0;
             }
             self.since_kick = 0.0;
@@ -232,7 +236,8 @@ struct SandPlate {
     bind: wgpu::BindGroup,
     at: wgpu::Buffer,
     points: Vec<[f32; 2]>,
-    loaded: Instant,
+    /// The show's time at the first frame: the fade runs on the show's clock.
+    loaded: Option<f64>,
     last_time: f64,
 }
 
@@ -339,7 +344,7 @@ pub fn make(device: &wgpu::Device, format: wgpu::TextureFormat) -> anyhow::Resul
         bind,
         at,
         points: vec![[0.0; 2]; GRAINS],
-        loaded: Instant::now(),
+        loaded: None,
         last_time: 0.0,
     }))
 }
@@ -354,7 +359,8 @@ impl Native for SandPlate {
         self.sand.advance(dt, f.beat, f.levels);
 
         let (w, h) = (f.info.width as f32, f.info.height as f32);
-        let fade = (self.loaded.elapsed().as_secs_f32() / BLEND).clamp(0.0, 1.0);
+        let since = f.info.time - *self.loaded.get_or_insert(f.info.time);
+        let fade = (since as f32 / BLEND).clamp(0.0, 1.0);
         let lean = |i: usize| SAND[i] + (f.accents[0][i] - SAND[i]) * TINT;
         let sand = if self.sand.struck() {
             [1.0, 1.0, 1.0, 1.0]
@@ -363,17 +369,15 @@ impl Native for SandPlate {
         };
         let uniform = Uniform {
             res: [w, h],
-            dot: 2.2 * (w.min(h) / 1080.0).max(1.0),
+            dot: 0.55 * (w.min(h) / 1080.0).max(1.0),
             fade,
             sand,
         };
         f.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
-        for (p, (x, y)) in self
-            .points
-            .iter_mut()
-            .zip(self.sand.grains.x.iter().zip(&self.sand.grains.y))
-        {
+        let lots = self.sand.grains.iter();
+        let all = lots.flat_map(|lot| lot.x.iter().zip(&lot.y));
+        for (p, (x, y)) in self.points.iter_mut().zip(all) {
             *p = [*x, *y];
         }
         f.queue

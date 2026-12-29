@@ -49,7 +49,9 @@ no sidecar processes.
 - **the cuts** are V1Z's own (70: gaskets, plates, polychora), JavaScript on a
   canvas. The phone's WebView runs V1Z's display page on a display nobody
   sees; each frame is laid over MilkDrop, so a cut is in everything the
-  renderer puts out.
+  renderer puts out. This repo's own cuts are `android/cuts/dead-*.js`, in
+  V1Z's format and copied in beside V1Z's at build (`dead-bz` is the
+  Belousov–Zhabotinsky reaction's wave fronts over the scene).
 - **the HUD** is V1Z's own (now playing, track IDs, meters), drawn natively
   by the droid as a layer over the cuts: the WebView's frames come back
   opaque, and brightness keying can't keep a HUD's dark plates and exact
@@ -118,16 +120,38 @@ no sidecar processes.
   There are two kinds:
   - **drop-ins**: `android/scenes/*.wgsl`, one fragment shader a scene; one
     that won't compile is logged and skipped. The Mandelbrots are these:
-    seven zooms that never end or start over, each into a different
+    eight zooms that never end or start over, each into a different
     self-similar point (`android/scenes/mandelbrots.py` writes them from a
     table of points; each names the depth of one repeat in a
     `// zoom-period:` comment, which the depth is kept inside), colored by
     the palette's accents.
-  - **kernel scenes**: Rust compiled into the app (`crates/android/src/kernel/`,
+  - **kernel scenes**: Rust compiled into the app (`crates/scenes/src/kernel/`,
     one line in its `SCENES` table). A kernel scene is handed the GPU and
     the frame and does what it likes. The first is `native/sandplate`:
-    24,000 grains on a driven Chladni plate, stepped on the CPU and drawn
-    as instanced quads.
+    90,000 fine grains (stepped on four threads) on a driven Chladni plate, stepped on the CPU and drawn
+    as instanced quads, stretched over the whole frame. `native/bz` is the
+    Belousov–Zhabotinsky reaction run on the GPU (two small float textures,
+    a step reading one and writing the other), its three species in the
+    palette's accents; the bass speeds it.
+- **the scene and cut harness**: `sh android/harness.sh` renders every native
+  scene and every `dead-*` cut with no phone and writes
+  `target/harness/index.html` (pictures and a verdict for each, a
+  `report.json` beside them); it exits non-zero when one fails.
+  `sh android/harness.sh scenes [name..]` or `cuts [name..]` runs a part. It
+  needs a GPU for the scenes (Metal, Vulkan or a software Vulkan) and a
+  Chromium or Chrome for the cuts (`CHROME`).
+  - a scene must compile with no GPU error, dissolve in over the frame
+    before it, cover the frame, not be blank, move, wrap clean if it is an
+    endless zoom, and be fast enough: its GPU cost at most 1.5x a yardstick
+    drawn on the same machine in the same run (the `mandelbrot-three`
+    drop-in, which holds 60 fps on the Pixel 10a), its own `frame` call at
+    most 1 ms of the CPU.
+  - a cut must load, draw without throwing, light something, move, leave
+    the scene under it showing (cover under 90% of the frame), and average
+    under 4 ms a frame with none over 16.
+  - the scenes are the `scenes` crate (`crates/scenes`: the `Native` trait,
+    the drop-in runner, the kernel scenes, and the `scene-harness` binary),
+    which the droid app draws with and which builds on any machine.
 - **the output's HUD** (V1Z's strip with the track on air) starts hidden;
   HUD MODE in the MIX drawer shows it, and TITLE turns the track's name off.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever

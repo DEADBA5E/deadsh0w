@@ -10,7 +10,6 @@ mod controls;
 mod cuts;
 mod huddraw;
 mod input;
-mod kernel;
 mod lights;
 mod link;
 mod mic;
@@ -252,6 +251,7 @@ impl Stage {
         show.hub().set_cuts(hud::bundled_cuts(1));
         let (pictures, previews) = std::sync::mpsc::channel();
         cuts::web_previews(pictures.clone(), files.root.clone());
+        let _ = scenes::BUNDLED.set(files.root.join("native-pictures"));
         let scenes = scenes::Scenes::new(
             &comp.gpu().device,
             files.pictures.clone(),

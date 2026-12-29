@@ -1,0 +1,29 @@
+[package]
+name = "scenes"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "deadsh0w's native scenes: the trait, the WGSL drop-in, the kernel scenes written in Rust, and the harness that renders and checks every one of them headless on any machine with a GPU."
+
+# Built apart from the offline desktop workspace (it needs wgpu with a real
+# backend): run cargo from outside the repo, as android/harness.sh does.
+[workspace]
+
+[[bin]]
+name = "scene-harness"
+path = "src/bin/harness.rs"
+required-features = ["harness"]
+
+[features]
+harness = ["dep:png", "dep:jpeg-encoder"]
+
+[dependencies]
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+png = { version = "0.18", optional = true }
+jpeg-encoder = { version = "0.6", optional = true }
+pollster = "0.4"
+rend3r = { path = "../rend3r" }
+scene = { path = "../scene" }
+wgpu = "31"

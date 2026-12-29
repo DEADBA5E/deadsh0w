@@ -5,10 +5,6 @@
 use render::LayerSlot;
 use std::sync::Arc;
 
-/// The code's side, quiet zone included, and its gap from the frame's edge.
-const SIDE: u32 = 232;
-const INSET: u32 = 40;
-
 pub struct Qr {
     pub slot: Arc<LayerSlot>,
     shown: Option<(String, (u32, u32))>,

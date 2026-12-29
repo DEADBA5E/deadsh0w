@@ -304,6 +304,8 @@ impl Inner {
     }
 
     /// Take a session slot; `false` once the cap is reached.
+    // `fetch_update` is `try_update` on newer toolchains; the gate's has only this name.
+    #[allow(deprecated)]
     fn reserve(&self) -> bool {
         let max = self.opts.max_sessions as u32;
         self.sessions

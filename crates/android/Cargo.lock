@@ -765,9 +765,9 @@ dependencies = [
  "prodjlink",
  "qrcode",
  "raw-window-handle",
- "rend3r",
  "render",
  "scene",
+ "scenes",
  "serde",
  "serde_json",
  "tar",
@@ -775,15 +775,6 @@ dependencies = [
  "tracker",
  "wgpu",
  "whep",
-]
-
-[[package]]
-name = "droid"
-version = "0.1.0"
-dependencies = [
- "prodjlink",
- "qrcode",
- "tracker",
 ]
 
 [[package]]
@@ -939,6 +930,15 @@ checksum = "ecc8e1361066d91f5ffccff060a3c3be9c3ecde15be2959c1937595f7a82a9f8"
 dependencies = [
  "libc",
  "linux-raw-sys 0.9.4",
+]
+
+[[package]]
+name = "droid"
+version = "0.1.0"
+dependencies = [
+ "prodjlink",
+ "qrcode",
+ "tracker",
 ]
 
 [[package]]
@@ -3346,6 +3346,18 @@ dependencies = [
 [[package]]
 name = "scene"
 version = "0.1.0"
+
+[[package]]
+name = "scenes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "pollster",
+ "rend3r",
+ "scene",
+ "wgpu",
+]
 
 [[package]]
 name = "scopeguard"

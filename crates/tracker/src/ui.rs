@@ -1249,9 +1249,32 @@ fn drawer_ui(
                                 Sense::click_and_drag(),
                             );
                             let mut v = v.clamp(0.0, 1.0);
-                            let held = resp.dragged()
-                                || resp.clicked()
-                                || resp.is_pointer_button_down_on();
+                            // A slider is moved sideways. A drag that sets out
+                            // up or down is the drawer's scroll, so a page of
+                            // nothing but sliders can still be scrolled; which
+                            // it is is settled once, SLOP into the drag.
+                            const SLOP: f32 = 6.0;
+                            let mine = Id::unique(("tracker-level-axis", &c.key));
+                            if resp.drag_started() {
+                                ui.data_mut(|d| d.remove::<bool>(mine));
+                            }
+                            let mut sideways = ui.data(|d| d.get_temp::<bool>(mine));
+                            if resp.dragged() && sideways.is_none() {
+                                let from = ui.input(|i| i.pointer.press_origin());
+                                if let (Some(from), Some(at)) = (from, resp.interact_pointer_pos())
+                                {
+                                    let moved = at - from;
+                                    if moved.length() > SLOP {
+                                        let is = moved.x.abs() >= moved.y.abs();
+                                        ui.data_mut(|d| d.insert_temp(mine, is));
+                                        sideways = Some(is);
+                                    }
+                                }
+                            }
+                            if resp.dragged() && sideways == Some(false) {
+                                ui.scroll_with_delta(vec2(0.0, resp.drag_delta().y));
+                            }
+                            let held = resp.clicked() || (resp.dragged() && sideways == Some(true));
                             if let (true, Some(at)) = (held, resp.interact_pointer_pos()) {
                                 let to = ((at.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
                                 if (to - v).abs() > 0.004 {

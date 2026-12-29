@@ -198,8 +198,87 @@ async function verify() {
   document.title = "bench-done";
 }
 
+// --- the validator: every named cut drawn on nothing, read back and judged ---
+// What a cut must do: load, draw without throwing, put something on the
+// frame, move, leave the scene under it showing, and cost little enough.
+const CPU_MS = 4;      // mean ms a frame here; the phone's WebView is a few times slower
+const WORST_MS = 16;   // no single frame longer than a frame
+const OPAQUE = 0.9;    // a cut hiding more than this much of the frame is a scene, not a cut
+
+function readBack(view) {
+  if (view.is2d) return view.ctx.getImageData(0, 0, W, H).data;
+  const px = new Uint8Array(W * H * 4);
+  view.ctx.readPixels(0, 0, W, H, view.ctx.RGBA, view.ctx.UNSIGNED_BYTE, px);
+  return px;
+}
+
+function shares(px) {
+  let lit = 0, solid = 0;
+  for (let i = 3; i < px.length; i += 4) { if (px[i] > 4) lit++; if (px[i] > 128) solid++; }
+  const n = px.length / 4;
+  return { lit: lit / n, solid: solid / n };
+}
+
+function differs(a, b) {
+  let n = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    if (Math.abs(a[i] - b[i]) > 8 || Math.abs(a[i + 1] - b[i + 1]) > 8 || Math.abs(a[i + 2] - b[i + 2]) > 8 || Math.abs(a[i + 3] - b[i + 3]) > 8) n++;
+  }
+  return n / (a.length / 4);
+}
+
+async function check(names) {
+  const kit = await loadKit();
+  const reading = makeReading();
+  const out = [];
+  for (const name of names) {
+    const checks = [];
+    const say = (check, pass, said) => checks.push({ check, pass, said });
+    let anim;
+    try {
+      anim = (await import(`/cuts/${name}.js`)).default;
+      if (!anim || typeof anim.draw !== "function") throw new Error("no default export with a draw()");
+      say("loads", true, "");
+    } catch (e) { say("loads", false, String(e && e.message || e)); out.push({ name, checks }); continue; }
+    const shape = shapeOf([W, H]);
+    let view, member;
+    try {
+      view = open(anim, shape);
+      member = { ...reading, choices: kit.choiceSet(anim), from: 0, lanes: kit.laneSet(anim) };
+    } catch (e) { say("draws", false, String(e && e.message || e)); out.push({ name, checks }); continue; }
+    // play it from 5 s at 60 a second: the pictures at 10 s and 12 s, the cost of every frame after the first second
+    const cost = [];
+    let at10 = null, at12 = null, most = { lit: 0, solid: 0 }, threw = null;
+    for (let f = 0; f <= 7 * 60 + 1 && !threw; f++) {
+      const t = 5 + f / 60;
+      const s = performance.now();
+      try {
+        kit.paint(view, anim, t, member, shape);
+        // make the browser do the work it has put off, so it is in the cost
+        if (f % 10 === 0) { if (view.is2d) view.ctx.getImageData(0, 0, 1, 1); else view.ctx.finish(); }
+      } catch (e) { threw = e; break; }
+      if (f >= 60) cost.push(performance.now() - s);
+      if (f === 300) { at10 = readBack(view); const sh = shares(at10); most = sh; }
+      if (f === 420) { at12 = readBack(view); const sh = shares(at12); if (sh.lit > most.lit) most = sh; }
+    }
+    if (threw) { say("draws", false, String(threw && threw.message || threw)); out.push({ name, checks }); continue; }
+    say("draws", true, "");
+    say("not empty", most.lit > 0.002, `${(100 * most.lit).toFixed(1)}% of the frame is lit`);
+    const moved = differs(at10, at12);
+    say("moves", moved > 0.002, `${(100 * moved).toFixed(1)}% of the picture changed in 2 s`);
+    say("leaves the scene showing", most.solid < OPAQUE, `${(100 * most.solid).toFixed(0)}% of the frame is covered (${100 * OPAQUE}% allowed)`);
+    const mean = cost.reduce((x, y) => x + y, 0) / cost.length, worst = Math.max(...cost);
+    say("fast enough", mean <= CPU_MS && worst <= WORST_MS, `mean ${mean.toFixed(2)} ms of ${CPU_MS} allowed, worst frame ${worst.toFixed(1)} ms of ${WORST_MS}`);
+    out.push({ name, kind: view.kind, ms: +mean.toFixed(3), worst: +worst.toFixed(2), checks });
+  }
+  document.getElementById("results").textContent = JSON.stringify(out);
+  document.title = "bench-done";
+}
+
 const q = new URLSearchParams(location.search);
-if (q.has("verify")) {
+if (q.has("check")) {
+  check(q.get("check").split(",").filter(Boolean)).catch((e) => { document.getElementById("results").textContent = JSON.stringify([{ name: "harness", checks: [{ check: "runs", pass: false, said: String(e && e.stack || e) }] }]); document.title = "bench-done"; });
+} else if (q.has("verify")) {
   verify().catch((e) => { document.getElementById("results").textContent = JSON.stringify([{ error: String(e && e.stack || e) }]); document.title = "bench-done"; });
 } else if (q.has("bench")) {
   bench().catch((e) => { document.getElementById("results").textContent = JSON.stringify([{ error: String(e && e.stack || e) }]); document.title = "bench-done"; });

@@ -12,7 +12,7 @@ use std::ffi::{c_int, c_void};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-pub use droid::mic::{grid, Live, Status, RATE, PLAYER, TAPE_MS};
+pub use droid::mic::{Live, Status};
 
 static WANTED: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Condvar::new());
 static TAPE: Mutex<Option<Tape>> = Mutex::new(None);

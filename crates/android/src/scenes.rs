@@ -30,6 +30,8 @@ pub static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// The folder of pictures pushed to the droid (`android/pictures.sh`), read
 /// after the droid's own: a folder adb made, so the droid never writes here.
 pub static PUSHED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// The pictures the apk carries of its own native scenes (the harness's), read last.
+pub static BUNDLED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// The picture of the scene named, as the JPEG it is kept as: the droid's own
 /// first, then the pushed one.
@@ -46,6 +48,7 @@ fn read(name: &str) -> Option<Vec<u8>> {
     DIR.get()
         .and_then(load)
         .or_else(|| PUSHED.get().and_then(load))
+        .or_else(|| BUNDLED.get().and_then(load))
 }
 
 pub struct Scenes {

@@ -42,11 +42,11 @@ const TURN: f32 = 0.058698100354904525;
 const REPEATS: f32 = 33.0;
 // The plane's width across the screen at the start of a period: deep enough
 // that the repeat is exact to a small part of a pixel.
-const WIDTH: f32 = 4e-05;
+const WIDTH: f32 = 4e-06;
 // The most steps a pixel is given at the start of a period (it grows by
 // REPEATS across it, so the same pixels give up at the wrap), and the loop's bound.
-const BASE: f32 = 175.0;
-const STEPS: i32 = 209;
+const BASE: f32 = 191.0;
+const STEPS: i32 = 225;
 // How many steps one turn of the colors takes.
 const CYCLE: f32 = 40.0;
 
