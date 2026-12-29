@@ -66,7 +66,7 @@ the activity, no sidecar processes.
 - **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
   `target/v1z` by the build; its controller is built by `android/hud.sh` with
   esbuild alone (no npm) and is still at `http://DROID:8790/play`.
-- **microphone**: deck 7 in the tracker is the microphone, always there.
+- **microphone**: the microphone is in the tracker's decks, always there, under a microphone and no deck number.
   Tap it to put it in the lane, tap it again for its page: LISTEN (Android
   asks once), tempo, gain. Listening, MilkDrop hears it and it is a 15-minute tape
   that fills with what is heard, under a grid at a tempo you nudge (0.5 bpm) or
@@ -104,8 +104,10 @@ the activity, no sidecar processes.
   whole Cream of the Crop library to the droid.
 - **native scenes**: `android/scenes/` holds WGSL fragment shaders, one file a
   scene, bundled under a top `native/` folder so NEXT, RANDOM, cues and the
-  SCENES page treat them like presets. The first is `native/mandelbrot`, an
-  endless zoom colored by the palette's accents; a scene draws a full-frame
+  SCENES page treat them like presets. The first is `native/mandelbrot`, a
+  zoom that never ends or starts over (it zooms into a self-similar point,
+  and names the depth of one repeat in a `// zoom-period:` comment, which
+  the depth is kept inside), colored by the palette's accents; a scene draws a full-frame
   pass into the same target MilkDrop blits to (under the art), and one that
   won't compile is logged and skipped.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever

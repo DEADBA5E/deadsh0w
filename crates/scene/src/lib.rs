@@ -10,7 +10,7 @@ mod zoom;
 
 pub use names::{DIR, file, is_native, is_safe, name};
 pub use uniform::{ACCENTS_OFFSET, RESOLUTION_OFFSET, SIZE, SceneUniform};
-pub use zoom::{MAX_ZOOM, advance};
+pub use zoom::{advance, period};
 
 /// The prologue every scene file is compiled under: the fullscreen triangle,
 /// the one uniform block, and the binding the scene reads it through. A scene

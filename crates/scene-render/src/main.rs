@@ -11,10 +11,6 @@ use std::path::PathBuf;
 /// The mandelbrot scene, exactly as `android/build.sh` bundles it.
 const MANDELBROT: &str = include_str!("../../../android/scenes/mandelbrot.wgsl");
 
-/// 120 BPM: two beats a second when nothing else leads.
-const BPM: f32 = 120.0;
-/// The report renders these times.
-const TIMES: [f32; 3] = [5.0, 30.0, 120.0];
 const SIZE: (u32, u32) = (1280, 720);
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -134,14 +130,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         [0.239, 0.878, 1.0],
     ];
 
-    for t in TIMES {
-        let (zoom, fade) = simulate(t);
-        let beat = t * BPM / 60.0;
-        let bass = 0.3 + 0.7 * (-6.0 * beat.fract()).exp();
+    // The zoom never ends because the picture repeats: the frames to look at
+    // are a period's start, its middle, and its very end, which must be the
+    // start again. The beat is held still so nothing else differs.
+    let period = scene::period(MANDELBROT).ok_or("the scene names no zoom period")?;
+    let shots = [
+        ("start", 0.0),
+        ("middle", period / 2.0),
+        ("end", period - 1e-6),
+    ];
+    for (name, depth) in shots {
+        let (t, beat, fade) = (0.0f32, 0.5f32, 1.0f32);
+        let zoom = scene::advance(depth, 0.0, 0.0, Some(period)) as f32;
         let u = SceneUniform::new(
             t,
             beat,
-            [bass, 0.5, 0.35],
+            [0.3, 0.5, 0.35],
             [SIZE.0 as f32, SIZE.1 as f32],
             accents,
             zoom,
@@ -169,39 +173,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             pass.draw(0..3, 0..1);
         }
         let pixels = readback(&device, &queue, enc, &target, SIZE);
-        let path = out.join(format!("mandelbrot-t{t:.0}.png"));
+        let path = out.join(format!("mandelbrot-{name}.png"));
         write_png(&path, SIZE.0, SIZE.1, &pixels)?;
         eprintln!(
-            "scene-render: wrote {} (zoom {zoom:.0}, fade {fade:.2})",
+            "scene-render: wrote {} (depth {zoom:.6} of {period:.6})",
             path.display()
         );
     }
     Ok(())
-}
-
-/// The zoom and crossfade at `t`, driven exactly as the droid drives them:
-/// one `advance` a frame at 60 fps, the bass riding a synthetic kick.
-fn simulate(target: f32) -> (f32, f32) {
-    let dt = 1.0 / 60.0;
-    let mut t = 0.0f32;
-    let mut zoom = 1.0f32;
-    let mut reset_at = -1.0f32;
-    while t < target {
-        let beat = t * BPM / 60.0;
-        let bass = 0.3 + 0.7 * (-6.0 * beat.fract()).exp();
-        let (next, reset) = scene::advance(zoom, bass, dt);
-        zoom = next;
-        if reset {
-            reset_at = t;
-        }
-        t += dt;
-    }
-    let fade = if reset_at < 0.0 {
-        1.0
-    } else {
-        ((target - reset_at) / 0.4).clamp(0.0, 1.0)
-    };
-    (zoom, fade)
 }
 
 fn readback(

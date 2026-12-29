@@ -308,13 +308,35 @@ fn deck_row(p: &Painter, row: Rect, deck: &Deck, focused: bool) {
     // player number, with the on-air dot
     let badge_w = 30.0;
     let badge = Rect::from_min_size(row.min, vec2(badge_w, row.height()));
-    p.text(
-        badge.center() + vec2(-1.0, 0.0),
-        Align2::CENTER_CENTER,
-        deck.player,
-        FontId::monospace(if two_lines { 20.0 } else { 15.0 }),
-        if focused { Color32::WHITE } else { TEXT },
-    );
+    let ink = if focused { Color32::WHITE } else { TEXT };
+    if deck.mic {
+        // a microphone: its head, the cradle under it, the stem and the foot
+        let s = if two_lines { 1.0 } else { 0.75 };
+        let c = badge.center() + vec2(-1.0, -2.0 * s);
+        let line = Stroke::new(1.6, ink);
+        p.rect_filled(
+            Rect::from_center_size(c + vec2(0.0, -2.0 * s), vec2(7.0, 13.0) * s),
+            3.5 * s,
+            ink,
+        );
+        let cradle: Vec<Pos2> = (0..=8)
+            .map(|i| {
+                let a = std::f32::consts::PI * i as f32 / 8.0;
+                c + vec2(-a.cos() * 7.0, 1.0 + a.sin() * 7.0) * s
+            })
+            .collect();
+        p.add(Shape::line(cradle, line));
+        p.line_segment([c + vec2(0.0, 8.0) * s, c + vec2(0.0, 12.0) * s], line);
+        p.line_segment([c + vec2(-4.0, 12.0) * s, c + vec2(4.0, 12.0) * s], line);
+    } else {
+        p.text(
+            badge.center() + vec2(-1.0, 0.0),
+            Align2::CENTER_CENTER,
+            deck.player,
+            FontId::monospace(if two_lines { 20.0 } else { 15.0 }),
+            ink,
+        );
+    }
     let dot = pos2(
         badge.right() + 5.0,
         row.center().y - if two_lines { 8.0 } else { 0.0 },

@@ -109,6 +109,7 @@ fn model(at_ms: f64) -> Model {
                 title: "Night Drive (Extended Mix)".into(),
                 artist: "SAYLESS".into(),
                 key: "8A".into(),
+                mic: false,
             },
             Deck {
                 player: 2,
@@ -120,6 +121,7 @@ fn model(at_ms: f64) -> Model {
                 title: "Concrete Garden".into(),
                 artist: "Unknown Artist feat. Somebody".into(),
                 key: "9A".into(),
+                mic: false,
             },
         ],
         focus: 1,

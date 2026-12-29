@@ -26,7 +26,7 @@ pub struct SceneUniform {
     pub beat: f32,
     /// The three bands MilkDrop hears, 0..1: bass, mid, treble.
     pub levels: [f32; 3],
-    /// The endless zoom: 1 at the widest, larger the deeper.
+    /// The endless zoom's depth in e-folds, inside the scene's period when it names one.
     pub zoom: f32,
     /// The crossfade, 0..1: 0 right after a load or a zoom reset, ramping to 1.
     pub fade: f32,

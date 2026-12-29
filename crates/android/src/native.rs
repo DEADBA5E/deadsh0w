@@ -6,12 +6,10 @@
 //! validation scope.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// How long a scene takes to crossfade in (and the same blend the presets use).
 const BLEND: f32 = 2.7;
-/// A zoom reset fades over this, then the new zoom is on.
-const RESET: Duration = Duration::from_millis(400);
 
 /// The compiled scene: its pipeline and the uniform block it reads.
 pub struct Scene {
@@ -19,9 +17,10 @@ pub struct Scene {
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    zoom: f32,
+    /// The zoom's depth in e-folds, and the period the scene keeps it inside.
+    zoom: f64,
+    period: Option<f64>,
     loaded: Instant,
-    reset: Option<Instant>,
     last_time: f64,
 }
 
@@ -82,15 +81,15 @@ impl Scene {
             pipeline,
             uniform,
             bind,
-            zoom: 1.0,
+            zoom: 0.0,
+            period: scene::period(source),
             loaded: Instant::now(),
-            reset: None,
             last_time: 0.0,
         })
     }
 
     /// Draw one frame into `target`. The pass loads (never clears) and blends
-    /// by the crossfade, so a load or a zoom reset dissolves from the frame
+    /// by the crossfade, so a load dissolves from the frame
     /// already in the target — the same cheap blend the presets get.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
@@ -109,24 +108,17 @@ impl Scene {
         if !(dt > 0.0 && dt < 1.0) {
             dt = 0.0;
         }
-        let (zoom, reset) = scene::advance(self.zoom, levels[0], dt);
-        self.zoom = zoom;
+        self.zoom = scene::advance(self.zoom, levels[0], dt, self.period);
         let now = Instant::now();
-        if reset {
-            self.reset = Some(now);
-        }
         let fade_in = (now.duration_since(self.loaded).as_secs_f32() / BLEND).clamp(0.0, 1.0);
-        let fade_reset = self.reset.map_or(1.0, |at| {
-            (now.duration_since(at).as_secs_f32() / RESET.as_secs_f32()).clamp(0.0, 1.0)
-        });
         let uniform = scene::SceneUniform::new(
             info.time as f32,
             beat,
             levels,
             [info.width as f32, info.height as f32],
             accents,
-            zoom,
-            fade_in.min(fade_reset),
+            self.zoom as f32,
+            fade_in,
         );
         queue.write_buffer(&self.uniform, 0, &uniform.to_bytes());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

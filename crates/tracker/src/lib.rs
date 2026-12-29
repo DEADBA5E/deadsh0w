@@ -30,6 +30,8 @@ pub struct Deck {
     pub title: String,
     pub artist: String,
     pub key: String,
+    /// The microphone, not a player: it has no number, it is drawn as a microphone.
+    pub mic: bool,
 }
 
 /// A rekordbox hot cue or memory cue.

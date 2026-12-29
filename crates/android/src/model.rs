@@ -164,6 +164,7 @@ impl Builder {
                     .map(|t| t.artist.clone())
                     .unwrap_or_default(),
                 key: d.track.as_ref().map(|t| t.key.clone()).unwrap_or_default(),
+                mic: false,
             })
             .collect();
         // the microphone's tape is always a deck, in the lane when it is picked,
@@ -175,6 +176,7 @@ impl Builder {
             on_air: live.on && !snap.decks.iter().any(|d| d.playing),
             bpm: live.bpm,
             beat_in_bar: (live.beat.max(1) - 1) % 4 + 1,
+            mic: true,
             title: "MIC".into(),
             artist: match crate::mic::status() {
                 crate::mic::Status::On => "listening",
