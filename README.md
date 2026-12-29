@@ -27,11 +27,14 @@ works with nothing prepared.
 the activity, no sidecar processes.
 
 - **the droid's screen is the tracker** (`crates/tracker`, egui): a header with
-  the live output preview and the decks, then the waveform and beat grid
-  filling the rest, top-to-bottom in portrait and left-to-right in landscape.
-  Tap the cue lane to drop a renderer cue on the grid, drag to move it, tap it
-  to pick what it does (next/random/named preset, blackout) or delete it. Cues
-  are saved per track and fire when the deck crosses them. No keyboard anywhere.
+  the live output preview and the decks, then three timelines filling the rest,
+  top-to-bottom in portrait and left-to-right in landscape: the waveform on its
+  beat grid, V1Z's cues (next/random/named preset, blackout) and the cuts' cues
+  (a cut by name, or cut off). Tap a lane to drop that lane's cue on the grid,
+  drag to move it, tap it to pick what it does or delete it. Cues are saved per
+  track and fire when the deck crosses them. No keyboard anywhere.
+- **the cuts** are this repo's own vizzes (`rend3r`: loom, sand, wave, turing,
+  bz), drawn over MilkDrop and following the on-air deck's waveform and clock.
 - **the renderer never draws on the droid's screen.** V1Z's MilkDrop composes
   offscreen; the finished frame goes to the external display (HDMI, cast), to
   the stream, and into the tracker's small preview.
@@ -186,3 +189,5 @@ The gate is `sh test.sh`: `cargo fmt --check`, `cargo clippy -D warnings`, and
 serde stack — is vendored under `vendor/` and wired in via `.cargo/config.toml`
 (a `[source]` replacement), so cargo resolves from the local directory and never
 touches the network.
+
+`crates/android/src/show.rs` and `bundle.rs` are ported from V1Z (MIT, DEADBA5E/V1Z).
