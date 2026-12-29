@@ -145,7 +145,7 @@ impl Builder {
             a.1.tempo = tempo(d);
             a.1.lights = lights;
         }
-        let taped = self.live || (snap.decks.is_empty() && mic.live.on);
+        let taped = self.live || snap.decks.is_empty();
         let m = Arc::make_mut(&mut self.model);
         if !taped && key != self.track {
             self.track = key;
@@ -201,9 +201,10 @@ impl Builder {
         // or when it listens and there is no other
         m.decks.push(Deck {
             player: mic::PLAYER,
-            playing: mic.live.on,
+            // its clock runs whether or not it listens
+            playing: true,
             master: false,
-            on_air: mic.live.on && !snap.decks.iter().any(|d| d.playing),
+            on_air: !snap.decks.iter().any(|d| d.playing),
             bpm: mic.live.bpm,
             beat_in_bar: (mic.live.beat.max(1) - 1) % 4 + 1,
             mic: true,
@@ -245,7 +246,7 @@ impl Builder {
             m.focus = mic::PLAYER;
             m.position_ms = live.position_ms;
             m.beat = live.beat;
-            m.playing = live.on;
+            m.playing = true;
             m.bpm = live.bpm;
             m.tempo = 1.0;
             return self.finish(preset, cut, controls, lights);
@@ -451,7 +452,8 @@ mod tests {
         );
         assert_eq!(m2.track, "B - Two [300]");
         assert_eq!(m2.duration_ms, 300_000);
-        // a different player with no track clears the lane
+        // no deck at all: the lane is the microphone's clock, listening or not,
+        // so cues can still be laid on its grid
         let m3 = b.build(
             &snapshot(vec![], 1),
             mic(false, Status::Off),
@@ -460,7 +462,7 @@ mod tests {
             vec![],
             false,
         );
-        assert_eq!(m3.track, "");
+        assert_eq!(m3.track, "MIC (live input)");
         assert_eq!(m3.columns.len(), 0);
     }
 

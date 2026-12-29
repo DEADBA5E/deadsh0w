@@ -26,7 +26,8 @@
 //! judged against a yardstick drawn on the same machine in the same run: the
 //! `mandelbrot-three` drop-in as it was measured (yardstick.wgsl), which holds 60 frames a second on the Pixel 10a
 //! with the whole show phase at 4.1 ms. A scene may cost `GPU_TIMES` the
-//! yardstick; its `frame` call may take `CPU_MS` here.
+//! yardstick; its `frame` call may take `CPU_MS` of the reference CPU, scaled
+//! to this one by a fixed piece of arithmetic timed here.
 //!
 //! and two notes that never fail it: how much of the frame the picture's
 //! detail spans, and whether the music changes it.
@@ -52,10 +53,13 @@ const BACKDROP: [u8; 3] = [255, 0, 255];
 const YARDSTICK: &str = include_str!("yardstick.wgsl");
 /// How many times the yardstick's GPU cost a scene may cost.
 const GPU_TIMES: f64 = 1.5;
-/// How long a scene's `frame` call may take on this machine's CPU, in ms. The
-/// phone's cores are slower (the sand plate's 0.7 ms here is about 5 ms
-/// there once the phone is warm); this leaves it under half a frame.
+/// How long a scene's `frame` call may take on the CPU, in ms, on the machine
+/// the limit was set on (an Apple M1 Max, where the sand plate's 90,000 grains
+/// take 0.5 and are about 4 ms on a warm Pixel 10a). Any other machine's limit
+/// is this scaled by how long `cpu_yardstick` takes there against `CPU_REF`.
 const CPU_MS: f64 = 1.0;
+/// `cpu_yardstick` on that machine, in ms.
+const CPU_REF: f64 = 1.66;
 /// Frames a scene is tried for before it is played through, and how many
 /// times over the whole allowance stops it there.
 const PROBE: usize = 12;
@@ -68,6 +72,9 @@ struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     name: String,
+    /// The renderer is the CPU itself (lavapipe): a scene's own CPU time
+    /// cannot be told from the drawing's, so it is not judged here.
+    software: bool,
     errors: Arc<Mutex<Vec<String>>>,
 }
 
@@ -99,6 +106,7 @@ fn gpu() -> Option<Gpu> {
         device,
         queue,
         name: format!("{} ({:?})", info.name, info.backend),
+        software: info.device_type == wgpu::DeviceType::Cpu,
         errors,
     })
 }
@@ -228,6 +236,24 @@ fn frame(gpu: &Gpu, target: &Target, scene: &mut dyn Native, since: f64, levels:
     let cpu = began.elapsed().as_secs_f64();
     gpu.queue.submit([enc.finish()]);
     cpu
+}
+
+/// A fixed piece of arithmetic, timed: how fast this machine's CPU is, so the
+/// CPU limit means the same everywhere. The best of several runs, in ms.
+fn cpu_yardstick() -> f64 {
+    let mut best = f64::MAX;
+    for _ in 0..7 {
+        let began = Instant::now();
+        let mut x = 0.37f64;
+        let mut sum = 0.0f64;
+        for i in 0..400_000u32 {
+            x = (x * 1.731 + f64::from(i & 7) * 0.125).fract();
+            sum += (x * x + 0.25).sqrt();
+        }
+        std::hint::black_box(sum);
+        best = best.min(began.elapsed().as_secs_f64() * 1000.0);
+    }
+    best
 }
 
 /// The GPU's cost of a frame of this scene here, in ms: a burst of frames
@@ -422,7 +448,15 @@ fn note(name: &'static str, said: String) -> Check {
     }
 }
 
-fn run(gpu: &Gpu, out: &Path, name: &str, source: Option<&str>, yard: f64) -> Report {
+fn run(
+    gpu: &Gpu,
+    out: &Path,
+    name: &str,
+    source: Option<&str>,
+    yard: f64,
+    yardstick: &mut dyn FnMut() -> f64,
+    cpu_ms: f64,
+) -> Report {
     let kind = if scenes::kernel::find(name).is_some() {
         "kernel"
     } else {
@@ -464,7 +498,7 @@ fn run(gpu: &Gpu, out: &Path, name: &str, source: Option<&str>, yard: f64) -> Re
         }
         wait(gpu);
         let each = began.elapsed().as_secs_f64() * 1000.0 / PROBE as f64;
-        if each > WAY_OVER * (yard * GPU_TIMES + CPU_MS) {
+        if each > WAY_OVER * (yard * GPU_TIMES + cpu_ms) {
             report.checks.push(check(
                 "fast enough",
                 false,
@@ -481,7 +515,11 @@ fn run(gpu: &Gpu, out: &Path, name: &str, source: Option<&str>, yard: f64) -> Re
         scene = fresh;
     }
     let (shots, cpu) = play(gpu, &target, scene.as_mut(), true);
+    // the yardstick again on either side of the scene's burst, the slower of
+    // the two taken: on a host busy with other work both are slowed alike
+    let before = yardstick();
     let gpu_ms = burst(gpu, &target, scene.as_mut(), SECONDS);
+    let yard = before.max(yardstick());
     report.ms = Some((cpu, gpu_ms));
     let errors = std::mem::take(&mut *gpu.errors.lock().unwrap());
     report.checks.push(check(
@@ -567,9 +605,14 @@ fn run(gpu: &Gpu, out: &Path, name: &str, source: Option<&str>, yard: f64) -> Re
 
     report.checks.push(check(
         "fast enough",
-        cpu <= CPU_MS && gpu_ms <= yard * GPU_TIMES,
+        (gpu.software || cpu <= cpu_ms) && gpu_ms <= yard * GPU_TIMES,
         format!(
-            "cpu {cpu:.2} ms of {CPU_MS:.1} allowed; gpu {gpu_ms:.2} ms, {:.1}x the yardstick's {yard:.2} ({GPU_TIMES:.0}x allowed)",
+            "cpu {cpu:.2} ms {}; gpu {gpu_ms:.2} ms, {:.1}x the yardstick's {yard:.2} ({GPU_TIMES:.0}x allowed)",
+            if gpu.software {
+                "(not judged: the renderer here is the CPU itself)".to_owned()
+            } else {
+                format!("of {cpu_ms:.2} allowed here")
+            },
             gpu_ms / yard.max(1e-6)
         ),
     ));
@@ -620,7 +663,7 @@ fn page(gpu: &Gpu, reports: &[Report]) -> String {
     let failed = reports.iter().filter(|r| r.failed()).count();
     let _ = write!(
         out,
-        "<p>{} scenes, {} failing. Each played 20 s of the stand-in track (128 BPM, a break from 8 s to 14 s) over a magenta backdrop at {W}x{H}. Rendered on {}. A scene's GPU cost may be {GPU_TIMES:.0}x the yardstick's here (mandelbrot-three, which holds 60 fps on the Pixel 10a) and its frame call {CPU_MS:.0} ms of this CPU.</p>",
+        "<p>{} scenes, {} failing. Each played 20 s of the stand-in track (128 BPM, a break from 8 s to 14 s) over a magenta backdrop at {W}x{H}. Rendered on {}. A scene's GPU cost may be {GPU_TIMES:.0}x the yardstick's here (mandelbrot-three, which holds 60 fps on the Pixel 10a) and its frame call {CPU_MS:.0} ms of an M1 Max's CPU, scaled to this one.</p>",
         reports.len(),
         failed,
         esc(&gpu.name)
@@ -739,18 +782,28 @@ fn main() -> anyhow::Result<()> {
     };
     eprintln!("rendering on {}", gpu.name);
     // the yardstick, drawn here first: fully in, its zoom held
-    let yard = {
-        let target = Target::new(&gpu);
-        let mut scene = Wgsl::compile(&gpu.device, "yardstick", YARDSTICK, FORMAT)?;
-        scene.pin(0.0);
-        burst(&gpu, &target, &mut scene, 30.0);
-        burst(&gpu, &target, &mut scene, 40.0)
-    };
-    eprintln!("the yardstick costs {yard:.2} ms a frame here");
+    let yard_target = Target::new(&gpu);
+    let mut yard_scene = Wgsl::compile(&gpu.device, "yardstick", YARDSTICK, FORMAT)?;
+    yard_scene.pin(0.0);
+    let mut yardstick = || burst(&gpu, &yard_target, &mut yard_scene, 40.0);
+    yardstick();
+    let yard = yardstick();
+    let cpu_ms = CPU_MS * cpu_yardstick() / CPU_REF;
+    eprintln!(
+        "the yardstick costs {yard:.2} ms a frame here; a frame call may take {cpu_ms:.2} ms of this CPU"
+    );
     let thumbs = dir.join("thumbs");
     let mut reports = Vec::new();
     for (name, source) in &found {
-        let report = run(&gpu, &out, name, source.as_deref(), yard);
+        let report = run(
+            &gpu,
+            &out,
+            name,
+            source.as_deref(),
+            yard,
+            &mut yardstick,
+            cpu_ms,
+        );
         let verdict = if report.failed() { "FAIL" } else { "ok" };
         // a scene that passes and has no thumbnail gets one
         let stem = name.trim_start_matches("native/");

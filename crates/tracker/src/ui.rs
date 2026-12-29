@@ -1108,6 +1108,21 @@ pub(crate) enum Tab {
     Input,
 }
 
+/// A control of the CUTS page: the cut on air, and the word the type cuts set.
+fn cuts_control(c: &Control) -> bool {
+    c.key == "cut" || c.key.starts_with("cut.text")
+}
+
+/// Whether a control is shown on a page of the drawer.
+fn on_tab(tab: Tab, c: &Control) -> bool {
+    match tab {
+        Tab::Mix => !input_control(c) && !cuts_control(c),
+        Tab::Cuts => cuts_control(c),
+        Tab::Input => input_control(c),
+        Tab::Scenes => false,
+    }
+}
+
 /// A control of the input in the lane: the host names those `mic.` or `live.`.
 fn input_control(c: &Control) -> bool {
     c.key.starts_with("mic.") || c.key.starts_with("live.")
@@ -1189,19 +1204,13 @@ fn drawer_ui(
                 let switches: Vec<&Control> = model
                     .controls
                     .iter()
-                    .filter(|c| {
-                        (tab == Tab::Mix && !input_control(c))
-                            || (tab == Tab::Input && input_control(c))
-                    })
+                    .filter(|c| on_tab(tab, c))
                     .filter(|c| matches!(c.value, Setting::Press))
                     .chain(
                         model
                             .controls
                             .iter()
-                            .filter(|c| {
-                                (tab == Tab::Mix && !input_control(c))
-                                    || (tab == Tab::Input && input_control(c))
-                            })
+                            .filter(|c| on_tab(tab, c))
                             .filter(|c| matches!(c.value, Setting::On(_))),
                     )
                     .collect();
@@ -1229,14 +1238,12 @@ fn drawer_ui(
                         }
                     }
                 }
-                for c in &model.controls {
-                    // the cuts have a page of their own, the scenes another
-                    if tab == Tab::Scenes
-                        || (tab == Tab::Cuts) != (c.key == "cut")
-                        || (tab == Tab::Input) != input_control(c)
-                    {
-                        continue;
-                    }
+                // the cuts have a page of their own, the scenes another; on the
+                // cuts' page the word comes before the pictures
+                let mut listed: Vec<&Control> =
+                    model.controls.iter().filter(|c| on_tab(tab, c)).collect();
+                listed.sort_by_key(|c| c.key == "cut");
+                for c in listed {
                     match &c.value {
                         Setting::On(_) | Setting::Press => {}
                         Setting::Level(v) => {
@@ -1295,13 +1302,16 @@ fn drawer_ui(
                                 FontId::proportional(13.0),
                                 Color32::WHITE,
                             );
-                            p.text(
-                                bar.right_center() - vec2(12.0, 0.0),
-                                Align2::RIGHT_CENTER,
-                                format!("{:.0}", v * 100.0),
-                                FontId::monospace(12.0),
-                                TEXT,
-                            );
+                            // a tempo's label says its value itself
+                            if !c.key.ends_with(".bpm") {
+                                p.text(
+                                    bar.right_center() - vec2(12.0, 0.0),
+                                    Align2::RIGHT_CENTER,
+                                    format!("{:.0}", v * 100.0),
+                                    FontId::monospace(12.0),
+                                    TEXT,
+                                );
+                            }
                         }
                         Setting::Pick(now) => {
                             let (h, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
@@ -1341,6 +1351,34 @@ fn drawer_ui(
                                     }
                                 }
                             }
+                        }
+                        Setting::Text(_) => {
+                            if !t.keyboard {
+                                continue;
+                            }
+                            let (h, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+                            ui.painter().text(
+                                h.left_bottom() + vec2(2.0, -5.0),
+                                Align2::LEFT_BOTTOM,
+                                &c.label,
+                                FontId::monospace(11.0),
+                                DIM,
+                            );
+                            let typed = t.typing.entry(c.key.clone()).or_default();
+                            let field = ui.add_sized(
+                                vec2(w, TOUCH),
+                                egui::TextEdit::singleline(typed)
+                                    .hint_text("type it, then enter")
+                                    .font(FontId::monospace(15.0))
+                                    .char_limit(40),
+                            );
+                            let entered =
+                                field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if entered && !typed.trim().is_empty() {
+                                let line = std::mem::take(typed);
+                                set(out, c, Setting::Text(line));
+                            }
+                            ui.add_space(GAP);
                         }
                         Setting::Stepper {
                             value,

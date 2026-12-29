@@ -13,8 +13,9 @@ const CHROME = process.env.CHROME || "chromium";
 const PORT = process.env.PORT || "8791";
 const OUT = process.env.OUT || path.resolve(__dirname, "check");
 const BASE = `http://127.0.0.1:${PORT}/`;
-const CDP_PORT = 9224;
 const TIMES = [5, 10, 30];
+// a type cut must also hold a phrase this long
+const LONG = "VIVA LA UNDERGROUND";
 // where a passing cut with no thumbnail gets one written (unset: none are)
 const THUMBS = process.env.THUMBS || "";
 const names = process.argv.slice(2);
@@ -49,10 +50,13 @@ class Cdp {
   }
 }
 
-async function connect() {
+// Chrome picks its own DevTools port (several harnesses may run on one host)
+// and writes it into its profile.
+async function connect(profile) {
   for (let i = 0; i < 100; i++) {
     try {
-      const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
+      const port = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
       const page = targets.find((t) => t.type === "page");
       if (page) { const cdp = new Cdp(page.webSocketDebuggerUrl); await cdp.ready; return cdp; }
     } catch (_) {}
@@ -69,11 +73,11 @@ async function main() {
   const profile = fs.mkdtempSync(path.join(require("os").tmpdir(), "cut-check-"));
   const chrome = spawn(CHROME, [
     "--headless=new", "--no-sandbox", ...GL,
-    `--user-data-dir=${profile}`, `--remote-debugging-port=${CDP_PORT}`, "--remote-allow-origins=*", "about:blank",
+    `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank",
   ], { stdio: "ignore" });
   let results = null;
   try {
-    const cdp = await connect();
+    const cdp = await connect(profile);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", { width: 960, height: 540, deviceScaleFactor: 1, mobile: false });
@@ -93,6 +97,16 @@ async function main() {
         await sleep(1200);
         const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
         const file = `${r.name}-t${t}.png`;
+        fs.writeFileSync(path.join(OUT, file), Buffer.from(data, "base64"));
+        r.shots.push(file);
+      }
+      // a cut that sets the tracker's word is also shown with a long phrase
+      const source = await (await fetch(`${BASE}cuts/${r.name}.js`)).text();
+      if (source.includes("CUT_TEXT")) {
+        await cdp.send("Page.navigate", { url: `${BASE}?cut=${r.name}&t=10&text=${encodeURIComponent(LONG)}` });
+        await sleep(1200);
+        const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
+        const file = `${r.name}-long.png`;
         fs.writeFileSync(path.join(OUT, file), Buffer.from(data, "base64"));
         r.shots.push(file);
       }

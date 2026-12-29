@@ -50,6 +50,8 @@ cp -R "$v1z/web/ui/src" "$v1z/web/ui/cuts" "$ui/"
 	grep -v 'import\.meta\.glob' "$v1z/web/ui/src/cuts/catalog.ts" | sed '/^import /d'
 } >"$ui/src/cuts/catalog.ts"
 cp -R "$ui/cuts/thumbs" "$hud/dist/cuts/thumbs"
+# the face the type cuts are set in
+mkdir -p "$hud/dist/cuts/font" && cp "$repo"/android/cuts/font/* "$hud/dist/cuts/font/"
 
 esbuild "$hud/src/main.ts" --bundle --format=esm --splitting --target=es2022 --minify \
 	--alias:@v1z/ui="$ui/src" \
@@ -70,6 +72,15 @@ cat >"$hud/dist/index.html" <<'HTML'
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // what a type cut is handed: the face, and the tracker's CUT TEXT
+      (() => {
+        new FontFace("Stencil Gothic", "url(/cuts/font/StencilGothic.ttf)").load().then((f) => document.fonts.add(f)).catch(() => {});
+        const pull = () => fetch("/api/cut-text").then((r) => r.json()).then((j) => { globalThis.CUT_TEXT = j.text; }).catch(() => {});
+        pull();
+        setInterval(pull, 1000);
+      })();
+    </script>
     <script type="module" src="/assets/main.js"></script>
   </body>
 </html>

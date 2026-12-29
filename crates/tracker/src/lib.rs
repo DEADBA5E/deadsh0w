@@ -135,6 +135,9 @@ pub enum Setting {
     /// 0 to 1.
     Level(f32),
     Pick(String),
+    /// A line typed on a keyboard, sent when it is entered: shown only where
+    /// there is one (a browser), never on the droid.
+    Text(String),
     /// A whole number stepped with - and + buttons, never a keyboard.
     Stepper {
         value: u16,
@@ -386,6 +389,10 @@ pub struct Tracker {
     drag: Option<ui::ChipDrag>,
     /// The cue the sheet is open on, and for how many frames.
     sheet_for: Option<(u64, u8)>,
+    /// There is a keyboard here (a browser): `Setting::Text` controls show.
+    pub keyboard: bool,
+    /// What is being typed into each of them, by key.
+    typing: std::collections::BTreeMap<String, String>,
     /// The controls drawer is open.
     drawer: bool,
     /// The cut previews as egui holds them, by name.
@@ -432,6 +439,8 @@ impl Tracker {
             zoom: None,
             drag: None,
             sheet_for: None,
+            keyboard: false,
+            typing: Default::default(),
             drawer: false,
             thumbs: Default::default(),
             drawer_seen_selected: None,

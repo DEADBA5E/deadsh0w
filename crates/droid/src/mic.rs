@@ -37,7 +37,8 @@ pub struct Live {
     /// Changes when the grid has to be laid again.
     pub grid: u64,
     pub anchor: f64,
-    /// Listening: off, the tape stands where it stopped.
+    /// Listening. Off, the tape's clock and grid still run (cues can be laid
+    /// ahead and fire); only the wave stops being drawn.
     pub on: bool,
 }
 
@@ -121,8 +122,6 @@ pub struct Tape {
     pub columns: Vec<[u8; 3]>,
     /// Where the tape began, on the caller's clock, in ms.
     pub began: Option<f64>,
-    /// Where the tape stood when listening stopped, in ms.
-    pub stopped: Option<f64>,
     /// The column being filled: its peaks, its samples so far.
     pub peak: [f32; 3],
     pub filled: usize,
@@ -145,7 +144,6 @@ impl Default for Tape {
             recent: VecDeque::with_capacity(RECENT),
             columns: Vec::new(),
             began: None,
-            stopped: None,
             peak: [0.0; 3],
             filled: 0,
             low: 0.0,
@@ -161,8 +159,7 @@ impl Default for Tape {
 impl Tape {
     /// Where the tape is, in ms: by the clock, so it runs smoothly between blocks.
     pub fn position(&self, now_ms: f64) -> f64 {
-        self.stopped
-            .unwrap_or_else(|| self.began.map_or(0.0, |at| now_ms - at))
+        self.began.map_or(0.0, |at| now_ms - at)
     }
 
     /// The tape, listening or not: the deck is always there.
@@ -187,16 +184,34 @@ impl Tape {
             return false;
         }
         if on {
-            // a new tape
+            // a new tape; the grid keeps its phase across the join
+            self.anchor = join_anchor(self.bpm, self.anchor, self.position(now_ms));
             self.columns.clear();
             self.began = None;
-            self.stopped = None;
             self.grid += 1;
-        } else if self.status != Status::Off {
-            self.stopped = Some(self.position(now_ms));
         }
+        // off: the clock runs on, and nothing more is drawn on the tape
         self.status = if on { Status::Asked } else { Status::Off };
         true
+    }
+
+    /// Keep the clock running while nothing is heard: start it, and at the
+    /// tape's 15-minute end start a new one, the grid keeping its phase.
+    pub fn run(&mut self, now_ms: f64) {
+        if self.status != Status::Off {
+            return;
+        }
+        if self.began.is_none() || self.position(now_ms) >= f64::from(TAPE_MS) {
+            self.anchor = join_anchor(self.bpm, self.anchor, self.position(now_ms));
+            self.began = Some(now_ms);
+            self.columns.clear();
+            self.grid += 1;
+        }
+    }
+
+    /// Set the tempo, keeping the beat under the playhead.
+    pub fn set_bpm(&mut self, bpm: f32, now_ms: f64) {
+        self.nudge(bpm - self.bpm, now_ms);
     }
 
     /// Android reports the recording state: `1` on, `-1` blocked, else asked.
@@ -278,13 +293,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn position_runs_and_stops() {
+    fn position_runs_listening_or_not() {
         let mut t = Tape::default();
         assert_eq!(t.position(0.0), 0.0);
-        t.began = Some(1000.0);
+        // off and never heard: the clock starts when it is first run
+        t.run(1000.0);
         assert_eq!(t.position(2500.0), 1500.0);
-        t.stopped = Some(900.0);
-        assert_eq!(t.position(9999.0), 900.0);
+        // at the tape's end a new one starts, the beat still on the grid
+        let period = 60_000.0 / f64::from(t.bpm);
+        let end = 1000.0 + f64::from(TAPE_MS) + 123.0;
+        let before = (t.position(end) - t.anchor).rem_euclid(period);
+        t.run(end);
+        assert!(t.position(end) < 1.0);
+        let after = (t.position(end) - t.anchor).rem_euclid(period);
+        assert!((before - after).abs() < 1e-6 || (before - after).abs() > period - 1e-6);
+        // the tempo is set outright, the beat under the playhead kept
+        t.set_bpm(140.0, end + 400.0);
+        assert_eq!(t.bpm, 140.0);
     }
 
     #[test]
@@ -397,15 +422,14 @@ mod tests {
         assert_eq!(t.status, Status::On);
         // it has been hearing: the tape began
         t.began = Some(0.0);
-        // off: the tape stands where it stopped
+        // off: the clock runs on
         assert!(t.want(false, 2500.0));
         assert_eq!(t.status, Status::Off);
-        assert_eq!(t.stopped, Some(2500.0));
+        assert_eq!(t.position(4000.0), 4000.0);
         // on again: a new tape
         assert!(t.want(true, 3000.0));
         assert_eq!(t.status, Status::Asked);
         assert_eq!(t.began, None);
-        assert_eq!(t.stopped, None);
         assert_eq!(t.grid, 2);
     }
 

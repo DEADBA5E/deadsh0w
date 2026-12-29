@@ -9,7 +9,8 @@ const path = require("path");
 
 const here = __dirname;
 const cutsRoot = process.env.CUTS_ROOT || path.resolve(here, "../../../target/v1z/web/ui/cuts");
-const port = Number(process.env.PORT || 8791);
+// PORT=0 takes any free port; the line printed below says which.
+const port = Number(process.env.PORT ?? 8791);
 
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -20,6 +21,7 @@ const types = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
 };
 
 function send(res, code, body, type) {
@@ -43,4 +45,4 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(port, "127.0.0.1", () => console.log(`harness on http://127.0.0.1:${port}/`));
+server.listen(port, "127.0.0.1", () => console.log(`harness on http://127.0.0.1:${server.address().port}/`));

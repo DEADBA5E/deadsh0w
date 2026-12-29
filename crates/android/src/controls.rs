@@ -167,12 +167,35 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
     if matches!(s.lights, LightsStatus::Blocked | LightsStatus::Unplugged) {
         list.push(control("lights.ask", "LIGHTS ASK AGAIN", Setting::Press));
     }
+    // the word the type cuts set: picked from the phrases kept, typed where
+    // there is a keyboard (a browser), forgotten when it is not the default
+    list.push(Control {
+        options: crate::words::phrases(),
+        ..control("cut.text", "CUT TEXT", Setting::Pick(crate::words::now()))
+    });
+    list.push(control(
+        "cut.text.new",
+        "NEW PHRASE",
+        Setting::Text(String::new()),
+    ));
+    if crate::words::now() != droid::words::DEFAULT {
+        list.push(control(
+            "cut.text.forget",
+            "FORGET THIS PHRASE",
+            Setting::Press,
+        ));
+    }
     // the microphone's own page, opened from its deck
     list.extend([
         control(
             "mic.on",
             "LISTEN",
             Setting::On(crate::mic::status() != crate::mic::Status::Off),
+        ),
+        control(
+            "live.bpm",
+            &format!("BPM {:.1}", crate::mic::bpm()),
+            Setting::Level((crate::mic::bpm() - 60.0) / 140.0),
         ),
         control("live.slower", "BPM -", Setting::Press),
         control("live.faster", "BPM +", Setting::Press),
@@ -199,6 +222,7 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
         ("mic", Setting::On(on)) => crate::mic::want(on),
         ("mic.on", Setting::On(on)) => crate::mic::want(on),
         ("mic.gain", Setting::Level(v)) => crate::mic::set_gain(v),
+        ("live.bpm", Setting::Level(v)) => crate::mic::set_bpm(60.0 + v * 140.0),
         ("live.slower", _) => crate::mic::nudge(-0.5),
         ("live.faster", _) => crate::mic::nudge(0.5),
         ("live.tap", _) => crate::mic::tap(),
@@ -242,6 +266,9 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
                 hub.update(|s| s.art_effect = *e);
             }
         }
+        ("cut.text", Setting::Pick(phrase)) => crate::words::pick(&phrase),
+        ("cut.text.new", Setting::Text(typed)) => crate::words::add(&typed),
+        ("cut.text.forget", _) => crate::words::forget(),
         ("art.palette", Setting::Pick(name)) => hub.update(|s| s.art_palette = name),
         ("audio.source", Setting::Pick(name)) => {
             if let Some(source) = mix::Source::parse(&name) {

@@ -114,7 +114,11 @@ fn post_sheet(url: &str, value: &Sheet, to: &Arc<Mutex<Inbox>>) {
 impl App {
     fn new() -> Self {
         Self {
-            tracker: Tracker::new(None),
+            tracker: {
+                let mut t = Tracker::new(None);
+                t.keyboard = true;
+                t
+            },
             inbox: Arc::default(),
             live: Live::default(),
             heavy: Heavy::default(),
@@ -391,8 +395,7 @@ mod sync_check {
                 .and_then(|r| serde_json::from_slice::<u64>(&r.bytes).ok());
             match ack {
                 Some(stamp) => {
-                    *slot().lock().unwrap() =
-                        Some(format!("ack {stamp} after {attempt} post(s)"));
+                    *slot().lock().unwrap() = Some(format!("ack {stamp} after {attempt} post(s)"));
                 }
                 None if attempt < 4 => retry(attempt + 1),
                 None => {

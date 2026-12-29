@@ -71,11 +71,25 @@ no sidecar processes.
 - **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
   `target/v1z` by the build; its controller is built by `android/hud.sh` with
   esbuild alone (no npm) and is still at `http://DROID:8790/play`.
+- **cut text**: the type cuts set one word or phrase, SAYLESS unless another
+  is picked, in SAYLESS's face (Stencil Gothic BE, `android/cuts/font/`, free
+  for personal use and redistributed with its read-me as its license asks;
+  commercial use needs Brain Eaters' license). The CUTS page of the drawer
+  picks among the phrases kept; a new one is typed in the web tracker (NEW
+  PHRASE, then enter), where there is a keyboard, and FORGET THIS PHRASE drops
+  the one on air. A cut reads the word as `globalThis.CUT_TEXT || "SAYLESS"`
+  and draws with the family `"Stencil Gothic"`, which the cut page (and the
+  harness) loads before a frame is drawn; `android/cuts/dead-word.js` is the
+  model. The harness also pictures such a cut with VIVA LA UNDERGROUND
+  (`<name>-long.png`), since a type cut has to hold a phrase.
 - **microphone**: the microphone is in the tracker's decks, always there, under a microphone and no deck number.
   Tap it to put it in the lane, tap it again for its page: LISTEN (Android
   asks once), tempo, gain. Listening, MilkDrop hears it and it is a 15-minute tape
   that fills with what is heard, under a grid at a tempo you nudge (0.5 bpm) or
-  TAP in; the delay buttons slide the grid. With no deck playing its beat
+  TAP in, or set with the BPM slider on its page; the delay buttons slide the
+  grid. Not listening, its clock, grid and playhead still run and nothing
+  more is drawn on the tape: with no deck at all it is the lane, so cues can
+  be laid ahead on a tempo alone and still fire. With no deck playing its beat
   drives the cuts and the lights. With the mic off, MilkDrop hears the lead
   deck's track played back from its waveform (V1Z's synth). The drawer's AUDIO
   pick overrides that: auto (the default) prefers the mic, then the lead deck,
@@ -139,13 +153,19 @@ no sidecar processes.
   `report.json` beside them); it exits non-zero when one fails.
   `sh android/harness.sh scenes [name..]` or `cuts [name..]` runs a part. It
   needs a GPU for the scenes (Metal, Vulkan or a software Vulkan) and a
-  Chromium or Chrome for the cuts (`CHROME`).
+  Chromium or Chrome for the cuts (`CHROME`). On a linux host with no GPU it
+  fetches mesa's software Vulkan with nix and draws with that: a few minutes
+  a scene, and still a fair judge of the GPU's cost, since the yardstick is
+  drawn again beside every scene. What such a host cannot judge it says it
+  has not judged: a kernel scene's CPU time, and a WebGL cut's cost (Canvas
+  2D cuts are judged everywhere). Several runs on one host do not meet (each
+  takes its own ports).
   - a scene must compile with no GPU error, dissolve in over the frame
     before it, cover the frame, not be blank, move, wrap clean if it is an
     endless zoom, and be fast enough: its GPU cost at most 1.5x a yardstick
     drawn on the same machine in the same run (the `mandelbrot-three`
     drop-in, which holds 60 fps on the Pixel 10a), its own `frame` call at
-    most 1 ms of the CPU.
+    most 1 ms of an M1 Max's CPU, scaled to the machine it runs on.
   - a cut must load, draw without throwing, light something, move, leave
     the scene under it showing (cover under 90% of the frame), and average
     under 4 ms a frame with none over 16.

@@ -26,6 +26,21 @@ mkdir -p "$out"
 status=0
 
 if [ "$what" = all ] || [ "$what" = scenes ]; then
+  # A linux host with no GPU draws the scenes with mesa's software Vulkan
+  # (lavapipe), fetched with nix when no Vulkan driver is set up. Slower (a
+  # scene takes a few minutes), and still a fair judge: the yardstick is drawn
+  # on the same machine in the same run.
+  if [ "$(uname -s)" = Linux ] && [ -z "${VK_ICD_FILENAMES:-}${VK_DRIVER_FILES:-}" ] \
+    && ! ls /usr/share/vulkan/icd.d/*.json /etc/vulkan/icd.d/*.json >/dev/null 2>&1 \
+    && command -v nix >/dev/null 2>&1; then
+    mesa="$(nix build --no-link --print-out-paths nixpkgs#mesa 2>/dev/null | head -1)"
+    loader="$(nix build --no-link --print-out-paths nixpkgs#vulkan-loader 2>/dev/null | head -1)"
+    icd="$(ls "$mesa"/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -1)"
+    if [ -n "$icd" ] && [ -n "$loader" ]; then
+      export VK_ICD_FILENAMES="$icd"
+      export LD_LIBRARY_PATH="$loader/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+  fi
   # cargo runs from outside the repo so the offline workspace's vendored
   # sources do not apply: this crate needs wgpu with a real backend.
   (cd / && CARGO_TARGET_DIR="$repo/target/scenes" cargo run -q --release \
@@ -49,15 +64,25 @@ if [ "$what" = all ] || [ "$what" = cuts ]; then
     [ -d "$v1z/.git" ] || git clone -q https://github.com/DEADBA5E/V1Z.git "$v1z"
     git -C "$v1z" checkout -q "$(cat "$repo/android/v1z-commit")"
     cp "$repo"/android/cuts/*.js "$v1z/web/ui/cuts/"
+    # the face the type cuts are set in
+    mkdir -p "$v1z/web/ui/cuts/font" && cp "$repo"/android/cuts/font/* "$v1z/web/ui/cuts/font/"
     if [ $# -gt 0 ]; then
       names="$*"
     else
       names="$(cd "$repo/android/cuts" && ls *.js | sed 's/\.js$//' | tr '\n' ' ')"
     fi
-    port="${PORT:-8793}"
-    PORT="$port" CUTS_ROOT="$v1z/web/ui/cuts" node "$repo/android/cuts/harness/serve.js" >/dev/null &
+    # any free port, so two harnesses on one host do not meet
+    said="$out/cuts-server"
+    mkdir -p "$out"
+    PORT="${PORT:-0}" CUTS_ROOT="$v1z/web/ui/cuts" node "$repo/android/cuts/harness/serve.js" >"$said" &
     srv=$!
-    sleep 1
+    port=""
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      port="$(sed -n 's#^harness on http://127.0.0.1:\([0-9]*\)/$#\1#p' "$said")"
+      [ -n "$port" ] && break
+      sleep 0.25
+    done
+    rm -f "$said"
     # shellcheck disable=SC2086
     CHROME="$CHROME" PORT="$port" OUT="$out/cuts" THUMBS="$repo/android/cuts/thumbs" node "$repo/android/cuts/harness/check.js" $names || status=1
     kill "$srv" 2>/dev/null

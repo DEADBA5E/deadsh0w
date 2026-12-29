@@ -303,7 +303,7 @@ fn music(hub: &Hub, now: Instant) -> Option<dmx::Music> {
         low: l.levels(now)[0],
         playing: l.playing,
     });
-    let mic = Some(crate::mic::live()).filter(|l| l.on).map(|live| {
+    let mic = Some(crate::mic::live()).map(|live| {
         droid::lights::mic_music(
             droid::mic::beats(live.bpm, live.anchor, f64::from(live.position_ms)),
             live.bpm,

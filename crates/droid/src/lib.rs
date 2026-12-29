@@ -14,3 +14,4 @@ pub mod mic;
 pub mod model;
 pub mod qr;
 pub mod scenes;
+pub mod words;

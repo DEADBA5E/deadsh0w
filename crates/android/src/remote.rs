@@ -83,6 +83,15 @@ impl Remote {
                 get(|State(r): State<Remote>| async move { json(r.read(|s| s.live.clone())) }),
             )
             .route(
+                "/api/cut-text",
+                get(|| async {
+                    typed(
+                        "application/json",
+                        serde_json::json!({ "text": crate::words::now() }).to_string(),
+                    )
+                }),
+            )
+            .route(
                 "/api/tracker/heavy",
                 get(|State(r): State<Remote>| async move { json(r.read(|s| s.heavy.clone())) }),
             )

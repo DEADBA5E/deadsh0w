@@ -25,6 +25,7 @@ mod show;
 mod source;
 mod stream;
 mod webcuts;
+mod words;
 
 use android_activity::input::InputEvent;
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent, WindowManagerFlags};
@@ -234,6 +235,7 @@ impl Stage {
             .or_else(|| app.internal_data_path())
         {
             mic::restore(dir.join("mic"));
+            words::restore(dir.join("cut-text"));
             lights::restore(dir.join("lights"));
             lights::start_artnet(show.hub_arc(), dir.join("artnet"));
             source::restore(dir.join("source"));

@@ -141,7 +141,10 @@ pub fn window(frames: usize) -> Option<(Vec<u8>, Vec<u8>)> {
 
 /// What the tracker draws of the tape.
 pub fn live() -> Live {
-    tape(|t| t.live(now_ms()))
+    tape(|t| {
+        t.run(now_ms());
+        t.live(now_ms())
+    })
 }
 
 /// How loud the low band is now, 0 to 1: the tape's newest column.
@@ -163,6 +166,18 @@ pub fn range(from: usize, to: usize) -> Vec<[u8; 3]> {
 pub fn nudge(by: f32) {
     tape(|t| t.nudge(by, now_ms()));
     keep();
+}
+
+/// Set the tempo, to the half bpm.
+pub fn set_bpm(bpm: f32) {
+    let bpm = (bpm.clamp(60.0, 200.0) * 2.0).round() / 2.0;
+    tape(|t| t.set_bpm(bpm, now_ms()));
+    keep();
+}
+
+/// The tempo of the tape's grid.
+pub fn bpm() -> f32 {
+    tape(|t| t.bpm)
 }
 
 /// A tap on the beat.
