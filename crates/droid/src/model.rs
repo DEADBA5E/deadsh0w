@@ -92,6 +92,18 @@ impl Builder {
         self.model.cuts.clone()
     }
 
+    /// Replace the preset list (after a sync downloads a scene), so it appears
+    /// in the SCENES page without a restart.
+    pub fn set_presets(&mut self, presets: Vec<String>) {
+        Arc::make_mut(&mut self.model).presets = presets;
+    }
+
+    /// Replace the cut list (after a sync downloads a cut), so it appears in
+    /// the CUTS page without a restart.
+    pub fn set_cuts(&mut self, cuts: Vec<String>) {
+        Arc::make_mut(&mut self.model).cuts = cuts;
+    }
+
     /// The model the tracker draws, from the decks' snapshot and the tape.
     pub fn build(
         &mut self,

@@ -1124,9 +1124,13 @@ fn on_tab(tab: Tab, c: &Control) -> bool {
 }
 
 /// A control of what comes in: the input in the lane (the host names those
-/// `mic.` or `live.`) and the networks the phone is on (`net.`).
+/// `mic.` or `live.`), the networks the phone is on (`net.`), and the
+/// deadstream sync (`sync.`).
 fn input_control(c: &Control) -> bool {
-    c.key.starts_with("mic.") || c.key.starts_with("live.") || c.key.starts_with("net.")
+    c.key.starts_with("mic.")
+        || c.key.starts_with("live.")
+        || c.key.starts_with("net.")
+        || c.key.starts_with("sync.")
 }
 
 /// The folder a scene is in: "" at the top.

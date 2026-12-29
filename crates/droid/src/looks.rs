@@ -13,11 +13,22 @@ pub fn now() -> String {
         .unwrap_or_default()
 }
 
-/// The looks file: every saved look, in the order they were saved.
+/// A look the phone deleted, kept as a tombstone so a delete wins over an
+/// older copy and is not resurrected by a later sync.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tombstone {
+    pub name: String,
+    pub updated: String,
+}
+
+/// The looks file: every saved look, in the order they were saved, and the
+/// tombstones of the ones deleted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Looks {
     pub looks: Vec<Look>,
+    pub deleted: Vec<Tombstone>,
 }
 
 impl Looks {
@@ -35,8 +46,10 @@ impl Looks {
     }
 
     /// Save a look under its name: a new one joins the end, an existing one
-    /// is replaced in place.
+    /// is replaced in place, and a tombstone of the same name is lifted (the
+    /// look is saved again).
     pub fn upsert(&mut self, look: Look) {
+        self.deleted.retain(|t| t.name != look.name);
         if let Some(at) = self.looks.iter().position(|l| l.name == look.name) {
             self.looks[at] = look;
         } else {
@@ -44,8 +57,21 @@ impl Looks {
         }
     }
 
+    /// Delete a look and record a tombstone, so the delete wins over an older
+    /// copy on the other side and never resurrects it.
     pub fn delete(&mut self, name: &str) {
         self.looks.retain(|l| l.name != name);
+        if !self.deleted.iter().any(|t| t.name == name) {
+            self.deleted.push(Tombstone {
+                name: name.to_owned(),
+                updated: now(),
+            });
+        }
+    }
+
+    /// The tombstone of a deleted look, if the phone has one.
+    pub fn tombstone(&self, name: &str) -> Option<&Tombstone> {
+        self.deleted.iter().find(|t| t.name == name)
     }
 }
 

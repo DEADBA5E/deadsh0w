@@ -19,4 +19,6 @@ pub mod pilot;
 pub mod qr;
 pub mod scenes;
 pub mod spectrum;
+pub mod stream;
+pub mod sync;
 pub mod words;

@@ -170,6 +170,22 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
     }
     // where the phone is, and its own wifi for the phones that hold the tracker
     list.extend(crate::hotspot::controls());
+    // the deadstream sync: whose account it is, the sign-in code (typed in the
+    // web tracker, where there is a keyboard), and sign out
+    list.push(control(
+        "sync.status",
+        &crate::sync::status_line(),
+        Setting::Code {
+            side: 0,
+            dark: Vec::new(),
+        },
+    ));
+    list.push(control(
+        "sync.claim",
+        "SIGN IN CODE",
+        Setting::Text(String::new()),
+    ));
+    list.push(control("sync.signout", "SIGN OUT", Setting::Press));
     // the word the type cuts set: picked from the phrases kept, typed where
     // there is a keyboard (a browser), forgotten when it is not the default
     list.push(Control {

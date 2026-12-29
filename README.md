@@ -61,7 +61,7 @@ no sidecar processes.
   what is on air now — the scene, the cut, the cut text and the drawer's
   settings — and saves it under a name; looks are listed by their scene's
   picture, fired with one tap, renamed and deleted.
-- **the library contract** (one contract, two servers: the droid and, later,
+- **the library contract** (one contract, two servers: the droid and
   deadstream; the manager page speaks only this, and the base URL is one
   constant). All JSON. A piece is a scene (kind `scene`: a native WGSL or
   kernel scene; kind `preset`: a MilkDrop `.milk`) or a cut (kind `cut`: a
@@ -84,8 +84,24 @@ no sidecar processes.
     and `looks.json`); the logic that reads, writes and bounds them is in
     `crates/droid` (tested). `sh android/web.sh` builds the wasm with no npm
     and no rustup.
-- **no accounts**: like V1Z's own, this is a LAN controller by design, and
-  anyone on the wifi can drive it.
+- **the deadstream sync**: the library — scenes, cuts, presets' state and
+  looks — syncs with deadstream, the same account a phone uses. The droid has
+  no keyboard, so signing in is one step done in the web tracker: DEADSTREAM
+  shows a code, it is typed in the drawer's INPUT page (a `Setting::Text`,
+  shown only where there is a keyboard), and the droid claims a device named
+  `deadsh0w` (`POST /api/devices/claim`). The token is kept in the app's files
+  dir (`stream.json`), never logged and never served by any route; SIGN OUT
+  forgets it and deletes the device. The INPUT page says whose account it is,
+  and "offline" while the sync cannot reach the server. The sync is pure logic
+  in `crates/droid` (`droid::sync`, tested): two manifests in, a list of
+  actions out — pieces by kind+name and rev (the server's copy is the newer;
+  the loser's source is kept beside it with a `.conflict` suffix, never
+  dropped silently), state and looks by last-write-wins. It runs on a background thread, never on
+  the frame loop — on launch, when the server's inbox ticks, and after a
+  local change — and the show runs exactly as before with no network.
+- **no accounts** (the tracker itself): like V1Z's own, this is a LAN
+  controller by design, and anyone on the wifi can drive it. Only the library
+  sync signs in, and its token is the droid's alone.
 - **the cuts** are V1Z's own (70: gaskets, plates, polychora), JavaScript on a
   canvas. The phone's WebView runs V1Z's display page on a display nobody
   sees; each frame is laid over MilkDrop, so a cut is in everything the

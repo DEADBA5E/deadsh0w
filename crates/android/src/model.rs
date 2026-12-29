@@ -30,6 +30,16 @@ impl Builder {
         self.0.cuts()
     }
 
+    /// Replace the preset list (after a sync downloads a scene).
+    pub fn set_presets(&mut self, presets: Vec<String>) {
+        self.0.set_presets(presets);
+    }
+
+    /// Replace the cut list (after a sync downloads a cut).
+    pub fn set_cuts(&mut self, cuts: Vec<String>) {
+        self.0.set_cuts(cuts);
+    }
+
     pub fn focus(&mut self, player: u32) {
         self.0.focus(player);
     }

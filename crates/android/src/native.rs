@@ -38,6 +38,15 @@ impl Scenes {
         &self.names
     }
 
+    /// Add a scene by name (a downloaded one) so it joins the rotation without
+    /// a rescan.
+    pub fn add(&mut self, name: String) {
+        if !self.names.contains(&name) {
+            self.names.push(name);
+            self.names.sort();
+        }
+    }
+
     /// Whether there is a scene of this name: a kernel scene or a file.
     pub fn has(&self, name: &str) -> bool {
         scenes::kernel::find(name).is_some() || self.find(name).is_some()

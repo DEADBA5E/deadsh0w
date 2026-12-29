@@ -32,6 +32,7 @@ mod scenes;
 mod show;
 mod source;
 mod stream;
+mod sync;
 mod webcuts;
 mod words;
 
@@ -210,6 +211,12 @@ struct Stage {
     /// Follows the deck on air when the lane shows another; see `frame`.
     air: droid::air::Air,
     perf: perf::Perf,
+    /// The deadstream sync's command handle (sign in, sign out, tick).
+    sync: sync::Sync,
+    /// Events the sync thread sends the frame loop (pieces that appeared, ...).
+    sync_events: std::sync::mpsc::Receiver<sync::Event>,
+    /// The bundle root, for re-reading the cut names after a download.
+    root: std::path::PathBuf,
 }
 
 impl Stage {
@@ -268,6 +275,10 @@ impl Stage {
         // the manager's library: decisions and looks, kept in the app's own
         // files dir; hide and keep reach the show through a small channel.
         let (skip_tx, library_skips) = std::sync::mpsc::channel();
+        let sync_dir = app
+            .external_data_path()
+            .or_else(|| app.internal_data_path())
+            .unwrap_or_else(|| files.root.clone());
         if let Some(dir) = app
             .external_data_path()
             .or_else(|| app.internal_data_path())
@@ -283,6 +294,9 @@ impl Stage {
                 Some(skip_tx),
             )));
         }
+        // the deadstream sync: uploads and downloads, on its own thread, after
+        // the store is built so its first pass sees the phone's library
+        let (sync, sync_events) = sync::start(sync_dir, files.root.clone());
         // V1Z's cuts: the page the WebView runs draws them, the hub deals them.
         let web = webcuts::WebCuts::new();
         comp.add_layer(web.slot.clone());
@@ -326,6 +340,9 @@ impl Stage {
             stream,
             air: droid::air::Air::new(cues.clone()),
             perf: Default::default(),
+            sync,
+            sync_events,
+            root: files.root.clone(),
             tracker: Tracker::new(cues),
         })
     }
@@ -493,6 +510,14 @@ impl Host {
         // the manager hid or kept a piece: make it so now, not after a restart
         while let Ok((name, hidden)) = stage.library_skips.try_recv() {
             stage.show.set_skipped(&name, hidden);
+        }
+        // the sync downloaded a piece: join it to the lists without a restart
+        while let Ok(sync::Event::Piece { kind, name }) = stage.sync_events.try_recv() {
+            if kind == "scene" {
+                stage.show.add_scene(&name);
+            }
+            stage.model.set_presets(stage.show.presets());
+            stage.model.set_cuts(crate::cuts::web_names(&stage.root));
         }
         crate::mic::tend();
 
@@ -670,6 +695,8 @@ impl Host {
                 }
                 Intent::Thumbs(names) => stage.scenes.want(names),
                 Intent::Set(key, value) => match (key.as_str(), value) {
+                    ("sync.claim", tracker::Setting::Text(code)) => stage.sync.claim(code),
+                    ("sync.signout", _) => stage.sync.sign_out(),
                     ("v1z.next", _) => stage.fire(CueAction::PresetNext, false),
                     ("v1z.random", _) => stage.fire(CueAction::PresetRandom, false),
                     ("v1z.prev", _) => stage.show.act(hud::Action::PresetPrev),

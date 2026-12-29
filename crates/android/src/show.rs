@@ -760,6 +760,22 @@ impl Show {
         names
     }
 
+    /// A scene downloaded from the server joins the rotation, so NEXT and
+    /// RANDOM deal it and the SCENES page lists it without a restart.
+    pub fn add_scene(&mut self, name: &str) {
+        if !scene::is_native(name) || !self.native.has(name) {
+            return;
+        }
+        self.native.add(name.to_owned());
+        if !self
+            .order
+            .iter()
+            .any(|s| matches!(s, SceneId::Native(n) if n == name))
+        {
+            self.order.push(SceneId::Native(name.to_owned()));
+        }
+    }
+
     /// Whether the stage is blacked out: V1Z (MilkDrop and art) dark, the cut
     /// untouched.
     pub fn blackout(&self) -> bool {
