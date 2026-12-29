@@ -37,7 +37,7 @@ impl Builder {
     }
 
     /// A cut's or scene's picture has arrived: keep it for the tracker to
-    /// show. Every cut is kept; the scenes are bounded to [`tracker::SCENE_THUMBS`],
+    /// show. Every cut is kept; the scenes are bounded to `tracker::SCENE_THUMBS`,
     /// dropping the oldest, so an evicted scene is asked for again when wanted.
     pub fn thumb(&mut self, name: String, size: [usize; 2], rgba: Vec<u8>) {
         let cuts = self.model.cuts.clone();
