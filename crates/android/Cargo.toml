@@ -19,6 +19,7 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 anyhow = "1"
 base64 = "0.23"
 bytemuck = { version = "1", features = ["derive"] }
+droid = { path = "../droid" }
 egui = { version = "0.38", default-features = false, features = ["default_fonts", "bytemuck"] }
 axum = "0.8"
 dmx = { path = "../../target/v1z/crates/dmx" }

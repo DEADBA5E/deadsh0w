@@ -1,7 +1,5 @@
 /target/
 /ios/build/
 /build/
+/crates/*/target/
 crates/android/hudlayer/target/
-crates/tracker/target/
-crates/trackweb/target/
-crates/android/target/

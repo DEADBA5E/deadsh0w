@@ -1169,4 +1169,87 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn due_at_interpolates_between_reports() {
+        let mut t = tracker();
+        t.due(&model(2000, true));
+        // beat 5 is at 2060 ms: a first report starts the playhead at 2000
+        assert!(t.due_at(&model(2000, true), 0.0).is_empty());
+        // a tenth of a second later, the playhead has run to 2104 ms and the
+        // cue fires to the millisecond, before the deck reports again
+        assert_eq!(
+            t.due_at(&model(2000, true), 0.1),
+            vec![CueAction::PresetNext]
+        );
+        assert!(t.due_at(&model(2000, true), 0.2).is_empty(), "only once");
+    }
+
+    #[test]
+    fn reload_reads_the_store_again() {
+        let dir =
+            std::env::temp_dir().join(format!("tracker-reload-{}-{}", std::process::id(), line!()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut t = Tracker::new(Some(dir.clone()));
+        t.due(&model(0, true));
+        t.add_cue(5, CueAction::PresetNext).unwrap();
+        assert_eq!(t.cues().len(), 1);
+        // another tracker (the web tracker) writes a cue for the same track
+        let mut other = Tracker::new(Some(dir.clone()));
+        other.due(&model(0, true));
+        other.add_cue(17, CueAction::Blackout).unwrap();
+        // this tracker re-reads the store: both cues, sorted by beat
+        t.reload();
+        assert_eq!(t.cues().len(), 2);
+        assert_eq!(t.cues()[0].beat, 5);
+        assert_eq!(t.cues()[1].beat, 17);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_takes_another_trackers_sheet() {
+        let mut t = tracker();
+        let sheet = Sheet {
+            track: "t1".into(),
+            cues: vec![Cue {
+                id: 7,
+                beat: 3,
+                action: CueAction::Cut("x".into()),
+                cut: None,
+            }],
+            delay_ms: 42,
+        };
+        assert!(t.import(sheet));
+        assert_eq!(t.cues().len(), 1);
+        assert_eq!(t.cues()[0].beat, 3);
+        assert_eq!(t.delay_ms(), 42);
+        // a sheet for another track is not ours to hold
+        let other = Sheet {
+            track: "t2".into(),
+            cues: vec![],
+            delay_ms: 0,
+        };
+        assert!(!t.import(other));
+        assert_eq!(t.cues().len(), 1, "unchanged");
+        assert_eq!(t.delay_ms(), 42);
+    }
+
+    #[test]
+    fn stamp_agrees_and_changes_with_the_sheet() {
+        let mut t = tracker();
+        let before = t.stamp();
+        t.add_cue(3, CueAction::PresetNext).unwrap();
+        let after = t.stamp();
+        assert_ne!(before, after);
+        assert_eq!(t.stamp(), after, "the same sheet stamps the same");
+        // two trackers holding the same sheet agree
+        let mut other = Tracker::new(None);
+        other.due(&model(0, true));
+        assert!(other.import(t.export()));
+        assert_eq!(other.stamp(), t.stamp());
+        // the delay is part of the sheet
+        t.nudge_delay(5);
+        assert_ne!(t.stamp(), after);
+        assert_ne!(other.stamp(), t.stamp());
+    }
 }

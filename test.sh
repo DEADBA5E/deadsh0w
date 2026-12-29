@@ -29,6 +29,10 @@ for f in \
   crates/deadsh0w/assets/fonts/JetBrainsMono-Bold.ttf \
   crates/deadsh0w/assets/fonts/OFL-Orbitron.txt \
   crates/deadsh0w/assets/fonts/OFL-JetBrainsMono.txt \
+  crates/droid/Cargo.toml crates/droid/src/lib.rs crates/droid/src/mic.rs \
+  crates/droid/src/model.rs crates/droid/src/air.rs crates/droid/src/qr.rs \
+  crates/droid/src/scenes.rs crates/droid/src/lights.rs \
+  crates/tracker/Cargo.toml crates/whep/Cargo.toml crates/prodjlink/Cargo.toml \
   ios/DEADSHOWHand.xcodeproj/project.pbxproj \
   ios/DEADSHOWHand.xcodeproj/xcshareddata/xcschemes/DEADSHOWHand.xcscheme \
   ios/DEADSHOWHand/DEADSHOWHandApp.swift \
@@ -43,10 +47,17 @@ done
 
 # The whole gate runs in one toolchain shell, so nix (when used) is entered once.
 # `--offline` keeps every cargo step on the vendored sources, never the network.
+# `prodjlink` is a member of the workspace, so the three checks above cover it;
+# `tracker`, `whep` and `droid` are their own workspaces (own lockfiles, built
+# apart), so the same three checks run from each, where the vendored-sources
+# config still applies (their deps are in vendor/ too).
 gate='set -e
 cargo fmt --all --check
 cargo clippy --offline --all-targets --all-features -- -D warnings
 cargo test --offline
+for c in crates/tracker crates/whep crates/droid; do
+  (cd "$c" && cargo fmt --check && cargo clippy --offline --all-targets --all-features -- -D warnings && cargo test --offline)
+done
 '
 
 if command -v cargo >/dev/null 2>&1 \

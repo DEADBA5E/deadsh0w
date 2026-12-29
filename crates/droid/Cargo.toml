@@ -1,0 +1,15 @@
+[package]
+name = "droid"
+version = "0.1.0"
+edition = "2021"
+description = "DEADSH0W droid: the pure logic of the android app (model, mic, lights, QR, scenes, the air-cue rule), host-testable"
+license = "MIT"
+
+# Stands alone (its own lockfile), like tracker and whep: it takes crates from
+# the network, so it is run from outside the offline desktop workspace.
+[workspace]
+
+[dependencies]
+prodjlink = { path = "../prodjlink" }
+qrcode = { version = "0.14", default-features = false }
+tracker = { path = "../tracker" }

@@ -185,8 +185,7 @@ struct Stage {
     stream: Option<stream::Stream>,
     tracker: Tracker,
     /// Follows the deck on air when the lane shows another; see `frame`.
-    air: Tracker,
-    air_in_lane: bool,
+    air: droid::air::Air,
     perf: perf::Perf,
 }
 
@@ -276,8 +275,7 @@ impl Stage {
             remote: show.remote().publisher(),
             show,
             stream,
-            air: Tracker::new(cues.clone()),
-            air_in_lane: true,
+            air: droid::air::Air::new(cues.clone()),
             perf: Default::default(),
             tracker: Tracker::new(cues),
         })
@@ -480,29 +478,9 @@ impl Host {
         // lane's tracker fires them; when the lane shows another deck (cues
         // being laid for what comes next) a second tracker follows the air.
         let now = self.start.elapsed().as_secs_f64();
-        let lane = stage.tracker.due_at(&model, now);
-        let aired = match stage.model.on_air() {
-            Some(air) if air.track != model.track => {
-                if stage.air_in_lane {
-                    stage.air.reload();
-                    stage.air_in_lane = false;
-                }
-                let due = stage.air.due_at(air, now);
-                // the microphone's tape leads only while no deck plays
-                if model.live && !air.playing {
-                    lane
-                } else {
-                    due
-                }
-            }
-            Some(air) => {
-                // kept in step, so it takes over without a backlog
-                let _ = stage.air.due_at(air, now);
-                stage.air_in_lane = true;
-                lane
-            }
-            None => lane,
-        };
+        let aired = stage
+            .air
+            .fire(&mut stage.tracker, &model, stage.model.on_air(), now);
         for action in aired {
             stage.fire(action);
         }

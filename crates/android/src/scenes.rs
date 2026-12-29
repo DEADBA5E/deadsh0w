@@ -39,10 +39,7 @@ pub fn jpeg(name: &str) -> Option<Vec<u8>> {
 
 /// Read the scene's picture, the droid's own first, then the pushed one.
 fn read(name: &str) -> Option<Vec<u8>> {
-    let plain = name
-        .split('/')
-        .all(|s| !s.is_empty() && s != "." && s != "..");
-    if !plain {
+    if !droid::scenes::safe_name(name) {
         return None;
     }
     let load = |dir: &PathBuf| std::fs::read(dir.join(format!("{name}.jpg"))).ok();

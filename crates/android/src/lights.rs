@@ -297,21 +297,24 @@ pub fn strobe(on: bool) {
 
 /// What the lights move to: the lead deck, else the microphone's tape.
 fn music(hub: &Hub, now: Instant) -> Option<dmx::Music> {
-    if let Some(l) = hub.lead() {
-        return Some(dmx::Music {
-            beats: l.beats(now),
-            bpm: l.bpm as f32,
-            low: l.levels(now)[0],
-            playing: l.playing,
-        });
-    }
-    let live = Some(crate::mic::live()).filter(|l| l.on)?;
-    let period = 60_000.0 / f64::from(live.bpm);
-    Some(dmx::Music {
-        beats: (f64::from(live.position_ms) - live.anchor) / period,
-        bpm: live.bpm,
-        low: crate::mic::low(),
-        playing: true,
+    let lead = hub.lead().map(|l| droid::lights::Music {
+        beats: l.beats(now),
+        bpm: l.bpm as f32,
+        low: l.levels(now)[0],
+        playing: l.playing,
+    });
+    let mic = crate::mic::live().filter(|l| l.on).map(|live| {
+        droid::lights::mic_music(
+            droid::mic::beats(live.bpm, live.anchor, f64::from(live.position_ms)),
+            live.bpm,
+            crate::mic::low(),
+        )
+    });
+    droid::lights::music(lead, mic).map(|m| dmx::Music {
+        beats: m.beats,
+        bpm: m.bpm,
+        low: m.low,
+        playing: m.playing,
     })
 }
 

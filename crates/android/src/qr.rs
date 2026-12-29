@@ -71,25 +71,5 @@ impl Qr {
 
 /// A clear frame with the code, black on white, at its bottom right.
 fn picture(url: &str, frame: (u32, u32)) -> Option<Vec<u8>> {
-    let code = qrcode::QrCode::new(url.as_bytes()).ok()?;
-    let n = code.width() as u32;
-    let colors = code.to_colors();
-    // whole pixels a module, with a quiet zone of four modules
-    let scale = (SIDE / (n + 8)).max(1);
-    let side = (n + 8) * scale;
-    if frame.0 <= INSET + side || frame.1 <= INSET + side {
-        return None;
-    }
-    let (x0, y0) = (frame.0 - INSET - side, frame.1 - INSET - side);
-    let mut out = vec![0u8; (frame.0 * frame.1 * 4) as usize];
-    for y in 0..side {
-        for x in 0..side {
-            let (mx, my) = ((x / scale).wrapping_sub(4), (y / scale).wrapping_sub(4));
-            let dark = mx < n && my < n && colors[(my * n + mx) as usize] == qrcode::Color::Dark;
-            let at = (((y0 + y) * frame.0 + x0 + x) * 4) as usize;
-            let v = if dark { 0 } else { 255 };
-            out[at..at + 4].copy_from_slice(&[v, v, v, 255]);
-        }
-    }
-    Some(out)
+    droid::qr::picture(url, frame)
 }
