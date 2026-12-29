@@ -14,6 +14,7 @@ mod lights;
 mod link;
 mod mic;
 mod model;
+mod native;
 mod output;
 mod paint;
 mod qr;

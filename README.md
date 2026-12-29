@@ -91,6 +91,12 @@ the activity, no sidecar processes.
   show itself pauses until the app is in front again).
 - **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
   whole Cream of the Crop library to the droid.
+- **native scenes**: `android/scenes/` holds WGSL fragment shaders, one file a
+  scene, bundled under a top `native/` folder so NEXT, RANDOM, cues and the
+  SCENES page treat them like presets. The first is `native/mandelbrot`, an
+  endless zoom colored by the palette's accents; a scene draws a full-frame
+  pass into the same target MilkDrop blits to (under the art), and one that
+  won't compile is logged and skipped.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever
   sent that controls a deck).
 

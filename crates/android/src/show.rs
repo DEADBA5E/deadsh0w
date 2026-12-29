@@ -1,8 +1,11 @@
 //! The renderer's show: V1Z's MilkDrop stage, its preset rotation and pacing,
-//! ported from V1Z's Android app (MIT) and driven by the hub's actions.
+//! ported from V1Z's Android app (MIT) and driven by the hub's actions. The
+//! native WGSL scenes (`native/`) join the same rotation: loading one switches
+//! the stage from MilkDrop to a full-frame shader pass and back.
 
 use crate::bundle::Files;
 use crate::link::Link;
+use crate::native;
 use hud::{Action, Hub, Level, Meter, Pace, Rotation, Sound};
 use milkdrop::presets::Library;
 use milkdrop::{Config, Milkdrop};
@@ -20,12 +23,49 @@ const REDUCED: f32 = 2.0 / 3.0;
 const SKIP: [&str; 5] = ["strobe", "empty", "broken", "transition", "slow"];
 const SWITCH_SECONDS: f32 = 30.0;
 
+/// One thing the rotation can play: a MilkDrop preset, or a native WGSL scene.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SceneId {
+    Milkdrop(PathBuf),
+    Native(String),
+}
+
+impl SceneId {
+    fn name(&self, library: &Library) -> String {
+        match self {
+            SceneId::Milkdrop(path) => library.name(path),
+            SceneId::Native(name) => name.clone(),
+        }
+    }
+}
+
+/// The three accent colors a native scene colors itself with: the palette's
+/// three accent stops, skipping the base. The hub publishes the palette, not
+/// the accents; the three accent stops are what its UI shows as the swatch.
+fn accents(state: &hud::State) -> [[f32; 3]; 3] {
+    let (_, stops) = render::art::PALETTES
+        .iter()
+        .find(|(name, _)| *name == state.art_palette.as_str())
+        .unwrap_or(&render::art::PALETTES[0]);
+    let rgb = |hex: u32| {
+        [
+            ((hex >> 16) & 0xff) as f32 / 255.0,
+            ((hex >> 8) & 0xff) as f32 / 255.0,
+            (hex & 0xff) as f32 / 255.0,
+        ]
+    };
+    [rgb(stops[1]), rgb(stops[2]), rgb(stops[3])]
+}
+
 struct Stage {
     hub: Arc<Hub>,
     md: Milkdrop,
     synth: hud::Synth,
     audio: &'static str,
     warp: Vec<[f32; 2]>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    native: Option<native::Scene>,
 }
 
 impl Scene for Stage {
@@ -48,7 +88,26 @@ impl Scene for Stage {
                 m,
             );
         }
-        self.md.blit(&gpu.device, enc, target, info.format);
+        if let Some(scene) = &mut self.native {
+            let state = self.hub.state();
+            let now = Instant::now();
+            let beat = self
+                .hub
+                .lead()
+                .map_or(info.time as f32 * 2.0, |lead| lead.beats(now) as f32);
+            scene.render(
+                &self.device,
+                &self.queue,
+                enc,
+                target,
+                info,
+                beat,
+                self.md.levels(),
+                accents(&state),
+            );
+        } else {
+            self.md.blit(&gpu.device, enc, target, info.format);
+        }
     }
 
     fn warp(&mut self) -> Option<(&[[f32; 2]], u32, u32)> {
@@ -80,6 +139,13 @@ impl Stage {
         self.hub.publish_audio(&window.0, &window.1);
         Some(window)
     }
+
+    /// Load a native scene, compiling its WGSL. The caller logs any error.
+    fn load_native(&mut self, name: &str, source: &str) -> anyhow::Result<()> {
+        let scene = native::Scene::compile(&self.device, name, source, render::SCENE_FORMAT)?;
+        self.native = Some(scene);
+        Ok(())
+    }
 }
 
 fn tags(files: &Files) -> anyhow::Result<HashMap<String, Vec<String>>> {
@@ -91,27 +157,30 @@ fn tags(files: &Files) -> anyhow::Result<HashMap<String, Vec<String>>> {
     Ok(survey.presets)
 }
 
+/// The MilkDrop library, and the presets to keep out of the rotation: those
+/// tagged with a [`SKIP`] word. (The droid's own `skipped.txt` is applied in
+/// `Show::new`, where the native scenes are too.)
 fn library(
     files: &Files,
     tags: &HashMap<String, Vec<String>>,
     seed: u64,
-) -> anyhow::Result<Library> {
-    let mut library = Library::scan(&files.presets, seed);
+) -> anyhow::Result<(Library, HashSet<PathBuf>)> {
+    let library = Library::scan(&files.presets, seed);
     anyhow::ensure!(
         !library.presets.is_empty(),
         "no presets in {}",
         files.presets.display()
     );
-    library.tag(tags, &SKIP.map(String::from));
-    for name in std::fs::read_to_string(&files.skipped)
-        .unwrap_or_default()
-        .lines()
-    {
-        if let Some(path) = library.find(name).map(Path::to_path_buf) {
-            library.avoid(&path);
-        }
-    }
-    Ok(library)
+    let avoided: HashSet<PathBuf> = library
+        .presets
+        .iter()
+        .filter(|p| {
+            tags.get(&library.name(p.as_path()))
+                .is_some_and(|t| t.iter().any(|t| SKIP.contains(&t.as_str())))
+        })
+        .cloned()
+        .collect();
+    Ok((library, avoided))
 }
 
 pub struct Show {
@@ -120,19 +189,27 @@ pub struct Show {
     drawn: Option<Instant>,
     followed: Option<PathBuf>,
     heavy: HashSet<PathBuf>,
-    history: Vec<PathBuf>,
+    history: Vec<SceneId>,
     library: Library,
     link: Link,
     loaded: Instant,
     meter: Meter,
-    meters: [f32; 3],
-    pace: Pace,
+    native: native::Scenes,
     output: (u32, u32),
     palette: String,
     plug: crate::lights::Plug,
     rotation: Rotation,
+    scene: (u32, u32),
     skipped: PathBuf,
     stage: Stage,
+    /// The rotation's order: every scene, shuffled.
+    order: Vec<SceneId>,
+    cursor: usize,
+    rng: u64,
+    /// MilkDrop presets removed from the rotation (slow, frozen, skipped).
+    avoided: HashSet<PathBuf>,
+    /// Native scenes removed from the rotation (a shader that won't compile).
+    avoided_native: HashSet<String>,
 }
 
 impl Show {
@@ -141,7 +218,19 @@ impl Show {
         let (width, height) = comp.scene_size();
         let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
         let tags = tags(files)?;
-        let library = library(files, &tags, seed)?;
+        let (library, mut avoided) = library(files, &tags, seed)?;
+        let native = native::Scenes::scan(&files.root);
+        let mut avoided_native: HashSet<String> = HashSet::new();
+        for name in std::fs::read_to_string(&files.skipped)
+            .unwrap_or_default()
+            .lines()
+        {
+            if let Some(path) = library.find(name).map(Path::to_path_buf) {
+                avoided.insert(path);
+            } else if scene::is_native(name) && native.find(name).is_some() {
+                avoided_native.insert(name.to_owned());
+            }
+        }
         let hidden = tags
             .into_iter()
             .filter(|(_, t)| t.iter().any(|t| SKIP.contains(&t.as_str())))
@@ -163,18 +252,33 @@ impl Show {
         let mut md = Milkdrop::new(&gpu.device, &gpu.queue, &cfg)?;
         let log = hub.clone();
         md.set_log(move |m| log.log("milkdrop", Level::Warn, m));
+        let mut order: Vec<SceneId> = library
+            .presets
+            .iter()
+            .filter(|p| !avoided.contains(*p))
+            .map(|p| SceneId::Milkdrop(p.clone()))
+            .chain(native.names().iter().map(|n| SceneId::Native(n.clone())))
+            .collect();
+        let mut rng = seed | 1;
+        for i in (1..order.len()).rev() {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            let j = (rng % (i as u64 + 1)) as usize;
+            order.swap(i, j);
+        }
+        let total = library.presets.len() + native.names().len();
         hub.log(
             "deadsh0w",
             Level::Info,
             format!(
-                "{} presets, skipping {}",
-                library.presets.len(),
-                library.avoided()
+                "{} scenes, skipping {}",
+                total,
+                avoided.len() + avoided_native.len()
             ),
         );
-        let presets = library.presets.len() as u32;
         hub.update(|s| {
-            s.presets = presets;
+            s.presets = total as u32;
             s.auto_switch = true;
             s.switch_seconds = SWITCH_SECONDS;
         });
@@ -189,15 +293,12 @@ impl Show {
             link,
             loaded: Instant::now(),
             meter: Meter::default(),
-            meters: [0.0; 3],
-            pace: Pace::new(
-                Duration::from_secs_f64(comp.period_ms() / 1000.0),
-                Instant::now(),
-            ),
+            native,
             output: comp.size(),
             palette: String::new(),
             plug: Default::default(),
             rotation: Rotation::new(SWITCH_SECONDS, Instant::now()),
+            scene: (width, height),
             skipped: files.skipped.clone(),
             stage: Stage {
                 hub,
@@ -205,7 +306,15 @@ impl Show {
                 synth: Default::default(),
                 audio: "",
                 warp: vec![],
+                device: gpu.device.clone(),
+                queue: gpu.queue.clone(),
+                native: None,
             },
+            order,
+            cursor: 0,
+            rng,
+            avoided,
+            avoided_native,
         };
         show.advance(false, 0.0);
         Ok(show)
@@ -215,12 +324,7 @@ impl Show {
         &self.link.hub
     }
 
-    /// The bass, mid and treb levels the HUD's meters draw.
-    pub fn meters(&self) -> [f32; 3] {
-        self.meters
-    }
-
-    fn load(&mut self, path: &Path, blend: f32) -> bool {
+    fn load_milkdrop(&mut self, path: &Path, blend: f32) -> bool {
         let start = Instant::now();
         self.rotation.switched(start);
         let name = self.library.name(path);
@@ -243,17 +347,60 @@ impl Show {
                 self.hub()
                     .log("milkdrop", Level::Warn, format!("skipping {name}: {e:#}"));
                 if self.gave_up() {
-                    self.avoid_slow_compile(path);
+                    self.hub().log(
+                        "deadsh0w",
+                        Level::Warn,
+                        format!("takes too long to compile, won't play again: {name}"),
+                    );
+                    self.avoid(&SceneId::Milkdrop(path.to_path_buf()));
                 }
                 false
             }
         }
     }
 
-    fn play(&mut self, path: PathBuf, blend: f32) -> bool {
-        let loaded = self.load(&path, blend);
+    fn load_native(&mut self, name: &str) -> bool {
+        let start = Instant::now();
+        let source = match self.native.source(name) {
+            Ok(source) => source,
+            Err(e) => {
+                self.hub().log("scene", Level::Error, format!("{name}: {e:#}"));
+                return false;
+            }
+        };
+        self.rotation.switched(start);
+        self.pace.restart(Instant::now());
+        match self.stage.load_native(name, &source) {
+            Ok(()) => {
+                self.loaded = Instant::now();
+                let (w, h) = self.scene;
+                self.hub().update(|s| {
+                    s.preset = name.to_owned();
+                    s.output = format!("{}x{} · scene {}x{}", self.output.0, self.output.1, w, h);
+                });
+                self.hub().log(
+                    "scene",
+                    Level::Info,
+                    format!("{name} ({:.0} ms)", start.elapsed().as_secs_f32() * 1000.0),
+                );
+                true
+            }
+            Err(e) => {
+                self.hub()
+                    .log("scene", Level::Error, format!("skipping {name}: {e:#}"));
+                self.avoided_native.insert(name.to_owned());
+                false
+            }
+        }
+    }
+
+    fn play(&mut self, scene: SceneId, blend: f32) -> bool {
+        let loaded = match &scene {
+            SceneId::Milkdrop(path) => self.load_milkdrop(path, blend),
+            SceneId::Native(name) => self.load_native(name),
+        };
         if loaded {
-            self.history.push(path);
+            self.history.push(scene);
             if self.history.len() > HISTORY {
                 self.history.remove(0);
             }
@@ -261,17 +408,80 @@ impl Show {
         loaded
     }
 
+    fn playable(&self, scene: &SceneId) -> bool {
+        match scene {
+            SceneId::Milkdrop(path) => {
+                let all_avoided = self.avoided.len() == self.library.presets.len();
+                (all_avoided && self.native.names().is_empty()) || !self.avoided.contains(path)
+            }
+            SceneId::Native(name) => !self.avoided_native.contains(name),
+        }
+    }
+
+    fn shuffle(&mut self) {
+        let order = &mut self.order;
+        for i in (1..order.len()).rev() {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 7;
+            self.rng ^= self.rng << 17;
+            let j = (self.rng % (i as u64 + 1)) as usize;
+            order.swap(i, j);
+        }
+        self.cursor = 0;
+    }
+
+    fn next_scene(&mut self) -> Option<SceneId> {
+        if self.order.is_empty() {
+            return None;
+        }
+        let len = self.order.len();
+        for _ in 0..len {
+            if self.cursor >= len {
+                self.shuffle();
+            }
+            let scene = self.order[self.cursor].clone();
+            self.cursor += 1;
+            if self.playable(&scene) {
+                return Some(scene);
+            }
+        }
+        // everything is avoided: play the next in the order anyway
+        if self.cursor >= len {
+            self.shuffle();
+        }
+        let scene = self.order[self.cursor].clone();
+        self.cursor += 1;
+        Some(scene)
+    }
+
+    fn random_scene(&mut self) -> Option<SceneId> {
+        if self.order.is_empty() {
+            return None;
+        }
+        let len = self.order.len();
+        for _ in 0..len {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 7;
+            self.rng ^= self.rng << 17;
+            let i = (self.rng % len as u64) as usize;
+            let scene = self.order[i].clone();
+            if self.playable(&scene) {
+                return Some(scene);
+            }
+        }
+        Some(self.order[0].clone())
+    }
+
     fn advance(&mut self, random: bool, blend: f32) {
-        for _ in 0..8 {
-            let Some(path) = (if random {
-                self.library.random()
+        for _ in 0..16 {
+            let Some(scene) = (if random {
+                self.random_scene()
             } else {
-                self.library.next()
-            })
-            .map(Path::to_path_buf) else {
+                self.next_scene()
+            }) else {
                 return;
             };
-            if self.play(path, blend) {
+            if self.play(scene, blend) {
                 return;
             }
         }
@@ -284,8 +494,11 @@ impl Show {
     pub fn back(&mut self) {
         if self.history.len() > 1 {
             self.history.pop();
-            let path = self.history[self.history.len() - 1].clone();
-            self.load(&path, BLEND);
+            let scene = self.history[self.history.len() - 1].clone();
+            match &scene {
+                SceneId::Milkdrop(path) => self.load_milkdrop(path, BLEND),
+                SceneId::Native(name) => self.load_native(name),
+            }
         }
     }
 
@@ -301,36 +514,60 @@ impl Show {
     }
 
     fn too_slow(&mut self) {
-        let Some(path) = self.history.last().cloned() else {
+        let Some(scene) = self.history.last().cloned() else {
             return;
         };
-        let name = self.library.name(&path);
-        if self.heavy.insert(path.clone()) {
-            self.hub().log(
-                "deadsh0w",
-                Level::Info,
-                format!("drawing at a lower resolution: {name}"),
-            );
-            self.set_reduced(true);
-            self.pace.restart(Instant::now());
-            return;
+        match &scene {
+            SceneId::Native(name) => {
+                if self.avoided_native.insert(name.clone()) {
+                    self.hub().log(
+                        "deadsh0w",
+                        Level::Info,
+                        format!("too slow here, won't play again: {name}"),
+                    );
+                }
+                if self.rotation.auto {
+                    self.history.pop();
+                    self.next();
+                }
+            }
+            SceneId::Milkdrop(path) => {
+                let name = self.library.name(path);
+                if self.heavy.insert(path.clone()) {
+                    self.hub().log(
+                        "deadsh0w",
+                        Level::Info,
+                        format!("drawing at a lower resolution: {name}"),
+                    );
+                    self.set_reduced(true);
+                    self.pace.restart(Instant::now());
+                    return;
+                }
+                if !self.rotation.auto {
+                    return;
+                }
+                self.history.pop();
+                self.hub().log(
+                    "deadsh0w",
+                    Level::Info,
+                    format!("too slow here, won't play again: {name}"),
+                );
+                self.avoid(&SceneId::Milkdrop(path.clone()));
+                self.next();
+            }
         }
-        if !self.rotation.auto {
-            return;
-        }
-        self.history.pop();
-        self.hub().log(
-            "deadsh0w",
-            Level::Info,
-            format!("too slow here, won't play again: {name}"),
-        );
-        self.avoid(&path);
-        self.next();
     }
 
-    fn avoid(&mut self, path: &Path) {
-        let name = self.library.name(path);
-        self.library.avoid(path);
+    fn avoid(&mut self, scene: &SceneId) {
+        let name = scene.name(&self.library);
+        match scene {
+            SceneId::Milkdrop(path) => {
+                self.avoided.insert(path.clone());
+            }
+            SceneId::Native(n) => {
+                self.avoided_native.insert(n.clone());
+            }
+        }
         let saved = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -350,18 +587,6 @@ impl Show {
         std::mem::replace(&mut self.abandoned, abandoned) != abandoned
     }
 
-    fn avoid_slow_compile(&mut self, path: &Path) {
-        self.hub().log(
-            "deadsh0w",
-            Level::Warn,
-            format!(
-                "takes too long to compile, won't play again: {}",
-                self.library.name(path)
-            ),
-        );
-        self.avoid(path);
-    }
-
     fn froze(&mut self) {
         let now = Instant::now();
         if self.stage.md.loading() {
@@ -369,9 +594,9 @@ impl Show {
             self.pace.restart(now);
         }
         if self.gave_up()
-            && let Some(path) = self.history.pop()
+            && let Some(scene) = self.history.pop()
         {
-            self.avoid_slow_compile(&path);
+            self.avoid(&scene);
             self.next();
         }
         let Some(stall) = self
@@ -381,7 +606,7 @@ impl Show {
         else {
             return;
         };
-        let Some(path) = self.history.last().cloned() else {
+        let Some(scene) = self.history.last().cloned() else {
             return;
         };
         self.hub().log(
@@ -390,10 +615,10 @@ impl Show {
             format!(
                 "froze for {:.1} s, won't play again: {}",
                 stall.as_secs_f32(),
-                self.library.name(&path)
+                scene.name(&self.library)
             ),
         );
-        self.avoid(&path);
+        self.avoid(&scene);
     }
 
     fn set_auto(&mut self, on: bool) {
@@ -416,13 +641,16 @@ impl Show {
         self.link.decks.as_ref()
     }
 
-    /// Every preset the rotation can play, by name.
+    /// Every scene the rotation can play, by name.
     pub fn presets(&self) -> Vec<String> {
-        self.library
+        let mut names: Vec<String> = self
+            .library
             .presets
             .iter()
             .map(|p| self.library.name(p))
-            .collect()
+            .collect();
+        names.extend(self.native.names().iter().cloned());
+        names
     }
 
     /// Whether the stage is blacked out: V1Z (MilkDrop and art) dark, the cut
@@ -444,18 +672,20 @@ impl Show {
             Action::PresetPrev => self.back(),
             Action::PresetRandom => self.advance(true, BLEND),
             Action::PresetAuto(on) => self.set_auto(on),
-            Action::PresetLoad(name) => match self
-                .library
-                .find(name.trim_end_matches(".milk"))
-                .map(Path::to_path_buf)
-            {
-                Some(path) => _ = self.play(path, BLEND),
-                None => self.hub().log(
-                    "milkdrop",
-                    Level::Warn,
-                    format!("no preset named {name:?} in the library"),
-                ),
-            },
+            Action::PresetLoad(name) => {
+                let name = name.trim_end_matches(".milk").trim_end_matches(".wgsl");
+                if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
+                    self.play(SceneId::Milkdrop(path), BLEND);
+                } else if scene::is_native(name) && self.native.find(name).is_some() {
+                    self.play(SceneId::Native(name.to_owned()), BLEND);
+                } else {
+                    self.hub().log(
+                        "milkdrop",
+                        Level::Warn,
+                        format!("no preset named {name:?} in the library"),
+                    );
+                }
+            }
             other => self.hub().log(
                 "deadsh0w",
                 Level::Warn,
@@ -514,7 +744,6 @@ impl Show {
         let (wave, spectrum) = self.stage.md.sound();
         let sound = Sound::new(&wave, &spectrum, self.stage.md.levels());
         comp.set_bass(sound.levels[0]);
-        self.meters = sound.levels;
         let telemetry = self.meter.sample(&stats, sound);
         self.hub().publish(telemetry);
         self.froze();

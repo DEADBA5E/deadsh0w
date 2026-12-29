@@ -8,4 +8,6 @@ members = [
   "crates/prodjlink",
   "crates/reading",
   "crates/mix",
+  "crates/scene",
+  "crates/scene-render",
 ]

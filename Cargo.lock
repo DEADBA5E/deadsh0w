@@ -2000,6 +2000,23 @@ version = "1.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
+name = "scene"
+version = "0.1.0"
+dependencies = [
+ "naga",
+]
+
+[[package]]
+name = "scene-render"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "pollster",
+ "scene",
+ "wgpu",
+]
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
