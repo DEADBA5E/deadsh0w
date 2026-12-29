@@ -43,6 +43,8 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
             ..control("cut", "CUT", Setting::Pick(s.cut.clone()))
         },
         control("art", "ART", Setting::On(s.art)),
+        control("lights", "LIGHTS", Setting::On(s.lights_on)),
+        control("lights.strobe", "STROBE", Setting::On(s.lights_strobe)),
         control(
             "cut.tint",
             "CUT COLOR",
@@ -55,6 +57,7 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
         control("viz.opacity", "V1Z", Setting::Level(s.viz_opacity)),
         control("art.opacity", "ART", Setting::Level(s.art_opacity)),
         control("cut.opacity", "CUT", Setting::Level(s.cut_opacity)),
+        control("lights.level", "LIGHTS", Setting::Level(s.lights_level)),
         control("art.warp", "WARP", Setting::Level(s.art_warp)),
         control("art.grade", "GRADE", Setting::Level(s.art_grade)),
         Control {
@@ -79,6 +82,9 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
     let hub = show.hub();
     match (key, value) {
         ("art", Setting::On(on)) => hub.update(|s| s.art = on),
+        ("lights", Setting::On(on)) => hub.update(|s| s.lights_on = on),
+        ("lights.strobe", Setting::On(on)) => hub.update(|s| s.lights_strobe = on),
+        ("lights.level", Setting::Level(v)) => hub.update(|s| s.lights_level = v),
         ("cut.tint", Setting::On(on)) => {
             crate::webcuts::TINT.store(on, std::sync::atomic::Ordering::Relaxed);
         }

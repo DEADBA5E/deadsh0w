@@ -58,6 +58,9 @@ the activity, no sidecar processes.
 - **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
   `target/v1z` by the build; its controller is built by `android/hud.sh` with
   esbuild alone (no npm) and is still at `http://DROID:8790/play`.
+- **lights**: an Open DMX USB adapter (FTDI FT232R) on a USB hub beside the
+  display is V1Z's `dmx` rig: lit from the show's palette and beat, with
+  LIGHTS, STROBE and a level in the MIX drawer. Android asks once to allow it.
 - **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
   whole Cream of the Crop library to the droid.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever

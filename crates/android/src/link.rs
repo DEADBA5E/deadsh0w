@@ -40,6 +40,8 @@ impl Link {
             art_grade: 0.72,
             art_follow: true,
             hud_opacity: 1.0,
+            lights_on: true,
+            lights_level: 1.0,
             qr: Some(true),
             palettes: render::art::PALETTES
                 .iter()

@@ -36,6 +36,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
     private WifiManager.WifiLock wifi;
     private DisplayManager displays;
     private Output output;
+    private Dmx dmx;
 
     // The native activity loads this library itself, where JNI can't see it.
     static {
@@ -176,6 +177,20 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
         wifi.acquire();
         displays = getSystemService(DisplayManager.class);
         super.onCreate(state);
+        dmx = new Dmx(this);
+        dmx.ask();
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        dmx.open();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        dmx.open();
     }
 
     @Override
@@ -196,6 +211,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
 
     @Override
     protected void onDestroy() {
+        dmx.close();
         wifi.release();
         multicast.release();
         super.onDestroy();

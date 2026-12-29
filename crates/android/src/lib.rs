@@ -9,6 +9,7 @@ mod bundle;
 mod controls;
 mod cuts;
 mod input;
+mod lights;
 mod link;
 mod model;
 mod output;

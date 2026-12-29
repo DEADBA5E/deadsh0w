@@ -98,6 +98,7 @@ pub struct Show {
     pace: Pace,
     output: (u32, u32),
     palette: String,
+    plug: crate::lights::Plug,
     rotation: Rotation,
     skipped: PathBuf,
     stage: Stage,
@@ -162,6 +163,7 @@ impl Show {
             ),
             output: comp.size(),
             palette: String::new(),
+            plug: Default::default(),
             rotation: Rotation::new(SWITCH_SECONDS, Instant::now()),
             skipped: files.skipped.clone(),
             stage: Stage {
@@ -390,6 +392,7 @@ impl Show {
 
     pub fn act(&mut self, action: Action) {
         match action {
+            Action::LightsAccess => crate::lights::ask(),
             Action::PresetNext => self.next(),
             Action::PresetPrev => self.back(),
             Action::PresetRandom => self.advance(true, BLEND),
@@ -451,6 +454,7 @@ impl Show {
     }
 
     pub fn frame(&mut self, comp: &mut Compositor) -> anyhow::Result<()> {
+        self.plug.check(&self.link.hub);
         while let Ok(action) = self.link.actions.try_recv() {
             self.act(action);
         }

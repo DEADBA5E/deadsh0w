@@ -20,6 +20,7 @@ base64 = "0.23"
 bytemuck = { version = "1", features = ["derive"] }
 egui = { version = "0.38", default-features = false, features = ["default_fonts", "bytemuck"] }
 axum = "0.8"
+dmx = { path = "../../target/v1z/crates/dmx" }
 hud = { path = "../../target/v1z/crates/hud" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 jni-sys = "0.3"
