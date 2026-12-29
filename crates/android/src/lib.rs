@@ -274,7 +274,11 @@ impl Stage {
         use hud::Action;
         self.show.hub().log("cue", hud::Level::Info, action.label());
         // ! Blackout is V1Z's: it leaves the cut on air, and only a V1Z cue lifts it.
-        if self.show.blackout() && action != CueAction::Blackout && !action.is_cut() {
+        if self.show.blackout()
+            && action != CueAction::Blackout
+            && !action.is_cut()
+            && !action.is_lights()
+        {
             self.show.set_blackout(false);
         }
         match action {
@@ -289,6 +293,13 @@ impl Stage {
                 let on = !self.show.blackout();
                 self.show.set_blackout(on);
             }
+            CueAction::NextLook => lights::next_look(hud::CUE_BLEND),
+            CueAction::Look(look) => lights::set_look(look, hud::CUE_BLEND),
+            CueAction::StrobeOn => lights::strobe(true),
+            CueAction::StrobeOff => lights::strobe(false),
+            CueAction::LightsOff => lights::off(),
+            CueAction::LightsOn => lights::on(),
+            CueAction::Follow => lights::follow(),
         }
     }
 }

@@ -3,7 +3,9 @@
 //! to run the context; touch targets are at least 48 pt.
 
 use crate::logic::{self, Grid};
-use crate::{preset_name, Control, Cue, CueAction, Deck, Intent, Model, Scope, Setting, Tracker};
+use crate::{
+    look_name, preset_name, Control, Cue, CueAction, Deck, Intent, Model, Scope, Setting, Tracker,
+};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Id, Mesh, Order, Painter, Pos2, Rect, Sense, Shape,
     Stroke, StrokeKind, TextureId, Ui, UiBuilder, Vec2,
@@ -21,6 +23,7 @@ const ORANGE: Color32 = Color32::from_rgb(0xcb, 0x4b, 0x16);
 const RED: Color32 = Color32::from_rgb(0xff, 0x45, 0x3a);
 const GREEN: Color32 = Color32::from_rgb(0x30, 0xd1, 0x58);
 const STEEL: Color32 = Color32::from_rgb(0x8a, 0x96, 0xa6);
+const MAGENTA: Color32 = Color32::from_rgb(0xff, 0x5c, 0x9e);
 
 /// Minimum touch target, in points (dp).
 const TOUCH: f32 = 48.0;
@@ -473,13 +476,17 @@ fn body_ui(
         t.zoom = Some(mpp);
     }
 
-    // three timelines across: the waveform, V1Z's cues, the cuts' cues
+    // four timelines across: the waveform, V1Z's cues, the cuts' cues, and
+    // the lights' cues beside them
     let cross = ax.cross();
-    let split = (cross * 0.46).round();
-    let mid = ((split + cross) / 2.0).round();
+    let split = (cross * 0.40).round();
     let (wc0, wc1) = (0.0, split - 1.0);
     let (cc0, cc1) = (split + 1.0, cross);
-    let (vc, kc) = ((cc0, mid - 1.0), (mid + 1.0, cc1));
+    // the three cue lanes share what the waveform leaves
+    let lane_w = ((cc1 - cc0) - 2.0) / 3.0;
+    let vc = (cc0, cc0 + lane_w - 1.0);
+    let kc = (cc0 + lane_w + 1.0, cc0 + 2.0 * lane_w);
+    let lc = (cc0 + 2.0 * lane_w + 2.0, cc1);
     let wave_rect = ax.span((0.0, len), (wc0, wc1));
     let cue_rect = ax.span((0.0, len), (cc0, cc1));
 
@@ -532,7 +539,9 @@ fn body_ui(
                 at.y - ax.rect.top()
             };
             // the lane the finger is on says what kind of cue this is
-            let action = if c >= kc.0 && lane.clicked() {
+            let action = if lane.clicked() && c >= lc.0 {
+                t.last_lights.clone()
+            } else if lane.clicked() && c >= kc.0 {
                 let cut = t.last_cut.clone().or_else(|| model.cuts.first().cloned());
                 CueAction::Cut(cut.unwrap_or_default())
             } else {
@@ -556,6 +565,7 @@ fn body_ui(
         p.rect_filled(ax.span(ext, (wc0, wc1)), 0.0, LANE);
         p.rect_filled(ax.span(ext, vc), 0.0, PANEL);
         p.rect_filled(ax.span(ext, kc), 0.0, PANEL);
+        p.rect_filled(ax.span(ext, lc), 0.0, PANEL);
         waveform(
             &p,
             ax,
@@ -617,6 +627,7 @@ fn body_ui(
             (Scope::V1z, vc),
             (Scope::Cuts, kc),
             (Scope::Both, (vc.0, kc.1)),
+            (Scope::Lights, lc),
         ] {
             chips(
                 t,
@@ -632,7 +643,11 @@ fn body_ui(
         }
     }
     // each cue lane says what it is, at the end the track is coming from
-    for (name, lane_c, color) in [("V1Z", vc, TEAL), ("CUTS", kc, ORANGE)] {
+    for (name, lane_c, color) in [
+        ("V1Z", vc, TEAL),
+        ("CUTS", kc, ORANGE),
+        ("LIGHTS", lc, MAGENTA),
+    ] {
         let tag = if landscape {
             ax.pt(len - 6.0, lane_c.0 + 4.0)
         } else {
@@ -1566,21 +1581,26 @@ fn sheet_ui(
     p.rect_filled(edge, 0.0, color);
     let inner = rect.shrink(8.0);
 
-    let mut line: Vec<(&'static str, Act)> = vec![
-        ("V1Z", Act::Scope(Scope::V1z)),
-        ("CUTS", Act::Scope(Scope::Cuts)),
-        ("BOTH", Act::Scope(Scope::Both)),
-    ];
-    if scope == Scope::Cuts {
-        line.push(("OFF", Act::Set(CueAction::Cut(String::new()))));
+    let line: Vec<(&'static str, Act)> = if scope == Scope::Lights {
+        vec![("DEL", Act::Delete)]
     } else {
-        line.extend([
-            ("NEXT", Act::Set(CueAction::PresetNext)),
-            ("RAND", Act::Set(CueAction::PresetRandom)),
-            ("BLACK", Act::Set(CueAction::Blackout)),
-        ]);
-    }
-    line.push(("DEL", Act::Delete));
+        let mut line = vec![
+            ("V1Z", Act::Scope(Scope::V1z)),
+            ("CUTS", Act::Scope(Scope::Cuts)),
+            ("BOTH", Act::Scope(Scope::Both)),
+        ];
+        if scope == Scope::Cuts {
+            line.push(("OFF", Act::Set(CueAction::Cut(String::new()))));
+        } else {
+            line.extend([
+                ("NEXT", Act::Set(CueAction::PresetNext)),
+                ("RAND", Act::Set(CueAction::PresetRandom)),
+                ("BLACK", Act::Set(CueAction::Blackout)),
+            ]);
+        }
+        line.push(("DEL", Act::Delete));
+        line
+    };
     let mut hit: Option<Act> = None;
     let n = line.len() as f32;
     let bw = (inner.width() - GAP * (n - 1.0)) / n;
@@ -1601,50 +1621,96 @@ fn sheet_ui(
     }
 
     let list = Rect::from_min_max(pos2(inner.left(), inner.top() + LINE_H + GAP), inner.max);
-    let mut nav = scene_nav(t, model);
-    let mut wanted: Vec<String> = vec![];
-    ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-        ui.set_clip_rect(list);
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        egui::ScrollArea::vertical()
-            .id_salt(("tracker-sheet-list", scope as u8))
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                let w = ui.available_width();
-                if scope != Scope::V1z {
-                    let off = String::new();
-                    let names: Vec<&String> = (scope == Scope::Both)
-                        .then_some(&off)
-                        .into_iter()
-                        .chain(&model.cuts)
-                        .collect();
-                    let on = |name: &str| {
-                        matches!(&cue.action, CueAction::Cut(c) if c == name)
-                            || cue.cut.as_deref() == Some(name)
-                    };
-                    if let Some(name) = tiles(ui, w, PER, &names, &on, &thumbs, None, "cue-cut") {
-                        hit = Some(Act::Set(CueAction::Cut(name)));
+    if scope == Scope::Lights {
+        // the lights lane's actions, as text buttons: no pictures
+        let mut actions: Vec<(String, CueAction)> = vec![("NEXT LOOK".into(), CueAction::NextLook)];
+        for n in 1..=6_u8 {
+            actions.push((format!("LOOK {n} · {}", look_name(n)), CueAction::Look(n)));
+        }
+        actions.extend([
+            ("STROBE ON".into(), CueAction::StrobeOn),
+            ("STROBE OFF".into(), CueAction::StrobeOff),
+            ("LIGHTS OFF".into(), CueAction::LightsOff),
+            ("LIGHTS ON".into(), CueAction::LightsOn),
+            ("FOLLOW".into(), CueAction::Follow),
+        ]);
+        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+            ui.set_clip_rect(list);
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            egui::ScrollArea::vertical()
+                .id_salt(("tracker-sheet-list", scope as u8))
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    let w = ui.available_width();
+                    let per = 3;
+                    let cw = (w - GAP * (per as f32 - 1.0)) / per as f32;
+                    for row in actions.chunks(per) {
+                        let (r, _) = ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());
+                        for (j, (label, action)) in row.iter().enumerate() {
+                            let at = Rect::from_min_size(
+                                pos2(r.left() + j as f32 * (cw + GAP), r.top()),
+                                vec2(cw, TOUCH),
+                            );
+                            let look = if *action == cue.action {
+                                Look::On
+                            } else {
+                                Look::Plain
+                            };
+                            if button(ui, at, ("tracker-lights", label), label, look, 12.0) {
+                                hit = Some(Act::Set(action.clone()));
+                            }
+                        }
                     }
-                }
-                if scope != Scope::Cuts {
-                    let on = match &cue.action {
-                        CueAction::Preset(name) => name.clone(),
-                        _ => String::new(),
-                    };
-                    if let Some(name) =
-                        scenes_browser(ui, w, PER, model, &mut nav, &on, &thumbs, &mut wanted)
-                    {
-                        hit = Some(Act::Set(CueAction::Preset(name)));
+                });
+        });
+    } else {
+        let mut nav = scene_nav(t, model);
+        let mut wanted: Vec<String> = vec![];
+        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+            ui.set_clip_rect(list);
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            egui::ScrollArea::vertical()
+                .id_salt(("tracker-sheet-list", scope as u8))
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    let w = ui.available_width();
+                    if scope != Scope::V1z {
+                        let off = String::new();
+                        let names: Vec<&String> = (scope == Scope::Both)
+                            .then_some(&off)
+                            .into_iter()
+                            .chain(&model.cuts)
+                            .collect();
+                        let on = |name: &str| {
+                            matches!(&cue.action, CueAction::Cut(c) if c == name)
+                                || cue.cut.as_deref() == Some(name)
+                        };
+                        if let Some(name) = tiles(ui, w, PER, &names, &on, &thumbs, None, "cue-cut")
+                        {
+                            hit = Some(Act::Set(CueAction::Cut(name)));
+                        }
                     }
-                }
-            });
-    });
-    scene_done(t, nav, wanted, out);
+                    if scope != Scope::Cuts {
+                        let on = match &cue.action {
+                            CueAction::Preset(name) => name.clone(),
+                            _ => String::new(),
+                        };
+                        if let Some(name) =
+                            scenes_browser(ui, w, PER, model, &mut nav, &on, &thumbs, &mut wanted)
+                        {
+                            hit = Some(Act::Set(CueAction::Preset(name)));
+                        }
+                    }
+                });
+        });
+        scene_done(t, nav, wanted, out);
+    }
 
     match hit {
         Some(Act::Set(action)) => {
             match &action {
                 CueAction::Cut(name) => t.last_cut = Some(name.clone()),
+                a if a.is_lights() => t.last_lights = a.clone(),
                 _ => t.last_action = action.clone(),
             }
             if let Some(c) = t.cue_mut(cue.id) {
@@ -1674,6 +1740,8 @@ fn sheet_ui(
                         (v1z, Some(cut.unwrap_or_default()))
                     }
                     Scope::Both => (v1z, Some(cut.or(last_cut).unwrap_or_default())),
+                    // the lights lane has no V1Z/cuts lines: unreachable
+                    Scope::Lights => (v1z, cut),
                 };
             }
             t.commit();
@@ -1746,6 +1814,13 @@ fn action_color(a: &CueAction) -> Color32 {
         CueAction::PresetNext | CueAction::PresetRandom | CueAction::Preset(_) => TEAL,
         CueAction::Cut(_) => ORANGE,
         CueAction::Blackout => STEEL,
+        CueAction::NextLook
+        | CueAction::Look(_)
+        | CueAction::StrobeOn
+        | CueAction::StrobeOff
+        | CueAction::LightsOff
+        | CueAction::LightsOn
+        | CueAction::Follow => MAGENTA,
     }
 }
 

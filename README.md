@@ -27,10 +27,11 @@ works with nothing prepared.
 the activity, no sidecar processes.
 
 - **the droid's screen is the tracker** (`crates/tracker`, egui): a header with
-  the live output preview and the decks, then three timelines filling the rest,
+  the live output preview and the decks, then four timelines filling the rest,
   top-to-bottom in portrait and left-to-right in landscape: the waveform on its
-  beat grid, V1Z's cues (next/random/named preset, blackout) and the cuts' cues
-  (a cut by name, or cut off). Tap a lane to drop that lane's cue on the grid,
+  beat grid, V1Z's cues (next/random/named preset, blackout), the cuts' cues
+  (a cut by name, or cut off) and the lights' cues (next look, a named look,
+  strobe, lights off/on, follow). Tap a lane to drop that lane's cue on the grid,
   drag to move it, tap it to pick what it does or delete it. Cues are saved per
   track and fire when the deck crosses them. No keyboard anywhere.
   A track has a delay (`- +0 ms +`, 5 ms a tap) that trues its grid up. A cue is
@@ -84,7 +85,9 @@ the activity, no sidecar processes.
   colours are the show's, it moves to the lead deck's beat or, with no deck,
   the microphone tape's, and it takes its next scene (beams, ball, UV) with
   every scene and cut change. LIGHTS, STROBE and a level are in the MIX
-  drawer. Android asks once to allow it.
+  drawer. A lights cue in the tracker's LIGHTS lane holds a look, the strobe,
+  or the dark until the next lights cue; FOLLOW hands the lights back to the
+  visuals. Android asks once to allow it.
 - **only the deck on air fires cues.** The lane can show another deck, to lay
   cues for what comes next; the deck on air keeps firing its own.
 - **Back does nothing**, and the show keeps running behind another app: a

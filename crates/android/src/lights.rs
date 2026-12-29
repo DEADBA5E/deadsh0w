@@ -58,15 +58,150 @@ impl Plug {
 /// The rig, and the thread that sends it. V1Z's hub has a rig of its own, but
 /// that one only hears a deck and only changes scene under autopilot; this
 /// one also hears the microphone's tape, and turns with every scene and cut.
-static RIG: Mutex<Option<dmx::Rig>> = Mutex::new(None);
+///
+/// The droid's lights lane can hold the lights: a cue sets a look or a state
+/// that stands until the next lights cue, and FOLLOW hands the lights back to
+/// the visuals. V1Z's `Rig` only advances its scene, so the held scene and the
+/// forced dark live here, around the rig it wraps.
+struct Lights {
+    rig: dmx::Rig,
+    /// Follow the visuals (advance on scene and cut change). A lights cue
+    /// holds by turning this off; FOLLOW turns it back on.
+    follow: bool,
+    /// Forced dark: LIGHTS OFF.
+    dark: bool,
+    /// A held strobe, when a strobe cue set one; else the MIX drawer's.
+    strobe: Option<bool>,
+    /// The scene the rig is on, 0..6, kept in step with its turn.
+    scene: usize,
+}
+
+/// The six looks of V1Z's rig, in the rig's scene order (LOOK 1 = scene 0).
+const SCENES: usize = 6;
+
+impl Default for Lights {
+    fn default() -> Self {
+        Self {
+            rig: Default::default(),
+            follow: true,
+            dark: false,
+            strobe: None,
+            scene: 0,
+        }
+    }
+}
+
+impl Lights {
+    fn advance(&mut self, seconds: f32, now: Instant) {
+        if !self.follow {
+            return;
+        }
+        self.rig.advance(seconds, now);
+        self.scene = (self.scene + 1) % SCENES;
+    }
+
+    fn set_look(&mut self, look: u8, seconds: f32, now: Instant) {
+        self.follow = false;
+        self.dark = false;
+        self.strobe = None;
+        let target = usize::from(look.saturating_sub(1)) % SCENES;
+        let delta = (target + SCENES - self.scene) % SCENES;
+        for _ in 0..delta {
+            self.rig.advance(seconds, now);
+        }
+        self.scene = target;
+    }
+
+    fn next_look(&mut self, seconds: f32, now: Instant) {
+        self.follow = false;
+        self.dark = false;
+        self.strobe = None;
+        self.rig.advance(seconds, now);
+        self.scene = (self.scene + 1) % SCENES;
+    }
+
+    fn follow(&mut self) {
+        self.follow = true;
+        self.dark = false;
+        self.strobe = None;
+    }
+
+    fn off(&mut self) {
+        self.follow = false;
+        self.dark = true;
+    }
+
+    fn on(&mut self) {
+        self.follow = false;
+        self.dark = false;
+        self.strobe = None;
+    }
+
+    fn strobe(&mut self, on: bool) {
+        self.follow = false;
+        self.dark = false;
+        self.strobe = Some(on);
+    }
+}
+
+static RIG: Mutex<Option<Lights>> = Mutex::new(None);
 static SENDER: Mutex<Option<dmx::Sender>> = Mutex::new(None);
 
-/// The visuals changed: the lights take their next scene, over `seconds`.
+/// The visuals changed: the lights take their next scene, over `seconds`,
+/// while they follow. A held cue stops this.
 pub fn advance(seconds: f32) {
     RIG.lock()
         .unwrap()
         .get_or_insert_with(Default::default)
         .advance(seconds, Instant::now());
+}
+
+/// A lights cue: hold a named look (LOOK 1..6).
+pub fn set_look(look: u8, seconds: f32) {
+    RIG.lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .set_look(look, seconds, Instant::now());
+}
+
+/// A lights cue: hold the next look (NEXT LOOK).
+pub fn next_look(seconds: f32) {
+    RIG.lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .next_look(seconds, Instant::now());
+}
+
+/// A lights cue: back to changing with the visuals (FOLLOW).
+pub fn follow() {
+    RIG.lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .follow();
+}
+
+/// A lights cue: dark, and stay dark (LIGHTS OFF).
+pub fn off() {
+    RIG.lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .off();
+}
+
+/// A lights cue: back to lit (LIGHTS ON).
+pub fn on() {
+    RIG.lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .on();
+}
+
+/// A lights cue: the strobe on or off, and held.
+pub fn strobe(on: bool) {
+    RIG.lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .strobe(on);
 }
 
 /// What the lights move to: the lead deck, else the microphone's tape.
@@ -93,7 +228,7 @@ fn music(hub: &Hub, now: Instant) -> Option<dmx::Music> {
 /// else sends it.
 fn frame(hub: &Hub) -> dmx::Universe {
     let now = Instant::now();
-    let (controls, colors) = hub.read(|s| {
+    let (mut controls, colors) = hub.read(|s| {
         (
             dmx::Controls {
                 level: s.lights_level,
@@ -106,9 +241,17 @@ fn frame(hub: &Hub) -> dmx::Universe {
     let music = music(hub, now);
     let universe = {
         let mut rig = RIG.lock().unwrap();
-        let rig = rig.get_or_insert_with(Default::default);
-        rig.paint(colors, now);
-        rig.light(music, controls, now)
+        let lights = rig.get_or_insert_with(Default::default);
+        // a held lights cue overrides the MIX drawer
+        if lights.dark {
+            controls.on = false;
+            controls.level = 0.0;
+        }
+        if let Some(strobe) = lights.strobe {
+            controls.strobe = strobe;
+        }
+        lights.rig.paint(colors, now);
+        lights.rig.light(music, controls, now)
     };
     *LAST.lock().unwrap() = universe;
     universe

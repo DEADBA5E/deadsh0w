@@ -200,6 +200,13 @@ impl Demo {
             CueAction::Preset(name) => self.model.preset.clone_from(name),
             CueAction::Cut(name) => self.model.cut.clone_from(name),
             CueAction::Blackout => self.model.preset = "(blackout)".into(),
+            CueAction::NextLook
+            | CueAction::Look(_)
+            | CueAction::StrobeOn
+            | CueAction::StrobeOff
+            | CueAction::LightsOff
+            | CueAction::LightsOn
+            | CueAction::Follow => {}
         }
     }
 }
@@ -288,6 +295,14 @@ fn main() -> eframe::Result {
         );
         tracker.add_cue(97, CueAction::Cut(String::new()));
         tracker.add_cue(129, CueAction::Blackout);
+        // the lights lane, laid beside the cuts
+        let look = tracker.add_cue(57, CueAction::Look(3));
+        tracker.add_cue(65, CueAction::StrobeOn);
+        tracker.add_cue(89, CueAction::LightsOff);
+        tracker.add_cue(101, CueAction::Follow);
+        if flag("--select-lights") {
+            tracker.select(look);
+        }
         if flag("--select") {
             tracker.select(if flag("--no-cuts") { preset } else { build });
         }

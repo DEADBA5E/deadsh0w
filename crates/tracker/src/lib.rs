@@ -132,12 +132,49 @@ pub enum CueAction {
     /// A named cut; "" = cut off.
     Cut(String),
     Blackout,
+    /// Advance the rig's scene (NEXT LOOK).
+    NextLook,
+    /// A named scene of the rig, 1-based: LOOK 1..6.
+    Look(u8),
+    StrobeOn,
+    StrobeOff,
+    /// Dark: the lights go out and stay out (LIGHTS OFF).
+    LightsOff,
+    /// Back to lit at the level and look being held (LIGHTS ON).
+    LightsOn,
+    /// Back to changing with the visuals (FOLLOW), the default.
+    Follow,
+}
+
+/// The six looks of V1Z's rig, in the rig's scene order (LOOK 1 = scene 0).
+pub const LOOKS: [&str; 6] = ["GLOW", "BEAMS", "BALL", "TRADE", "UV", "FULL"];
+
+/// The short name of a look, for the sheet ("BALL" for LOOK 3).
+pub fn look_name(look: u8) -> &'static str {
+    match look {
+        1..=6 => LOOKS[(look - 1) as usize],
+        _ => "LOOK",
+    }
 }
 
 impl CueAction {
-    /// Cuts have a lane of their own; everything else drives V1Z.
+    /// Cuts have a lane of their own.
     pub fn is_cut(&self) -> bool {
         matches!(self, Self::Cut(_))
+    }
+
+    /// The lights have a lane of their own.
+    pub fn is_lights(&self) -> bool {
+        matches!(
+            self,
+            Self::NextLook
+                | Self::Look(_)
+                | Self::StrobeOn
+                | Self::StrobeOff
+                | Self::LightsOff
+                | Self::LightsOn
+                | Self::Follow
+        )
     }
 
     /// Short label, as shown on a chip.
@@ -149,6 +186,13 @@ impl CueAction {
             Self::Cut(name) if name.is_empty() => "CUT OFF".into(),
             Self::Cut(name) => format!("CUT {name}"),
             Self::Blackout => "BLACKOUT".into(),
+            Self::NextLook => "NEXT LOOK".into(),
+            Self::Look(n) => format!("LOOK {n}"),
+            Self::StrobeOn => "STROBE ON".into(),
+            Self::StrobeOff => "STROBE OFF".into(),
+            Self::LightsOff => "LIGHTS OFF".into(),
+            Self::LightsOn => "LIGHTS ON".into(),
+            Self::Follow => "FOLLOW".into(),
         }
     }
 }
@@ -177,22 +221,34 @@ pub enum Scope {
     V1z,
     Cuts,
     Both,
+    Lights,
 }
 
 impl Cue {
     pub fn scope(&self) -> Scope {
-        match (self.action.is_cut(), &self.cut) {
-            (true, _) => Scope::Cuts,
-            (false, Some(_)) => Scope::Both,
-            (false, None) => Scope::V1z,
+        if self.action.is_lights() {
+            Scope::Lights
+        } else {
+            match (self.action.is_cut(), &self.cut) {
+                (true, _) => Scope::Cuts,
+                (false, Some(_)) => Scope::Both,
+                (false, None) => Scope::V1z,
+            }
         }
     }
 
     /// Everything the cue does, V1Z first.
     pub fn actions(&self) -> Vec<CueAction> {
         let mut all = vec![self.action.clone()];
-        if let (false, Some(cut)) = (self.action.is_cut(), &self.cut) {
-            all.push(CueAction::Cut(cut.clone()));
+        // the cut half joins a V1Z cue, never a cut or a lights cue
+        if !self.action.is_cut() && !self.action.is_lights() {
+            if let Some(cut) = &self.cut {
+                all.push(CueAction::Cut(cut.clone()));
+            }
+        }
+        // BLACKOUT ALL (blackout + cut off) also takes the lights dark.
+        if self.action == CueAction::Blackout && self.cut.as_deref() == Some("") {
+            all.push(CueAction::LightsOff);
         }
         all
     }
@@ -240,6 +296,8 @@ pub struct Tracker {
     last_action: CueAction,
     /// The cut the next tap in the cuts lane drops.
     last_cut: Option<String>,
+    /// The lights action the next tap in the lights lane drops.
+    last_lights: CueAction,
     /// The focused track's delay in ms, saved with its cues: its grid, and
     /// so every cue on it, lands this much later (earlier when negative).
     delay_ms: i32,
@@ -292,6 +350,7 @@ impl Tracker {
             selected: None,
             last_action: CueAction::PresetNext,
             last_cut: None,
+            last_lights: CueAction::Follow,
             delay_ms: 0,
             grid: None,
             anchor: None,
@@ -612,7 +671,10 @@ mod tests {
         t.due(&model(2000, true));
         let fired = t.due(&model(2080, true));
         assert!(
-            fired.contains(&CueAction::Blackout) && fired.contains(&CueAction::Cut(String::new()))
+            fired.contains(&CueAction::Blackout)
+                && fired.contains(&CueAction::Cut(String::new()))
+                && fired.contains(&CueAction::LightsOff),
+            "BLACKOUT ALL takes the lights dark too: {fired:?}"
         );
         // an old file, without the field, still reads
         let old: Cue = serde_json::from_str(r#"{"id":1,"beat":5,"action":"PresetNext"}"#).unwrap();
@@ -795,5 +857,67 @@ mod tests {
         assert_eq!(CueAction::Cut(String::new()).label(), "CUT OFF");
         assert_eq!(CueAction::Cut("strobe".into()).label(), "CUT strobe");
         assert_eq!(preset_name("plain"), "plain");
+    }
+
+    #[test]
+    fn lights_cues_have_their_own_scope_and_fire() {
+        let mut t = Tracker::new(None);
+        t.due(&model(0, true));
+        let id = t.add_cue(5, CueAction::Look(3)).unwrap();
+        assert_eq!(t.cues()[0].scope(), Scope::Lights);
+        // the cut half is never set on a lights cue
+        t.cue_mut(id).unwrap().cut = Some(String::new());
+        assert_eq!(t.cues()[0].scope(), Scope::Lights);
+        assert_eq!(t.cues()[0].label(), "LOOK 3");
+        t.due(&model(2000, true));
+        assert_eq!(t.due(&model(2080, true)), vec![CueAction::Look(3)]);
+        assert!(t.due(&model(2120, true)).is_empty(), "only once");
+    }
+
+    #[test]
+    fn lights_labels_and_look_names() {
+        assert_eq!(CueAction::NextLook.label(), "NEXT LOOK");
+        assert_eq!(CueAction::StrobeOn.label(), "STROBE ON");
+        assert_eq!(CueAction::StrobeOff.label(), "STROBE OFF");
+        assert_eq!(CueAction::LightsOff.label(), "LIGHTS OFF");
+        assert_eq!(CueAction::LightsOn.label(), "LIGHTS ON");
+        assert_eq!(CueAction::Follow.label(), "FOLLOW");
+        assert_eq!(look_name(1), "GLOW");
+        assert_eq!(look_name(3), "BALL");
+        assert_eq!(look_name(6), "FULL");
+        assert_eq!(look_name(0), "LOOK");
+        assert_eq!(look_name(7), "LOOK");
+    }
+
+    #[test]
+    fn lights_cues_round_trip_through_serde() {
+        for action in [
+            CueAction::NextLook,
+            CueAction::Look(1),
+            CueAction::Look(6),
+            CueAction::StrobeOn,
+            CueAction::StrobeOff,
+            CueAction::LightsOff,
+            CueAction::LightsOn,
+            CueAction::Follow,
+        ] {
+            let cue = Cue {
+                id: 7,
+                beat: 12,
+                action: action.clone(),
+                cut: None,
+            };
+            let text = serde_json::to_string(&cue).unwrap();
+            let back: Cue = serde_json::from_str(&text).unwrap();
+            assert_eq!(back, cue);
+            assert_eq!(back.scope(), Scope::Lights);
+        }
+        // an old file, without any lights field, still reads
+        let old: Cue = serde_json::from_str(r#"{"id":1,"beat":5,"action":"PresetNext"}"#).unwrap();
+        assert_eq!(old.scope(), Scope::V1z);
+        // a new lights action, read back, keeps its look
+        let look: Cue = serde_json::from_str(r#"{"id":2,"beat":6,"action":{"Look":3}}"#).unwrap();
+        assert_eq!(look.action, CueAction::Look(3));
+        assert_eq!(look.scope(), Scope::Lights);
     }
 }

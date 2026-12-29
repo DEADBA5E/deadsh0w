@@ -182,4 +182,69 @@ mod tests {
         assert!(load(&dir, "t").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn lights_cues_round_trip_alongside_old_ones() {
+        let dir = scratch("lights");
+        let cues = vec![
+            Cue {
+                id: 1,
+                beat: 5,
+                action: CueAction::Look(3),
+                cut: None,
+            },
+            Cue {
+                id: 2,
+                beat: 6,
+                action: CueAction::StrobeOn,
+                cut: None,
+            },
+            Cue {
+                id: 3,
+                beat: 7,
+                action: CueAction::LightsOff,
+                cut: None,
+            },
+            Cue {
+                id: 4,
+                beat: 8,
+                action: CueAction::Follow,
+                cut: None,
+            },
+            // an old V1Z cue still sits beside them
+            Cue {
+                id: 5,
+                beat: 9,
+                action: CueAction::PresetNext,
+                cut: None,
+            },
+        ];
+        save(&dir, "track/one", &cues).unwrap();
+        let back = load(&dir, "track/one");
+        assert_eq!(back, cues);
+
+        // an old file (written before the lights lane) still reads, and a
+        // lights cue written into it survives a save + load
+        std::fs::write(
+            path(&dir, "track/old"),
+            r#"{"track":"track/old","cues":[{"id":1,"beat":5,"action":"PresetNext"},{"id":2,"beat":9,"action":"Blackout"}]}"#,
+        )
+        .unwrap();
+        let old = load(&dir, "track/old");
+        assert_eq!(old.len(), 2);
+        assert_eq!(old[0].action, CueAction::PresetNext);
+        assert_eq!(old[1].action, CueAction::Blackout);
+        let mut merged = old.clone();
+        merged.push(Cue {
+            id: 3,
+            beat: 12,
+            action: CueAction::NextLook,
+            cut: None,
+        });
+        save(&dir, "track/old", &merged).unwrap();
+        let again = load(&dir, "track/old");
+        assert_eq!(again.len(), 3);
+        assert_eq!(again[2].action, CueAction::NextLook);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
