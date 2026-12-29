@@ -12,6 +12,7 @@
 
 mod bundle;
 mod controls;
+mod cores;
 mod cuts;
 mod hotspot;
 mod huddraw;
@@ -512,6 +513,11 @@ impl Host {
         stage.perf.start();
         stage.show.frame(&mut stage.comp)?;
         stage.perf.mark("show");
+        stage.perf.gauge("gpu", stage.show.gpu_ms());
+        let [hear, md, native] = stage.show.cost();
+        stage.perf.gauge("hear", hear);
+        stage.perf.gauge("md", md);
+        stage.perf.gauge("native", native);
         // the manager hid or kept a piece: make it so now, not after a restart
         while let Ok((name, hidden)) = stage.library_skips.try_recv() {
             stage.show.set_skipped(&name, hidden);
@@ -525,6 +531,7 @@ impl Host {
             stage.model.set_cuts(crate::cuts::web_names(&stage.root));
         }
         crate::mic::tend();
+        stage.perf.mark("mic");
 
         let state = stage.show.hub().state();
         while let Ok((name, size, pixels)) = stage.previews.try_recv() {
@@ -535,6 +542,7 @@ impl Host {
             stage
                 .web
                 .tend(&gpu.device, &gpu.queue, stage.comp.palette());
+            stage.perf.mark("cutup");
             let meters = stage.show.meters();
             stage.hud.tend(&gpu.device, &gpu.queue, &state, meters);
             let code = qr::corner().shown(&state.url);
@@ -542,6 +550,7 @@ impl Host {
             stage
                 .qr
                 .tend(&gpu.device, &gpu.queue, code, stage.comp.size());
+            stage.perf.mark("hudqr");
             stage.scenes.tend(
                 &gpu.device,
                 &gpu.queue,
@@ -551,7 +560,7 @@ impl Host {
                 stage.show.blackout(),
             );
         }
-        stage.perf.mark("layers");
+        stage.perf.mark("pics");
         let skipped = stage.show.skipped();
         let mut model =
             stage
@@ -586,15 +595,20 @@ impl Host {
         let mut presents = vec![];
         let mut paced = false;
 
-        if let Some(display) = &self.display
-            && let Some(tex) = display.frame(&gpu.device)
-        {
+        // taking the output's next buffer is where the loop waits for the
+        // display's refresh: time spent idle, counted apart from the work
+        let shown = self
+            .display
+            .as_ref()
+            .and_then(|d| d.frame(&gpu.device).map(|tex| (d.config.format, tex)));
+        stage.perf.mark("wait");
+        if let Some((format, tex)) = shown {
             stage.blit.draw(
                 &gpu.device,
                 &mut enc,
                 &stage.frame,
                 &tex.texture.create_view(&Default::default()),
-                display.config.format,
+                format,
             );
             presents.push(tex);
             paced = true;
@@ -728,6 +742,7 @@ impl Host {
 }
 
 fn run(app: &AndroidApp) -> anyhow::Result<()> {
+    eprintln!("deadsh0w: {}", cores::prefer_fast());
     app.set_window_flags(
         WindowManagerFlags::KEEP_SCREEN_ON | WindowManagerFlags::FULLSCREEN,
         WindowManagerFlags::empty(),

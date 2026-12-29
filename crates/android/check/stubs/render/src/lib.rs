@@ -75,7 +75,10 @@ pub struct Look {
 }
 
 /// A frame's timing, handed to the meter.
-pub struct Stats;
+pub struct Stats {
+    /// What the GPU spent on the frame, in ms.
+    pub gpu_ms: f32,
+}
 
 /// The scene's target format.
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

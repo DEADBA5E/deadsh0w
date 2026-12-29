@@ -90,7 +90,44 @@ extern "system" fn Java_com_deadguild_deadsh0w_MainActivity_cut(
     if let Some(ramp) = ramp.filter(|_| TINT.load(Ordering::Relaxed)) {
         tint(&mut frame.pixels, &ramp);
     }
-    *NEWEST.lock().unwrap() = Some(frame);
+    // Uploaded here too, once the loop has lent the GPU: an upload waits for
+    // the GPU to take it, and that wait belongs on this thread, not in a frame.
+    let Some((device, queue, slot)) = GPU.get() else {
+        *NEWEST.lock().unwrap() = Some(frame);
+        return;
+    };
+    upload(slot, device, queue, &frame);
+    *SPARE.lock().unwrap() = Some(frame);
+}
+
+/// The GPU and the layer, lent by the render loop at its first frame.
+static GPU: std::sync::OnceLock<(wgpu::Device, wgpu::Queue, Arc<LayerSlot>)> =
+    std::sync::OnceLock::new();
+
+fn upload(slot: &LayerSlot, device: &wgpu::Device, queue: &wgpu::Queue, f: &Frame) {
+    let extent = wgpu::Extent3d {
+        width: f.width,
+        height: f.height,
+        depth_or_array_layers: 1,
+    };
+    let _ = slot.publish(
+        device,
+        queue,
+        extent,
+        wgpu::TextureFormat::Rgba8Unorm,
+        |_, texture| {
+            queue.write_texture(
+                texture.as_image_copy(),
+                &f.pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(f.width * 4),
+                    rows_per_image: None,
+                },
+                extent,
+            );
+        },
+    );
 }
 
 pub struct WebCuts {
@@ -111,33 +148,13 @@ impl WebCuts {
         if *HUES.lock().unwrap() != ramp {
             *HUES.lock().unwrap() = ramp;
         }
-        let Some(f) = NEWEST.lock().unwrap().take() else {
-            return;
-        };
-        let extent = wgpu::Extent3d {
-            width: f.width,
-            height: f.height,
-            depth_or_array_layers: 1,
-        };
-        let _ = self.slot.publish(
-            device,
-            queue,
-            extent,
-            wgpu::TextureFormat::Rgba8Unorm,
-            |_, texture| {
-                queue.write_texture(
-                    texture.as_image_copy(),
-                    &f.pixels,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(f.width * 4),
-                        rows_per_image: None,
-                    },
-                    extent,
-                );
-            },
-        );
-        *SPARE.lock().unwrap() = Some(f);
+        let (device, queue, slot) =
+            GPU.get_or_init(|| (device.clone(), queue.clone(), self.slot.clone()));
+        // a frame that came before the GPU was lent
+        if let Some(f) = NEWEST.lock().unwrap().take() {
+            upload(slot, device, queue, &f);
+            *SPARE.lock().unwrap() = Some(f);
+        }
     }
 }
 

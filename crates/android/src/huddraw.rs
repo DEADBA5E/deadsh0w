@@ -25,6 +25,9 @@ pub struct Hud {
     last: Option<Spec>,
     last_meters: [f32; 3],
     drawn: Instant,
+    /// The thread that draws and uploads a picture: a 1080p raster and its
+    /// upload take longer than a frame, so the render loop only asks.
+    artist: Option<std::sync::mpsc::Sender<Spec>>,
 }
 
 impl Hud {
@@ -34,11 +37,13 @@ impl Hud {
             last: None,
             last_meters: [0.0; 3],
             drawn: Instant::now(),
+            artist: None,
         }
     }
 
     /// Put the HUD the hub describes on the layer, redrawing only when its
-    /// content changes (or the meters moved and a little time has passed).
+    /// content changes (or it shows the meters, they moved and a little time
+    /// has passed). A HUD that draws nothing costs nothing.
     pub fn tend(
         &mut self,
         device: &wgpu::Device,
@@ -63,38 +68,66 @@ impl Hud {
             meters,
         };
         let content = self.last.as_ref().is_none_or(|l| !l.same_content(&spec));
-        let meters_moved = meters_changed(self.last_meters, meters);
+        let meters_moved = spec.draws_meters() && meters_changed(self.last_meters, meters);
         if !content && !(meters_moved && self.drawn.elapsed() >= METER_EVERY) {
             return;
         }
-        let pixels = hudlayer::render(&spec, FRAME.0, FRAME.1);
-        let extent = wgpu::Extent3d {
-            width: FRAME.0,
-            height: FRAME.1,
-            depth_or_array_layers: 1,
-        };
-        let _ = self.slot.publish(
-            device,
-            queue,
-            extent,
-            wgpu::TextureFormat::Rgba8Unorm,
-            |_, texture| {
-                queue.write_texture(
-                    texture.as_image_copy(),
-                    &pixels,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(FRAME.0 * 4),
-                        rows_per_image: None,
-                    },
-                    extent,
-                );
-            },
-        );
-        self.last = Some(spec);
         self.last_meters = meters;
         self.drawn = Instant::now();
+        if spec.blank() {
+            // nothing to show: no raster, no upload. Sent to the artist all
+            // the same, so a picture still on its way cannot land after this.
+            self.slot.clear();
+        }
+        let artist = self.artist.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Spec>();
+            let (slot, device, queue) = (self.slot.clone(), device.clone(), queue.clone());
+            let _ = std::thread::Builder::new()
+                .name("hud".into())
+                .spawn(move || {
+                    while let Ok(mut spec) = rx.recv() {
+                        // only the newest asked for is worth drawing
+                        while let Ok(newer) = rx.try_recv() {
+                            spec = newer;
+                        }
+                        draw(&slot, &device, &queue, &spec);
+                    }
+                });
+            tx
+        });
+        let _ = artist.send(spec.clone());
+        self.last = Some(spec);
     }
+}
+
+fn draw(slot: &LayerSlot, device: &wgpu::Device, queue: &wgpu::Queue, spec: &Spec) {
+    if spec.blank() {
+        return slot.clear();
+    }
+    let pixels = hudlayer::render(spec, FRAME.0, FRAME.1);
+    let extent = wgpu::Extent3d {
+        width: FRAME.0,
+        height: FRAME.1,
+        depth_or_array_layers: 1,
+    };
+    let _ = slot.publish(
+        device,
+        queue,
+        extent,
+        wgpu::TextureFormat::Rgba8Unorm,
+        |_, texture| {
+            queue.write_texture(
+                texture.as_image_copy(),
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(FRAME.0 * 4),
+                    rows_per_image: None,
+                },
+                extent,
+            );
+        },
+    );
 }
 
 /// The tracks the page shows as IDs, mirroring V1Z's `tracksOf`.

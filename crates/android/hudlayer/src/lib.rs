@@ -92,6 +92,17 @@ pub struct Spec {
 
 impl Spec {
     /// Everything but the meters, which move every frame and are throttled.
+    /// Nothing is drawn: no panel, no strip, no IDs (or it is fully clear).
+    pub fn blank(&self) -> bool {
+        self.opacity <= 0.0 || (self.mode == Mode::Hidden && !self.show_ids)
+    }
+
+    /// The meters are part of the picture: only the panel and the strip
+    /// draw them, so a hidden HUD need not follow them.
+    pub fn draws_meters(&self) -> bool {
+        self.opacity > 0.0 && self.mode != Mode::Hidden
+    }
+
     pub fn same_content(&self, other: &Spec) -> bool {
         self.mode == other.mode
             && self.show_ids == other.show_ids
@@ -652,5 +663,29 @@ mod tests {
         assert!(a.same_content(&b), "meters are not content");
         b.mode = Mode::Hidden;
         assert!(!a.same_content(&b));
+    }
+
+    #[test]
+    fn a_hidden_hud_draws_nothing_and_ignores_the_meters() {
+        let mut spec = Spec {
+            mode: Mode::Hidden,
+            opacity: 1.0,
+            show_ids: false,
+            show_title: true,
+            now: Track {
+                artist: String::new(),
+                title: String::new(),
+            },
+            playing: vec![],
+            meters: [0.5; 3],
+        };
+        assert!(spec.blank() && !spec.draws_meters());
+        assert!(render(&spec, 64, 36).iter().all(|&b| b == 0));
+        spec.show_ids = true;
+        assert!(!spec.blank() && !spec.draws_meters());
+        spec.mode = Mode::Compact;
+        assert!(!spec.blank() && spec.draws_meters());
+        spec.opacity = 0.0;
+        assert!(spec.blank() && !spec.draws_meters());
     }
 }

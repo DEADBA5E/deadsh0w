@@ -21,6 +21,8 @@ const RATE: f32 = 60.0;
 const GRAINS: usize = 90000;
 /// How many lots the sand is stepped in, one thread each.
 const CREWS: usize = 4;
+/// The longest a frame spends stepping the sand before it lets steps go.
+const STEP_BUDGET: std::time::Duration = std::time::Duration::from_millis(5);
 /// The note's peak acceleration at full drive, and the fifth's, in g.
 const MAX_G: f32 = 40.0;
 const CHORD_G: f32 = 12.0;
@@ -217,9 +219,18 @@ impl Sand {
         }
         let bands = levels.map(|l| (l * LEVEL).clamp(0.0, 1.0));
         self.owed += dt.clamp(0.0, 0.1) * RATE;
+        // A frame's stepping has a budget. Steps owed beyond it are let go:
+        // on a slow phone the sand runs a little slow, and the frame holds.
+        // (Owing them instead feeds itself: a late frame owes more steps,
+        // which make the next one later.)
+        let began = std::time::Instant::now();
         while self.owed >= 1.0 {
             self.owed -= 1.0;
             self.step(bands);
+            if began.elapsed() >= STEP_BUDGET {
+                self.owed = self.owed.min(1.0);
+                break;
+            }
         }
     }
 

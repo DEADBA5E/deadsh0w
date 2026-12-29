@@ -13,6 +13,8 @@ pub struct Perf {
     /// The longest gap between two frames, and how many ran past 20 ms.
     gap: (Duration, u32),
     phases: Vec<(&'static str, Duration, Duration)>,
+    /// Times measured elsewhere (the GPU's own, MilkDrop's step): total and worst, ms.
+    gauges: Vec<(&'static str, f64, f32)>,
 }
 
 impl Default for Perf {
@@ -25,6 +27,7 @@ impl Default for Perf {
             frames: 0,
             gap: (Duration::ZERO, 0),
             phases: vec![],
+            gauges: vec![],
         }
     }
 }
@@ -55,6 +58,17 @@ impl Perf {
         }
     }
 
+    /// A time measured elsewhere, in ms a frame.
+    pub fn gauge(&mut self, name: &'static str, ms: f32) {
+        match self.gauges.iter_mut().find(|g| g.0 == name) {
+            Some(g) => {
+                g.1 += f64::from(ms);
+                g.2 = g.2.max(ms);
+            }
+            None => self.gauges.push((name, f64::from(ms), ms)),
+        }
+    }
+
     /// The ten seconds' account, when they are up.
     pub fn said(&mut self) -> Option<String> {
         let span = self.since.elapsed();
@@ -69,6 +83,18 @@ impl Perf {
             ms(self.gap.0),
             self.gap.1
         );
+        // the work of a frame: every phase but the wait for the display
+        let busy: Duration = self
+            .phases
+            .iter()
+            .filter(|p| p.0 != "wait")
+            .map(|p| p.1)
+            .sum();
+        line += &format!(" busy {:.1} ms a frame;", ms(busy) / n);
+        for (name, total, worst) in &self.gauges {
+            line += &format!(" {name} {:.1}/{worst:.0}", total / n);
+        }
+        line += ";";
         for (name, total, worst) in &self.phases {
             line += &format!(" {name} {:.2}/{:.0}", ms(*total) / n, ms(*worst));
         }

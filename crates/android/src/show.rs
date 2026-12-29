@@ -24,6 +24,9 @@ const REDUCED: f32 = 2.0 / 3.0;
 /// hearing (levels, spectrum) feeds the scene, but nobody sees its picture, so
 /// it draws one pixel in a hundred.
 const UNSEEN: f32 = 0.1;
+/// A MilkDrop preset with no equations, no wave and no shapes: what MilkDrop
+/// steps under a native scene, where only its hearing is wanted.
+const QUIET: &str = "[preset00]\nfDecay=0.000\nnWaveMode=0\nfWaveAlpha=0.000\nbAdditiveWaves=0\nbMaximizeWaveColor=0\nfWarpAnimSpeed=0.000\nwarp=0.000\nzoom=1.000\nrot=0.000\nob_size=0.000\nib_size=0.000\nnMotionVectorsX=0.000\nnMotionVectorsY=0.000\nmv_a=0.000\n";
 const SKIP: [&str; 5] = ["strobe", "empty", "broken", "transition", "slow"];
 const SWITCH_SECONDS: f32 = 30.0;
 /// A NEXT/RANDOM within this long of the scene loading is a skip (a no).
@@ -68,6 +71,9 @@ struct Stage {
     md: Milkdrop,
     /// The loudest value MilkDrop's spectrum has shown, the scale of the scene's.
     spectrum_peak: f32,
+    /// Where the scene's own time went last frame, in ms: hearing,
+    /// MilkDrop's step, the native scene.
+    cost: [f32; 3],
     synth: hud::Synth,
     audio: &'static str,
     warp: Vec<[f32; 2]>,
@@ -84,11 +90,16 @@ impl Scene for Stage {
         target: &wgpu::TextureView,
         info: &FrameInfo,
     ) {
+        let began = Instant::now();
         let heard = self.listen();
         let heard = heard.as_ref().map(|(l, r)| (l.as_slice(), r.as_slice()));
+        let listened = Instant::now();
         if let Err(e) = self.md.frame(info.time, heard) {
             self.hub.log("milkdrop", Level::Error, format!("{e:#}"));
         }
+        let stepped = Instant::now();
+        let ms = |d: Duration| d.as_secs_f32() * 1000.0;
+        self.cost = [ms(listened - began), ms(stepped - listened), 0.0];
         for (fatal, m) in self.md.messages() {
             self.hub.log(
                 "milkdrop",
@@ -127,6 +138,7 @@ impl Scene for Stage {
                 spectrum,
                 accents: accents(&state),
             });
+            self.cost[2] = ms(stepped.elapsed());
         } else {
             self.md.blit(&gpu.device, enc, target, info.format);
         }
@@ -235,6 +247,11 @@ pub struct Show {
     pilot: droid::pilot::Pilot,
     /// The taste file, in the app's files dir beside `skipped.txt`.
     pilot_file: PathBuf,
+    /// What the GPU spent on the last frame it has timed (0 when it cannot).
+    gpu_ms: f32,
+    /// A preset that does nothing, for MilkDrop to step while a native scene
+    /// is the picture, and whether it is the one loaded.
+    quiet: (PathBuf, bool),
 }
 
 impl Show {
@@ -299,6 +316,10 @@ impl Show {
         let scene_names: Vec<String> = order.iter().map(|s| s.name(&library)).collect();
         let cut_names = crate::cuts::web_names(&files.root);
         let pilot_file = files.pilot.clone();
+        // written fresh each start: it is ours, and tiny
+        let quiet = files.root.join("quiet.milk");
+        let _ = std::fs::write(&quiet, QUIET);
+        let quiet = (quiet, false);
         let pilot = droid::pilot::Pilot::from_file(&pilot_file, &scene_names, &cut_names, seed);
         let total = library.presets.len() + native.names().len();
         hub.log(
@@ -347,6 +368,7 @@ impl Show {
                 hub,
                 md,
                 spectrum_peak: 0.0,
+                cost: [0.0; 3],
                 synth: Default::default(),
                 audio: "",
                 warp: vec![],
@@ -361,6 +383,8 @@ impl Show {
             avoided_native,
             pilot,
             pilot_file,
+            gpu_ms: 0.0,
+            quiet,
         };
         // The scenes csquared put in the skipped list are never played again.
         for name in std::fs::read_to_string(&files.skipped)
@@ -392,6 +416,7 @@ impl Show {
         self.rotation.switched(start);
         let name = self.library.name(path);
         let loaded = self.stage.md.load(path, blend);
+        self.quiet.1 = false;
         self.pace.restart(Instant::now());
         match loaded {
             Ok(()) => {
@@ -432,6 +457,12 @@ impl Show {
             Ok(scene) => {
                 self.stage.native = Some(scene);
                 self.stage.md.set_scale(UNSEEN);
+                // MilkDrop goes on hearing for the scene (levels, spectrum),
+                // but a preset's equations are most of a frame's work on the
+                // CPU and nobody sees them: it steps one that has none.
+                if !self.quiet.1 {
+                    self.quiet.1 = self.stage.md.load(&self.quiet.0, 0.0).is_ok();
+                }
                 self.loaded = Instant::now();
                 let (w, h) = self.scene;
                 self.hub().update(|s| {
@@ -989,6 +1020,16 @@ impl Show {
         comp.set_look(look);
     }
 
+    /// The GPU's time on the newest frame it has timed, in ms.
+    pub fn gpu_ms(&self) -> f32 {
+        self.gpu_ms
+    }
+
+    /// The scene's own time last frame, in ms: hearing, MilkDrop, native.
+    pub fn cost(&self) -> [f32; 3] {
+        self.stage.cost
+    }
+
     pub fn frame(&mut self, comp: &mut Compositor) -> anyhow::Result<()> {
         self.link.refresh_ip();
         self.plug.check(&self.link.hub);
@@ -999,6 +1040,7 @@ impl Show {
         let state = self.hub().state();
         self.follow(comp, &state);
         let stats = comp.frame(&mut self.stage)?;
+        self.gpu_ms = stats.gpu_ms;
         let (wave, spectrum) = self.stage.md.sound();
         let sound = Sound::new(&wave, &spectrum, self.stage.md.levels());
         comp.set_bass(sound.levels[0]);
