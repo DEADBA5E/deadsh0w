@@ -114,19 +114,24 @@ fn sample(band: &[f32], hz: f32, t: f32) -> f32 {
     band.get((t.max(0.0) * hz) as usize).copied().unwrap_or(0.0)
 }
 
-/// A viz frame as a premultiplied layer: what is bright shows, what is dark
-/// lets MilkDrop through.
+/// How much of MilkDrop a cut's brightest pixel hides. Low, so a cut adds
+/// its light to V1Z and never covers it: a preset change always shows.
+const COVER: f32 = 0.3;
+
+/// A viz frame as a premultiplied layer: what is bright adds its light, what
+/// is dark lets MilkDrop through untouched.
 fn layer(frame: &Frame, opacity: f32, out: &mut Vec<u8>) {
     out.clear();
     out.reserve(frame.pixels.len());
     for px in frame.pixels.as_chunks::<4>().0 {
-        let top = px[0].max(px[1]).max(px[2]) as f32 / 255.0;
+        let top = f32::from(px[0].max(px[1]).max(px[2])) / 255.0;
         let a = ((top - 0.06) * 1.8).clamp(0.0, 1.0) * opacity;
+        let light = |c: u8| (f32::from(c) * a) as u8;
         out.extend_from_slice(&[
-            (px[0] as f32 * a) as u8,
-            (px[1] as f32 * a) as u8,
-            (px[2] as f32 * a) as u8,
-            (a * 255.0) as u8,
+            light(px[0]),
+            light(px[1]),
+            light(px[2]),
+            (a * COVER * 255.0) as u8,
         ]);
     }
 }
