@@ -1,15 +1,43 @@
-//! The native WGSL scenes: full-frame shader passes drawn into the same target
-//! MilkDrop blits to. A scene is one `.wgsl` file under `native/`, compiled
+//! The native scenes, drawn into the same target MilkDrop blits to. Anything
+//! that implements [`Native`] is one: it is handed the GPU and the frame each
+//! tick and draws what it likes. There are two kinds. The drop-in kind is one
+//! `.wgsl` file under `native/`, a full-frame shader pass ([`Scene`]), compiled
 //! under a shared prologue (the fullscreen triangle and the one uniform block
 //! in `scene::PROLOGUE`). A shader that fails to compile is an error the caller
 //! logs and skips — never a crash — because it is compiled inside a wgpu
-//! validation scope.
+//! validation scope. The other kind is written in Rust and compiled into the
+//! app (`crate::kernel`).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// How long a scene takes to crossfade in (and the same blend the presets use).
 const BLEND: f32 = 2.7;
+
+/// What a native scene is handed each frame: the GPU, the pass to draw into,
+/// and what the show knows.
+pub struct Frame<'a> {
+    /// For a scene that makes textures or buffers as it goes.
+    #[allow(dead_code)]
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub enc: &'a mut wgpu::CommandEncoder,
+    /// The scene's target. It holds the frame before; a scene that loads it
+    /// and blends by its own fade dissolves in.
+    pub target: &'a wgpu::TextureView,
+    pub info: &'a render::FrameInfo,
+    /// The lead deck's beat, or two a second with no deck.
+    pub beat: f32,
+    /// Bass, mid, treble, as MilkDrop hears them (near 1 on a steady track).
+    pub levels: [f32; 3],
+    /// The palette's three accent colors.
+    pub accents: [[f32; 3]; 3],
+}
+
+/// A native scene: one WGSL file, or Rust in `crate::kernel`.
+pub trait Native: Send {
+    fn frame(&mut self, f: &mut Frame<'_>);
+}
 
 /// The compiled scene: its pipeline and the uniform block it reads.
 pub struct Scene {
@@ -87,22 +115,24 @@ impl Scene {
             last_time: 0.0,
         })
     }
+}
 
-    /// Draw one frame into `target`. The pass loads (never clears) and blends
+impl Native for Scene {
+    /// Draw one frame into the target. The pass loads (never clears) and blends
     /// by the crossfade, so a load dissolves from the frame
     /// already in the target — the same cheap blend the presets get.
-    #[allow(clippy::too_many_arguments)]
-    pub fn render(
-        &mut self,
-        _device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        enc: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        info: &render::FrameInfo,
-        beat: f32,
-        levels: [f32; 3],
-        accents: [[f32; 3]; 3],
-    ) {
+    fn frame(&mut self, f: &mut Frame<'_>) {
+        let Frame {
+            queue,
+            enc,
+            target,
+            info,
+            beat,
+            levels,
+            accents,
+            ..
+        } = f;
+        let (beat, levels, accents) = (*beat, *levels, *accents);
         let mut dt = (info.time - self.last_time) as f32;
         self.last_time = info.time;
         if !(dt > 0.0 && dt < 1.0) {
@@ -143,7 +173,7 @@ impl Scene {
     }
 }
 
-/// The scenes under `native/`: their names and their sources.
+/// The native scenes: the `.wgsl` files under `native/` and the kernel's.
 pub struct Scenes {
     root: PathBuf,
     names: Vec<String>,
@@ -161,7 +191,9 @@ impl Scenes {
             .filter(|p| p.is_file())
             .filter_map(|p| scene::name(root, &p))
             .collect();
+        names.extend(crate::kernel::names());
         names.sort();
+        names.dedup();
         Self {
             root: root.to_path_buf(),
             names,
@@ -172,11 +204,31 @@ impl Scenes {
         &self.names
     }
 
-    pub fn find(&self, name: &str) -> Option<PathBuf> {
+    /// Whether there is a scene of this name: a kernel scene or a file.
+    pub fn has(&self, name: &str) -> bool {
+        crate::kernel::find(name).is_some() || self.find(name).is_some()
+    }
+
+    fn find(&self, name: &str) -> Option<PathBuf> {
         scene::file(&self.root, name).filter(|p| p.is_file())
     }
 
-    pub fn source(&self, name: &str) -> anyhow::Result<String> {
+    /// Make the scene ready to draw. A kernel scene wins over a file of its
+    /// name; a bad shader is an `Err`, never a crash.
+    pub fn open(
+        &self,
+        device: &wgpu::Device,
+        name: &str,
+        format: wgpu::TextureFormat,
+    ) -> anyhow::Result<Box<dyn Native>> {
+        if let Some(make) = crate::kernel::find(name) {
+            return make(device, format);
+        }
+        let source = self.source(name)?;
+        Ok(Box::new(Scene::compile(device, name, &source, format)?))
+    }
+
+    fn source(&self, name: &str) -> anyhow::Result<String> {
         let path = self
             .find(name)
             .ok_or_else(|| anyhow::anyhow!("no scene named {name:?}"))?;

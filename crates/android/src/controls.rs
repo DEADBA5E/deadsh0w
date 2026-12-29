@@ -101,6 +101,11 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
         ),
         control("qr", "QR", Setting::On(s.qr.unwrap_or(false))),
         control("hud.id", "ID", Setting::On(s.id)),
+        control(
+            "hud.title",
+            "TITLE",
+            Setting::On(crate::huddraw::TITLE.load(std::sync::atomic::Ordering::Relaxed)),
+        ),
         Control {
             options: ["full", "compact", "hidden"]
                 .iter()
@@ -183,6 +188,9 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
         ("qr", Setting::On(on)) => hub.update(|s| (s.qr, s.id) = (Some(on), s.id && !on)),
         ("hud.id", Setting::On(on)) => {
             hub.update(|s| (s.id, s.qr) = (on, s.qr.map(|qr| qr && !on)))
+        }
+        ("hud.title", Setting::On(on)) => {
+            crate::huddraw::TITLE.store(on, std::sync::atomic::Ordering::Relaxed);
         }
         ("hud.mode", Setting::Pick(name)) => {
             let mode = match name.as_str() {

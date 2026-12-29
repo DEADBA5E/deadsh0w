@@ -65,7 +65,7 @@ struct Stage {
     warp: Vec<[f32; 2]>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    native: Option<native::Scene>,
+    native: Option<Box<dyn native::Native>>,
 }
 
 impl Scene for Stage {
@@ -95,16 +95,16 @@ impl Scene for Stage {
                 .hub
                 .lead()
                 .map_or(info.time as f32 * 2.0, |lead| lead.beats(now) as f32);
-            scene.render(
-                &self.device,
-                &self.queue,
+            scene.frame(&mut native::Frame {
+                device: &self.device,
+                queue: &self.queue,
                 enc,
                 target,
                 info,
                 beat,
-                self.md.levels(),
-                accents(&state),
-            );
+                levels: self.md.levels(),
+                accents: accents(&state),
+            });
         } else {
             self.md.blit(&gpu.device, enc, target, info.format);
         }
@@ -138,13 +138,6 @@ impl Stage {
         }?;
         self.hub.publish_audio(&window.0, &window.1);
         Some(window)
-    }
-
-    /// Load a native scene, compiling its WGSL. The caller logs any error.
-    fn load_native(&mut self, name: &str, source: &str) -> anyhow::Result<()> {
-        let scene = native::Scene::compile(&self.device, name, source, render::SCENE_FORMAT)?;
-        self.native = Some(scene);
-        Ok(())
     }
 }
 
@@ -234,7 +227,7 @@ impl Show {
         {
             if let Some(path) = library.find(name).map(Path::to_path_buf) {
                 avoided.insert(path);
-            } else if scene::is_native(name) && native.find(name).is_some() {
+            } else if scene::is_native(name) && native.has(name) {
                 avoided_native.insert(name.to_owned());
             }
         }
@@ -359,6 +352,8 @@ impl Show {
         self.pace.restart(Instant::now());
         match loaded {
             Ok(()) => {
+                // MilkDrop is the picture again: a native scene on air steps down
+                self.stage.native = None;
                 self.loaded = Instant::now();
                 self.set_reduced(self.heavy.contains(path));
                 self.hub().log(
@@ -388,18 +383,14 @@ impl Show {
 
     fn load_native(&mut self, name: &str) -> bool {
         let start = Instant::now();
-        let source = match self.native.source(name) {
-            Ok(source) => source,
-            Err(e) => {
-                self.hub()
-                    .log("scene", Level::Error, format!("{name}: {e:#}"));
-                return false;
-            }
-        };
         self.rotation.switched(start);
         self.pace.restart(Instant::now());
-        match self.stage.load_native(name, &source) {
-            Ok(()) => {
+        match self
+            .native
+            .open(&self.stage.device, name, render::SCENE_FORMAT)
+        {
+            Ok(scene) => {
+                self.stage.native = Some(scene);
                 self.loaded = Instant::now();
                 let (w, h) = self.scene;
                 self.hub().update(|s| {
@@ -724,7 +715,7 @@ impl Show {
                 let name = name.trim_end_matches(".milk").trim_end_matches(".wgsl");
                 if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
                     self.play(SceneId::Milkdrop(path), BLEND);
-                } else if scene::is_native(name) && self.native.find(name).is_some() {
+                } else if scene::is_native(name) && self.native.has(name) {
                     self.play(SceneId::Native(name.to_owned()), BLEND);
                 } else {
                     self.hub().log(

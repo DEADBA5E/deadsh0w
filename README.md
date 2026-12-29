@@ -105,14 +105,24 @@ no sidecar processes.
   corner and resize by the grip on their edge.
 - **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
   whole Cream of the Crop library to the droid.
-- **native scenes**: `android/scenes/` holds WGSL fragment shaders, one file a
-  scene, bundled under a top `native/` folder so NEXT, RANDOM, cues and the
-  SCENES page treat them like presets. The first is `native/mandelbrot`, a
-  zoom that never ends or starts over (it zooms into a self-similar point,
-  and names the depth of one repeat in a `// zoom-period:` comment, which
-  the depth is kept inside), colored by the palette's accents; a scene draws a full-frame
-  pass into the same target MilkDrop blits to (under the art), and one that
-  won't compile is logged and skipped.
+- **native scenes** sit in the same rotation as the presets under a top
+  `native/` folder, so NEXT, RANDOM, cues and the SCENES page treat them
+  alike. They draw into the same target MilkDrop blits to (under the art).
+  There are two kinds:
+  - **drop-ins**: `android/scenes/*.wgsl`, one fragment shader a scene; one
+    that won't compile is logged and skipped. The Mandelbrots are these:
+    seven zooms that never end or start over, each into a different
+    self-similar point (`android/scenes/mandelbrots.py` writes them from a
+    table of points; each names the depth of one repeat in a
+    `// zoom-period:` comment, which the depth is kept inside), colored by
+    the palette's accents.
+  - **kernel scenes**: Rust compiled into the app (`crates/android/src/kernel/`,
+    one line in its `SCENES` table). A kernel scene is handed the GPU and
+    the frame and does what it likes. The first is `native/sandplate`:
+    24,000 grains on a driven Chladni plate, stepped on the CPU and drawn
+    as instanced quads.
+- **the output's HUD** (V1Z's strip with the track on air) starts hidden;
+  HUD MODE in the MIX drawer shows it, and TITLE turns the track's name off.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever
   sent that controls a deck).
 

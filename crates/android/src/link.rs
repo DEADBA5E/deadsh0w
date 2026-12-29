@@ -71,7 +71,7 @@ impl Link {
         let ip = wifi_ip().map_or_else(|| "localhost".into(), |ip| ip.to_string());
         let url = format!("http://{ip}:{PORT}/tracker");
         let (hub, actions) = Hub::new(State {
-            mode: HudMode::Compact,
+            mode: HudMode::Hidden,
             url: url.clone(),
             host: name.clone(),
             engine: "MilkDrop 2.25c".into(),

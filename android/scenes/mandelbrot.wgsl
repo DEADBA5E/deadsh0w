@@ -1,35 +1,43 @@
 // native/mandelbrot: a zoom into the Mandelbrot set that never ends and never
-// starts over, colored through the three accent colors.
+// starts over: a three-armed dendrite. Written by mandelbrots.py; change it there.
 //
-// It zooms into a Misiurewicz point: a c whose orbit of 0 lands, after four
+// It zooms into a Misiurewicz point: a c whose orbit of 0 lands, after 4
 // steps, on a fixed point A it never leaves. Around such a point the set is
-// self-similar: magnify by |2A| and turn by arg(2A) and it is the same picture
-// (Tan Lei, 1990). Three such steps turn it almost exactly once round, so the
-// picture repeats every 3 ln|2A| e-folds of zoom, and u.zoom is kept inside
-// that period (crates/scene/src/zoom.rs): at the wrap nothing changes.
+// self-similar: magnify by |2A| = 1.3283 and turn by 119.55 degrees and it is the
+// same picture (Tan Lei, 1990). 3 such steps turn it 1.34 degrees short of whole
+// turns, so the picture repeats every 0.8518 e-folds of zoom, and u.zoom is
+// kept inside that period (crates/scene/src/zoom.rs): at the wrap nothing changes.
 //
-// zoom-period: 0.8517678028847219
+// zoom-period: 0.8517678028847229
 //
 // f32 cannot hold a point this deep, so nothing here is a point of the plane:
 // a pixel is its offset d from C, and the orbit is carried as its offset from
 // C's own orbit (z = Z[n] + w), which f32 holds exactly as well however small.
 
-// The orbit of 0 under z*z + C, C = -0.10109636384562218 + 0.9562865108091415i:
-// Z[4] is the fixed point A, and every later step is A again.
+// The orbit of 0 under z*z + C, C = -0.10109636384562219 + 0.9562865108091415i:
+// the last is the fixed point A, and every later step is A again.
+const LAST: i32 = 4;
 const ORBIT: array<vec2<f32>, 5> = array<vec2<f32>, 5>(
     vec2<f32>(0.0, 0.0),
-    vec2<f32>(-0.10109636384562218, 0.9562865108091415),
+    vec2<f32>(-0.10109636384562219, 0.9562865108091415),
     vec2<f32>(-1.005359779818338, 0.7629323327342985),
-    vec2<f32>(0.3275861786993566, -0.5777564532989491),
-    vec2<f32>(-0.32758617869935613, 0.5777564532989495),
+    vec2<f32>(0.3275861786993565, -0.5777564532989491),
+    vec2<f32>(-0.3275861786993562, 0.5777564532989496),
 );
-const PERIOD: f32 = 0.8517678028847219;
-// What is left of three turns of arg(2A) after a whole turn is taken off, in radians.
-const TURN: f32 = -0.023399272963460227;
+const PERIOD: f32 = 0.8517678028847229;
+// What is left of the period's turns after the whole ones are taken off, in radians.
+const TURN: f32 = -0.023399272963464668;
+// A period deeper every point takes this many steps more to leave.
+const REPEATS: f32 = 3.0;
 // The plane's width across the screen at the start of a period: deep enough
 // that the repeat is exact to a small part of a pixel.
-const WIDTH: f32 = 0.00004;
-const STEPS: i32 = 220;
+const WIDTH: f32 = 4e-05;
+// The most steps a pixel is given at the start of a period (it grows by
+// REPEATS across it, so the same pixels give up at the wrap), and the loop's bound.
+const BASE: f32 = 106.0;
+const STEPS: i32 = 110;
+// How many steps one turn of the colors takes.
+const CYCLE: f32 = 24.0;
 
 fn mul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
@@ -45,13 +53,17 @@ fn gradient(t: f32) -> vec3<f32> {
     return mix(a, b, smoothstep(0.0, 1.0, f));
 }
 
-// Smooth escape time of the pixel at offset d from C; STEPS when it stays.
-fn escape(d: vec2<f32>) -> f32 {
+// Smooth escape time of the pixel at offset d from C; STEPS when it has not
+// left within `limit` steps.
+fn escape(d: vec2<f32>, limit: f32) -> f32 {
     var w: vec2<f32> = vec2<f32>(0.0);
     for (var n: i32 = 0; n < STEPS; n = n + 1) {
-        let at = ORBIT[min(n, 4)];
+        if (f32(n) > limit) {
+            break;
+        }
+        let at = ORBIT[min(n, LAST)];
         w = 2.0 * mul(at, w) + mul(w, w) + d;
-        let z = ORBIT[min(n + 1, 4)] + w;
+        let z = ORBIT[min(n + 1, LAST)] + w;
         let m = dot(z, z);
         if (m > 65536.0) {
             return f32(n) + 4.0 - log2(log2(m));
@@ -69,10 +81,9 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let scale = WIDTH * exp(-PERIOD * through);
     let p = (in.uv - vec2<f32>(0.5)) * vec2<f32>(1.0, 1.0 / aspect);
     let d = mul(p, vec2<f32>(cos(-turn), sin(-turn))) * scale;
-    let m = escape(d);
-    // a period deeper every point takes three steps more to leave: taking
-    // them off as the period goes keeps the colors whole across the wrap
-    var rgb = gradient((m - 3.0 * through) / 24.0);
+    let m = escape(d, BASE + REPEATS * through);
+    // taking the period's extra steps off as it goes keeps the colors whole across the wrap
+    var rgb = gradient((m - REPEATS * through) / CYCLE);
     if (m >= f32(STEPS)) {
         // the set itself, dark, tinted by the cool accent
         rgb = u.accents[0] * 0.12;

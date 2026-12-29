@@ -10,6 +10,7 @@ mod controls;
 mod cuts;
 mod huddraw;
 mod input;
+mod kernel;
 mod lights;
 mod link;
 mod mic;

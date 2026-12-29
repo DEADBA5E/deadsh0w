@@ -17,6 +17,9 @@ const FRAME: (u32, u32) = (1920, 1080);
 /// The meters move every frame; redraw them at most this often.
 const METER_EVERY: Duration = Duration::from_millis(66);
 
+/// The HUD shows the track on air's artist and title (the drawer's TITLE switch).
+pub static TITLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub struct Hud {
     pub slot: Arc<LayerSlot>,
     last: Option<Spec>,
@@ -51,6 +54,7 @@ impl Hud {
             },
             opacity: state.hud_opacity,
             show_ids: state.id,
+            show_title: TITLE.load(std::sync::atomic::Ordering::Relaxed),
             now: Track {
                 artist: state.now.artist.clone(),
                 title: state.now.title.clone(),

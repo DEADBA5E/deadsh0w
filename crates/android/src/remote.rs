@@ -108,7 +108,7 @@ impl Remote {
                             // import refuses a sheet for another track than the
                             // one in the lane; a POST for one is answered so,
                             // and the edit is not ours to hold.
-                            if shared.track.is_empty() || sheet.track != shared.track {
+                            if shared.track.is_empty() || *sheet.track != *shared.track {
                                 return StatusCode::CONFLICT.into_response();
                             }
                             let stamp = stamp_of(&sheet.track, &sheet.cues, sheet.delay_ms);

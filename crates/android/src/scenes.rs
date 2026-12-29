@@ -240,7 +240,7 @@ impl Scenes {
 /// A frame this dark says nothing about the scene.
 fn black(taken: &[u8]) -> bool {
     let mut lit = 0u64;
-    for px in taken.chunks_exact(4) {
+    for px in taken.as_chunks::<4>().0 {
         lit += u64::from(px[0]) + u64::from(px[1]) + u64::from(px[2]);
     }
     let n = (taken.len() / 4) as u64;

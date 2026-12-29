@@ -82,6 +82,8 @@ pub struct Spec {
     pub opacity: f32,
     /// `hud.id`: show the track IDs in the corner.
     pub show_ids: bool,
+    /// Show the track on air's artist and title. Off, or with no track, there is no title at all.
+    pub show_title: bool,
     pub now: Track,
     pub playing: Vec<Track>,
     /// Bass, mid, treb levels (the meters).
@@ -93,6 +95,7 @@ impl Spec {
     pub fn same_content(&self, other: &Spec) -> bool {
         self.mode == other.mode
             && self.show_ids == other.show_ids
+            && self.show_title == other.show_title
             && (self.opacity - other.opacity).abs() < 0.001
             && self.now == other.now
             && self.playing == other.playing
@@ -202,7 +205,7 @@ impl Canvas {
 
     fn premultiply(mut self, opacity: f32) -> Vec<u8> {
         let o = opacity.clamp(0.0, 1.0);
-        for p in self.px.chunks_exact_mut(4) {
+        for p in self.px.as_chunks_mut::<4>().0 {
             let a = p[3] as f32 / 255.0 * o;
             p[0] = (p[0] as f32 * a).round() as u8;
             p[1] = (p[1] as f32 * a).round() as u8;
@@ -330,7 +333,7 @@ fn panel(canvas: &mut Canvas, spec: &Spec, vh: f32) {
 
     let mut y = pad;
     let text_w = panel_w - pad * 2.0;
-    if !spec.now.artist.is_empty() {
+    if spec.show_title && !spec.now.artist.is_empty() {
         text(
             canvas,
             x0 + pad,
@@ -342,10 +345,11 @@ fn panel(canvas: &mut Canvas, spec: &Spec, vh: f32) {
         );
         y += line_height(font * 0.85);
     }
-    let title = if spec.now.title.is_empty() {
-        "untitled"
+    // no track, or the title switched off: no words (V1Z says "untitled")
+    let title = if spec.show_title {
+        spec.now.title.as_str()
     } else {
-        &spec.now.title
+        ""
     };
     text(
         canvas,
@@ -377,7 +381,7 @@ fn strip(canvas: &mut Canvas, spec: &Spec, vh: f32) {
     let text_w = (canvas.width as f32 - indent - pad_x - bars_w - font).max(font);
 
     let mut y = y0 + pad_y;
-    if !spec.now.artist.is_empty() {
+    if spec.show_title && !spec.now.artist.is_empty() {
         text(
             canvas,
             indent,
@@ -389,10 +393,11 @@ fn strip(canvas: &mut Canvas, spec: &Spec, vh: f32) {
         );
         y += line_height(font * 0.8);
     }
-    let title = if spec.now.title.is_empty() {
-        "untitled"
+    // no track, or the title switched off: no words (V1Z says "untitled")
+    let title = if spec.show_title {
+        spec.now.title.as_str()
     } else {
-        &spec.now.title
+        ""
     };
     text(
         canvas,
@@ -578,6 +583,7 @@ mod tests {
             mode: Mode::Hidden,
             opacity: 1.0,
             show_ids: false,
+            show_title: true,
             now: track("A", "B"),
             playing: vec![],
             meters: [0.0; 3],
@@ -591,6 +597,7 @@ mod tests {
             mode: Mode::Full,
             opacity: 0.5,
             show_ids: false,
+            show_title: true,
             now: track("A", "B"),
             playing: vec![],
             meters: [0.0; 3],
@@ -622,6 +629,7 @@ mod tests {
             mode: Mode::Compact,
             opacity: 1.0,
             show_ids: true,
+            show_title: true,
             now: track("A", "B"),
             playing: vec![track("A", "B")],
             meters: [0.1, 0.2, 0.3],

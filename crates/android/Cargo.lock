@@ -764,6 +764,7 @@ dependencies = [
  "prodjlink",
  "qrcode",
  "raw-window-handle",
+ "rend3r",
  "render",
  "scene",
  "serde",
@@ -3007,6 +3008,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reading"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3057,6 +3066,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "663ba70707f96e871406fe10d68128412e619b06d1d47cb91c3a4c6501176240"
 dependencies = [
  "bytecheck",
+]
+
+[[package]]
+name = "rend3r"
+version = "0.1.0"
+dependencies = [
+ "reading",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
