@@ -31,7 +31,7 @@ use bytes::Bytes;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::{mpsc, OnceCell};
 use webrtc::api::interceptor_registry::register_default_interceptors;
-use webrtc::api::media_engine::{MediaEngine, MIME_TYPE_H264};
+use webrtc::api::media_engine::{MediaEngine, MIME_TYPE_H264, MIME_TYPE_VP8};
 use webrtc::api::setting_engine::SettingEngine;
 use webrtc::api::APIBuilder;
 use webrtc::ice::mdns::MulticastDnsMode;
@@ -66,11 +66,37 @@ const H264_FMTP: &str = "level-asymmetry-allowed=1;packetization-mode=1;profile-
 
 const PLAYER: &str = include_str!("player.html");
 
-/// One H.264 access unit, as the encoder made it.
+/// What a unit is encoded as. H.264 is the stream; VP8 is for the browsers
+/// that offer no H.264 (Firefox and its kin without their OpenH264 plugin).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Codec {
+    #[default]
+    H264,
+    Vp8,
+}
+
+impl Codec {
+    pub const ALL: [Codec; 2] = [Codec::H264, Codec::Vp8];
+
+    /// The codec to send a viewer, from what its offer lists.
+    fn offered(offer: &str) -> Option<Self> {
+        let offer = offer.to_ascii_uppercase();
+        if offer.contains("H264/90000") {
+            Some(Codec::H264)
+        } else if offer.contains("VP8/90000") {
+            Some(Codec::Vp8)
+        } else {
+            None
+        }
+    }
+}
+
+/// One encoded frame, as the encoder made it.
 pub struct Unit {
-    /// One Annex-B access unit.
+    pub codec: Codec,
+    /// H.264: one Annex-B access unit. VP8: one frame.
     pub data: Vec<u8>,
-    /// It holds an IDR picture.
+    /// It holds a keyframe (H.264: an IDR picture).
     pub keyframe: bool,
     /// How long it is shown: the gap to the next unit's presentation time.
     pub duration: Duration,
@@ -107,12 +133,13 @@ struct Inner {
     peers: Mutex<HashMap<String, Arc<Peer>>>,
     /// The latest SPS+PPS seen, for a keyframe that arrives without them.
     params: Mutex<Option<Bytes>>,
-    keyframe: AtomicBool,
+    keyframe: [AtomicBool; 2],
     mux: OnceCell<(Arc<UDPMuxDefault>, u16)>,
     next_id: AtomicU64,
 }
 
 struct Peer {
+    codec: Codec,
     pc: Arc<RTCPeerConnection>,
     tx: mpsc::Sender<Sample>,
     connected: AtomicBool,
@@ -139,7 +166,7 @@ impl Feed {
                 opts,
                 peers: Mutex::new(HashMap::new()),
                 params: Mutex::new(None),
-                keyframe: AtomicBool::new(false),
+                keyframe: Default::default(),
                 mux: OnceCell::new(),
                 next_id: AtomicU64::new(0),
             }),
@@ -151,7 +178,7 @@ impl Feed {
     pub fn push(&self, unit: Unit) {
         let inner = &self.inner;
         let mut cached = None;
-        if unit.keyframe {
+        if unit.keyframe && unit.codec == Codec::H264 {
             let mut params = inner.params.lock().unwrap();
             match annexb::parameter_sets(&unit.data) {
                 Some(ps) => *params = Some(Bytes::from(ps)),
@@ -160,7 +187,8 @@ impl Feed {
             }
         }
         let peers = inner.peers.lock().unwrap();
-        if !peers.values().any(|p| p.connected.load(Ordering::Relaxed)) {
+        let mine = |p: &Peer| p.codec == unit.codec && p.connected.load(Ordering::Relaxed);
+        if !peers.values().any(|p| mine(p)) {
             return;
         }
         let data = match cached {
@@ -173,13 +201,13 @@ impl Feed {
             None => Bytes::from(unit.data),
         };
         for peer in peers.values() {
-            if !peer.connected.load(Ordering::Relaxed) {
+            if !mine(peer) {
                 continue;
             }
             if peer.waiting.load(Ordering::Relaxed) && !unit.keyframe {
                 if peer.starved.fetch_add(1, Ordering::Relaxed) + 1 >= STARVED {
                     peer.starved.store(0, Ordering::Relaxed);
-                    inner.keyframe.store(true, Ordering::Relaxed);
+                    inner.want_keyframe();
                 }
                 continue;
             }
@@ -197,25 +225,35 @@ impl Feed {
                 Err(_) => {
                     peer.waiting.store(true, Ordering::Relaxed);
                     peer.starved.store(0, Ordering::Relaxed);
-                    inner.keyframe.store(true, Ordering::Relaxed);
+                    inner.want_keyframe();
                 }
             }
         }
     }
 
-    /// Connected viewers. At 0 the encoder can idle.
+    /// Connected viewers, of every codec.
     pub fn viewers(&self) -> usize {
+        Codec::ALL.iter().map(|c| self.viewers_of(*c)).sum()
+    }
+
+    /// Connected viewers of one codec. At 0 its encoder can idle.
+    pub fn viewers_of(&self, codec: Codec) -> usize {
         let peers = self.inner.peers.lock().unwrap();
         peers
             .values()
-            .filter(|p| p.connected.load(Ordering::Relaxed))
+            .filter(|p| p.codec == codec && p.connected.load(Ordering::Relaxed))
             .count()
     }
 
     /// True once after a viewer connects, loses a picture (PLI/FIR) or falls
     /// behind: the encoder should make its next frame an IDR.
     pub fn take_keyframe_request(&self) -> bool {
-        self.inner.keyframe.swap(false, Ordering::Relaxed)
+        self.take_keyframe_request_of(Codec::H264)
+    }
+
+    /// The same, for one codec's encoder.
+    pub fn take_keyframe_request_of(&self, codec: Codec) -> bool {
+        self.inner.keyframe[codec as usize].swap(false, Ordering::Relaxed)
     }
 
     /// The UDP port media leaves from, once bound.
@@ -225,6 +263,12 @@ impl Feed {
 }
 
 impl Inner {
+    fn want_keyframe(&self) {
+        for k in &self.keyframe {
+            k.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// The one UDP socket every session shares, bound on first use.
     async fn mux(&self) -> anyhow::Result<Arc<UDPMuxDefault>> {
         let mux = self
@@ -336,14 +380,23 @@ async fn open_session(
     offer: String,
     how: Advertise,
 ) -> anyhow::Result<(String, String)> {
+    let codec = Codec::offered(&offer).context("offer")?;
     let offer = RTCSessionDescription::offer(offer).context("offer")?;
     let pc = Arc::new(new_peer_connection(inner.mux().await?, how).await?);
 
     let track = Arc::new(TrackLocalStaticSample::new(
         RTCRtpCodecCapability {
-            mime_type: MIME_TYPE_H264.to_owned(),
+            mime_type: match codec {
+                Codec::H264 => MIME_TYPE_H264,
+                Codec::Vp8 => MIME_TYPE_VP8,
+            }
+            .to_owned(),
             clock_rate: 90000,
-            sdp_fmtp_line: H264_FMTP.to_owned(),
+            sdp_fmtp_line: match codec {
+                Codec::H264 => H264_FMTP,
+                Codec::Vp8 => "",
+            }
+            .to_owned(),
             ..Default::default()
         },
         "video".to_owned(),
@@ -379,6 +432,7 @@ async fn open_session(
     let id = inner.session_id();
     let (tx, rx) = mpsc::channel(QUEUE);
     let peer = Arc::new(Peer {
+        codec,
         pc: pc.clone(),
         tx,
         connected: AtomicBool::new(false),
@@ -397,7 +451,7 @@ async fn open_session(
             RTCPeerConnectionState::Connected => {
                 if let (Some(inner), Some(peer)) = (weak.upgrade(), weak_peer.upgrade()) {
                     peer.connected.store(true, Ordering::Relaxed);
-                    inner.keyframe.store(true, Ordering::Relaxed);
+                    inner.want_keyframe();
                 }
             }
             RTCPeerConnectionState::Disconnected
@@ -448,7 +502,7 @@ async fn read_feedback(sender: Arc<RTCRtpSender>, inner: Weak<Inner>) {
         });
         if lost {
             match inner.upgrade() {
-                Some(inner) => inner.keyframe.store(true, Ordering::Relaxed),
+                Some(inner) => inner.want_keyframe(),
                 None => break,
             }
         }
@@ -622,12 +676,12 @@ async fn whep(State(feed): State<Feed>, req: Request) -> Response {
     let Ok(offer) = String::from_utf8(body.to_vec()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    // The stream is H.264 and nothing else: a viewer that does not offer it
-    // is told so, in words its page can show.
-    if offer.contains("m=video") && !offer.to_ascii_uppercase().contains("H264/90000") {
+    // H.264 is the stream, VP8 the fallback: a viewer that offers neither is
+    // told so, in words its page can show.
+    if offer.contains("m=video") && Codec::offered(&offer).is_none() {
         return (
             StatusCode::NOT_ACCEPTABLE,
-            "this browser did not offer H.264, and the stream is H.264",
+            "this browser offered neither H.264 nor VP8",
         )
             .into_response();
     }

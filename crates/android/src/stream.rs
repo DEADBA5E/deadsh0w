@@ -1,5 +1,6 @@
-//! The stream: the renderer's frames through Android's H.264 encoder into the
-//! WHEP server viewers connect to. The encoder only runs while someone watches.
+//! The stream: the renderer's frames through Android's encoders into the WHEP
+//! server viewers connect to. H.264 is the stream; VP8 is made beside it for a
+//! browser that offers no H.264. An encoder only runs while someone watches it.
 
 use ndk::media::media_codec::{DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection};
 use ndk::media::media_format::MediaFormat;
@@ -36,8 +37,9 @@ pub struct Encoder {
 
 pub struct Stream {
     feed: whep::Feed,
-    pub encoder: Option<Encoder>,
-    failed: bool,
+    /// One per [`whep::Codec`], in its order.
+    pub encoders: [Option<Encoder>; 2],
+    failed: [bool; 2],
 }
 
 impl Stream {
@@ -45,65 +47,76 @@ impl Stream {
         let feed = whep::spawn(SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)))?;
         Ok(Self {
             feed,
-            encoder: None,
-            failed: false,
+            encoders: [None, None],
+            failed: [false; 2],
         })
     }
 
-    /// Start the encoder when the first viewer arrives, stop it when the last
-    /// one leaves. `surface` makes a wgpu surface on the encoder's input.
+    /// Start a codec's encoder when its first viewer arrives, stop it when its
+    /// last one leaves. `surface` makes a wgpu surface on the encoder's input.
     pub fn tend(
         &mut self,
         device: &wgpu::Device,
         adapter: &wgpu::Adapter,
         surface: impl Fn(&NativeWindow) -> anyhow::Result<wgpu::Surface<'static>>,
-    ) -> Option<String> {
-        let watching = self.feed.viewers() > 0;
-        if !watching {
-            self.failed = false;
-            return self
-                .encoder
-                .take()
-                .map(|_| "stream: encoder stopped, nobody is watching".into());
-        }
-        if self.encoder.is_some() || self.failed {
-            if let Some(e) = &self.encoder
-                && self.feed.take_keyframe_request()
-            {
-                e.keyframe();
+    ) -> Vec<String> {
+        let mut said = vec![];
+        for (i, kind) in whep::Codec::ALL.into_iter().enumerate() {
+            if self.feed.viewers_of(kind) == 0 {
+                self.failed[i] = false;
+                if self.encoders[i].take().is_some() {
+                    said.push(format!(
+                        "stream: {kind:?} encoder stopped, nobody is watching"
+                    ));
+                }
+                continue;
             }
-            return None;
-        }
-        match Encoder::start(self.feed.clone(), device, adapter, surface) {
-            Ok(e) => {
-                let name = e.codec.0.name().unwrap_or_default();
-                self.encoder = Some(e);
-                Some(format!(
-                    "stream: encoding {}x{} at {FPS} fps, {} Mbps, with {name}",
-                    SIZE.0,
-                    SIZE.1,
-                    BITRATE / 1_000_000
-                ))
+            if let Some(e) = &self.encoders[i] {
+                if self.feed.take_keyframe_request_of(kind) {
+                    e.keyframe();
+                }
+                continue;
             }
-            Err(e) => {
-                self.failed = true;
-                Some(format!("stream: can't start the encoder: {e:#}"))
+            if self.failed[i] {
+                continue;
+            }
+            match Encoder::start(kind, self.feed.clone(), device, adapter, &surface) {
+                Ok(e) => {
+                    let name = e.codec.0.name().unwrap_or_default();
+                    self.encoders[i] = Some(e);
+                    said.push(format!(
+                        "stream: encoding {kind:?} {}x{} at {FPS} fps, {} Mbps, with {name}",
+                        SIZE.0,
+                        SIZE.1,
+                        BITRATE / 1_000_000
+                    ));
+                }
+                Err(e) => {
+                    self.failed[i] = true;
+                    said.push(format!("stream: can't start the {kind:?} encoder: {e:#}"));
+                }
             }
         }
+        said
     }
 }
 
 impl Encoder {
     fn start(
+        kind: whep::Codec,
         feed: whep::Feed,
         device: &wgpu::Device,
         adapter: &wgpu::Adapter,
         surface: impl Fn(&NativeWindow) -> anyhow::Result<wgpu::Surface<'static>>,
     ) -> anyhow::Result<Self> {
-        let codec = MediaCodec::from_encoder_type("video/avc")
-            .ok_or_else(|| anyhow::anyhow!("no H.264 encoder"))?;
+        let mime = match kind {
+            whep::Codec::H264 => "video/avc",
+            whep::Codec::Vp8 => "video/x-vnd.on2.vp8",
+        };
+        let codec = MediaCodec::from_encoder_type(mime)
+            .ok_or_else(|| anyhow::anyhow!("no {kind:?} encoder"))?;
         let mut format = MediaFormat::new();
-        format.set_str("mime", "video/avc");
+        format.set_str("mime", mime);
         format.set_i32("width", SIZE.0 as i32);
         format.set_i32("height", SIZE.1 as i32);
         format.set_i32("color-format", COLOR_FORMAT_SURFACE);
@@ -111,9 +124,11 @@ impl Encoder {
         format.set_i32("bitrate-mode", BITRATE_MODE_CBR);
         format.set_i32("frame-rate", FPS as i32);
         format.set_i32("i-frame-interval", 1);
-        format.set_i32("max-bframes", 0);
-        format.set_i32("profile", PROFILE_BASELINE);
-        format.set_i32("prepend-sps-pps-to-idr-frames", 1);
+        if kind == whep::Codec::H264 {
+            format.set_i32("max-bframes", 0);
+            format.set_i32("profile", PROFILE_BASELINE);
+            format.set_i32("prepend-sps-pps-to-idr-frames", 1);
+        }
         codec
             .configure(&format, None, MediaCodecDirection::Encoder)
             .map_err(|e| anyhow::anyhow!("configure: {e}"))?;
@@ -159,6 +174,7 @@ impl Encoder {
                                 let (from, len) = (info.offset() as usize, info.size() as usize);
                                 if let Some(data) = out.buffer().get(from..from + len) {
                                     feed.push(whep::Unit {
+                                        codec: kind,
                                         data: data.to_vec(),
                                         keyframe: flags & FLAG_KEY_FRAME != 0,
                                         duration: FRAME,

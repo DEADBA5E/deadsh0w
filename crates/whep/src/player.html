@@ -94,10 +94,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
         body: peer.localDescription.sdp,
       });
       if (res.status === 406) {
-        // No H.264 here (Firefox and its kin until their OpenH264 plugin is on): say so, don't spin.
+        // Nothing this browser decodes: say so, don't spin.
         const note = document.createElement('p');
         note.style.cssText = 'position:fixed;inset:0;margin:auto;height:4em;text-align:center;color:#ccc;font:16px system-ui';
-        note.textContent = 'This browser has no H.264 for WebRTC. In Firefox or Zen: about:addons, Plugins, OpenH264, Always Activate. Or open this page in Chrome or Safari.';
+        note.textContent = 'This browser offers neither H.264 nor VP8 for WebRTC. Open this page in Chrome, Safari or Firefox.';
         document.body.append(note);
         return;
       }

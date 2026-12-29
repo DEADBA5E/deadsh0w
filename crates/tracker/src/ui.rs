@@ -978,6 +978,8 @@ fn drawer_ui(
     out: &mut Vec<Intent>,
 ) {
     const PER: usize = 3;
+    load_thumbs(t, ui, model);
+    let thumbs = t.thumbs.clone();
     ui.interact(
         rect,
         Id::unique("tracker-drawer-bg"),
@@ -1114,6 +1116,56 @@ fn drawer_ui(
                                 FontId::monospace(11.0),
                                 DIM,
                             );
+                            // the cuts are picked by their picture
+                            if c.key == "cut" {
+                                let tile = (w - GAP * (PER as f32 - 1.0)) / PER as f32;
+                                let tall = tile * 9.0 / 16.0 + 18.0;
+                                for row in c.options.chunks(PER) {
+                                    let (r, _) =
+                                        ui.allocate_exact_size(vec2(w, tall + GAP), Sense::hover());
+                                    for (j, o) in row.iter().enumerate() {
+                                        let at = Rect::from_min_size(
+                                            pos2(r.left() + j as f32 * (tile + GAP), r.top()),
+                                            vec2(tile, tall),
+                                        );
+                                        let hit = ui.interact(
+                                            at,
+                                            Id::unique(("tracker-cut-tile", o)),
+                                            Sense::click(),
+                                        );
+                                        if hit.clicked() {
+                                            set(out, c, Setting::Pick(o.clone()));
+                                        }
+                                        let p = ui.painter();
+                                        p.rect_filled(at, 2.0, Color32::from_rgb(2, 3, 4));
+                                        let pic = Rect::from_min_size(
+                                            at.min,
+                                            vec2(tile, tile * 9.0 / 16.0),
+                                        );
+                                        if let Some(tex) = thumbs.get(o) {
+                                            let uv =
+                                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                                            p.image(tex.id(), pic, uv, Color32::WHITE);
+                                        }
+                                        let name = if o.is_empty() { "off" } else { o.as_str() };
+                                        let font = FontId::proportional(10.0);
+                                        p.text(
+                                            pos2(at.left() + 3.0, at.bottom() - 9.0),
+                                            Align2::LEFT_CENTER,
+                                            fit(p, name, &font, tile - 6.0),
+                                            font,
+                                            Color32::WHITE,
+                                        );
+                                        let edge = if o == now {
+                                            Stroke::new(2.0, TEAL)
+                                        } else {
+                                            Stroke::new(1.0, LINE)
+                                        };
+                                        p.rect_stroke(at, 2.0, edge, StrokeKind::Inside);
+                                    }
+                                }
+                                continue;
+                            }
                             for row in c.options.chunks(PER) {
                                 let (r, _) =
                                     ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());
@@ -1140,6 +1192,21 @@ fn drawer_ui(
 }
 
 // ----------------------------------------------------------------- sheet
+
+/// A cut's preview that has arrived becomes a texture, once.
+fn load_thumbs(t: &mut Tracker, ui: &Ui, model: &Model) {
+    for th in &model.thumbs {
+        if !t.thumbs.contains_key(&th.name) && th.rgba.len() == th.size[0] * th.size[1] * 4 {
+            let image = egui::ColorImage::from_rgba_unmultiplied(th.size, &th.rgba);
+            let handle = ui.ctx().load_texture(
+                format!("cut-{}", th.name),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            t.thumbs.insert(th.name.clone(), handle);
+        }
+    }
+}
 
 #[derive(Clone)]
 enum Act {
@@ -1168,18 +1235,7 @@ fn sheet_ui(
 ) {
     // swallow touches so nothing under the sheet reacts
     ui.interact(rect, Id::unique("tracker-sheet"), Sense::click_and_drag());
-    // a preview that has arrived becomes a texture once
-    for th in &model.thumbs {
-        if !t.thumbs.contains_key(&th.name) && th.rgba.len() == th.size[0] * th.size[1] * 4 {
-            let image = egui::ColorImage::from_rgba_unmultiplied(th.size, &th.rgba);
-            let handle = ui.ctx().load_texture(
-                format!("cut-{}", th.name),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
-            t.thumbs.insert(th.name.clone(), handle);
-        }
-    }
+    load_thumbs(t, ui, model);
     let thumbs = t.thumbs.clone();
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, PANEL);

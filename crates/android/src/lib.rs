@@ -385,8 +385,7 @@ impl Host {
         let instance = &self.instance;
         if let Some(stream) = &mut stage.stream {
             let gpu = stage.comp.gpu();
-            if let Some(said) = stream.tend(&gpu.device, &gpu.adapter, |w| surface_on(instance, w))
-            {
+            for said in stream.tend(&gpu.device, &gpu.adapter, |w| surface_on(instance, w)) {
                 stage.show.hub().log("stream", hud::Level::Info, said);
             }
         }
@@ -410,20 +409,25 @@ impl Host {
             paced = true;
         }
 
-        if let Some(encoder) = stage.stream.as_mut().and_then(|s| s.encoder.as_mut())
-            && encoder.due(Instant::now())
-            && let Some(surface) = &encoder.surface
-            && let wgpu::CurrentSurfaceTexture::Success(tex)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(tex) = surface.get_current_texture()
+        for encoder in stage
+            .stream
+            .iter_mut()
+            .flat_map(|s| s.encoders.iter_mut().flatten())
         {
-            stage.blit.draw(
-                &gpu.device,
-                &mut enc,
-                &stage.frame,
-                &tex.texture.create_view(&Default::default()),
-                encoder.format,
-            );
-            presents.push(tex);
+            if encoder.due(Instant::now())
+                && let Some(surface) = &encoder.surface
+                && let wgpu::CurrentSurfaceTexture::Success(tex)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(tex) = surface.get_current_texture()
+            {
+                stage.blit.draw(
+                    &gpu.device,
+                    &mut enc,
+                    &stage.frame,
+                    &tex.texture.create_view(&Default::default()),
+                    encoder.format,
+                );
+                presents.push(tex);
+            }
         }
 
         let mut intents = vec![];

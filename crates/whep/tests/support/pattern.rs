@@ -49,6 +49,7 @@ pub fn play(feed: &Feed, units: &[AccessUnit], stop: impl Fn() -> bool) {
     while !stop() {
         let unit = &units[n as usize % units.len()];
         feed.push(Unit {
+            codec: Default::default(),
             data: unit.data.clone(),
             keyframe: unit.keyframe,
             duration: frame,
