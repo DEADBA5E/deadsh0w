@@ -54,8 +54,8 @@ export default {
     const dpy = (d && d.age < beat * 1.2) ? 16 * (1 - d.age / (beat * 1.2)) : 0;
 
     // the mark: a frame and an X, drawn as three channels. The ghosts keep the
-    // true channel luminances (Rec.709) so, even tinted, red reads dimmer than
-    // green and blue dimmest — the three channels apart.
+    // channel order (green brightest, then red, then blue) so, even tinted,
+    // the three channels read apart.
     const channel = (dx, dy, alpha) => {
       ctx.strokeStyle = `rgba(255,252,246,${alpha.toFixed(3)})`;
       ctx.lineWidth = 3;
