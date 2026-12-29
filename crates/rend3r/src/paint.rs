@@ -77,6 +77,54 @@ pub(crate) fn fill_rect(frame: &mut Frame, x0: i32, y0: i32, w: i32, h: i32, col
     }
 }
 
+/// Blend `rgb` over one pixel at coverage `a` in `[0, 1]`, clipped to the frame.
+pub(crate) fn blend(frame: &mut Frame, x: i32, y: i32, rgb: [u8; 3], a: f32) {
+    if x < 0 || y < 0 || x as u32 >= frame.size.width || y as u32 >= frame.size.height {
+        return;
+    }
+    let a = a.clamp(0.0, 1.0);
+    let i = (y as usize * frame.size.width as usize + x as usize) * 4;
+    for (px, c) in frame.pixels[i..i + 3].iter_mut().zip(rgb) {
+        *px = (f32::from(*px) + (f32::from(c) - f32::from(*px)) * a).round() as u8;
+    }
+}
+
+/// Draw a one-pixel antialiased line, blended over the frame at alpha `a`:
+/// each step along the major axis shares its coverage between two pixels.
+pub(crate) fn blend_line(frame: &mut Frame, p0: (f32, f32), p1: (f32, f32), rgb: [u8; 3], a: f32) {
+    let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1);
+    let steep = dy.abs() > dx.abs();
+    // (u, v): u runs along the major axis, v across it.
+    let (u0, v0, u1, v1) = if steep {
+        (p0.1, p0.0, p1.1, p1.0)
+    } else {
+        (p0.0, p0.1, p1.0, p1.1)
+    };
+    let (u0, v0, u1, v1) = if u0 > u1 {
+        (u1, v1, u0, v0)
+    } else {
+        (u0, v0, u1, v1)
+    };
+    let slope = if u1 - u0 > 1e-6 {
+        (v1 - v0) / (u1 - u0)
+    } else {
+        0.0
+    };
+    for u in u0.round() as i32..=u1.round() as i32 {
+        let v = v0 + (u as f32 - u0) * slope;
+        let vi = v.floor();
+        let f = v - vi;
+        let vi = vi as i32;
+        if steep {
+            blend(frame, vi, u, rgb, a * (1.0 - f));
+            blend(frame, vi + 1, u, rgb, a * f);
+        } else {
+            blend(frame, u, vi, rgb, a * (1.0 - f));
+            blend(frame, u, vi + 1, rgb, a * f);
+        }
+    }
+}
+
 /// Draw a polyline through the given points (line segments between neighbors).
 pub(crate) fn polyline(frame: &mut Frame, pts: &[(f32, f32)], color: [u8; 4]) {
     for pair in pts.windows(2) {
@@ -169,6 +217,28 @@ pub(crate) fn blit_cells(frame: &mut Frame, cells: &[u32], gw: usize, gh: usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blend_mixes_and_clips() {
+        let mut f = Frame::new(crate::Size::new(4, 4));
+        blend(&mut f, 1, 1, [200, 100, 50], 0.5);
+        assert_eq!(&f.pixels[20..23], &[100, 50, 25]);
+        blend(&mut f, -1, 9, [255, 255, 255], 1.0); // out of bounds: no-op
+        assert_eq!(f.pixels.iter().filter(|&&p| p != 0).count(), 3);
+    }
+
+    #[test]
+    fn blend_line_draws_both_orientations_and_a_point() {
+        for (p0, p1) in [
+            ((0.0, 1.0), (7.0, 3.5)),
+            ((6.0, 7.0), (2.5, 0.0)),
+            ((3.0, 3.0), (3.0, 3.0)),
+        ] {
+            let mut f = Frame::new(crate::Size::new(8, 8));
+            blend_line(&mut f, p0, p1, [255, 255, 255], 1.0);
+            assert!(f.pixels.iter().any(|&p| p != 0), "{p0:?} -> {p1:?}");
+        }
+    }
 
     #[test]
     fn hsla_grayscale_when_saturation_is_zero() {

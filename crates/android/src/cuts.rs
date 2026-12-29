@@ -4,8 +4,8 @@
 //! (the waveform as energy bands, the beat grid, the cues), and its clock is
 //! the deck's position.
 
-use rend3r::model::{BeatGrid, Energy, HotCue, Patch, Reading};
-use rend3r::{Bz, Draw, DrawCtx, Frame, Loom, Sand, Size, Turing, Wave};
+use rend3r::model::{BeatGrid, Energy, HotCue, Moment, MomentKind, Patch, Reading};
+use rend3r::{Draw, DrawCtx, Frame, Loom, Size};
 use render::LayerSlot;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -41,6 +41,56 @@ pub fn names() -> Vec<String> {
         .map(|v| v.name)
         .filter(|n| !SKIP.contains(&n.as_str()))
         .collect()
+}
+
+/// A small still of every cut, drawn off the render loop: each arrives when
+/// it is ready (the liquid ones take a moment to grow).
+pub fn previews() -> std::sync::mpsc::Receiver<(String, Frame)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("cut-previews".into())
+        .spawn(move || {
+            let n = 20 * 90;
+            let mut reading = reading(None);
+            // a stand-in track: a beat at 120, a drop every 16 s
+            reading.beat_grid.beats = (0..180).map(|i| i as f32 * 0.5).collect();
+            reading.moments = (0..4)
+                .map(|i| Moment {
+                    kind: MomentKind::Drop,
+                    time: 8.0 + 16.0 * i as f32,
+                })
+                .collect();
+            reading.energy = Energy {
+                hz: 20.0,
+                low: vec![0.7; n],
+                mid: vec![0.5; n],
+                high: vec![0.4; n],
+                full: vec![0.7; n],
+            };
+            for name in names() {
+                let seed = name.bytes().fold(0x811c_9dc5_u32, |h, b| {
+                    (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+                });
+                let patch = rend3r::find(&name)
+                    .and_then(|v| v.patches.into_iter().next())
+                    .unwrap_or(Patch {
+                        name: "live".into(),
+                        values: Default::default(),
+                    });
+                let ctx = DrawCtx {
+                    size: Size::new(160, 90),
+                    seed,
+                    follow: 0.7,
+                    reading: &reading,
+                    patch: &patch,
+                };
+                let frame = viz(&name, seed).draw(54.0, &ctx);
+                if tx.send((name, frame)).is_err() {
+                    return;
+                }
+            }
+        });
+    rx
 }
 
 /// The cartridge: a deck's track as the reading every viz draws from.
@@ -90,7 +140,15 @@ fn reading(track: Option<&prodjlink::Track>) -> Reading {
             high: band(2),
             full,
         },
-        moments: vec![],
+        // ! The DJ's cues mark the track's big moments: the vizzes treat each as a drop.
+        moments: t
+            .cues
+            .iter()
+            .map(|c| Moment {
+                kind: MomentKind::Drop,
+                time: c.time as f32 / 1000.0,
+            })
+            .collect(),
         hot_cues: t
             .cues
             .iter()
@@ -146,13 +204,7 @@ struct Drawing {
 }
 
 fn viz(name: &str, seed: u32) -> Box<dyn Draw + Send> {
-    match name {
-        "sand" => Box::new(Sand::init(seed, 1.0, 0.5)),
-        "wave" => Box::new(Wave),
-        "turing" => Box::new(Turing::init(seed)),
-        "bz" => Box::new(Bz::init(seed)),
-        _ => Box::new(Loom),
-    }
+    rend3r::live(name, seed).unwrap_or_else(|| Box::new(Loom))
 }
 
 impl Cuts {

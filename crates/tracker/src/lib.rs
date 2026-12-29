@@ -74,6 +74,37 @@ pub struct Model {
     pub cuts: Vec<String>,
     /// The preset library names (can be hundreds).
     pub presets: Vec<String>,
+    /// A small picture of each cut, by name, for the cue sheet.
+    pub thumbs: Vec<Thumb>,
+    /// The renderer's switches, levels and choices, for the drawer.
+    pub controls: Vec<Control>,
+}
+
+/// A cut's preview: RGBA8, row-major.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thumb {
+    pub name: String,
+    pub size: [usize; 2],
+    pub rgba: std::sync::Arc<Vec<u8>>,
+}
+
+/// One of the renderer's controls, as the drawer shows it. The tracker does
+/// not know what a key means: it shows the value and hands back the change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Control {
+    pub key: String,
+    pub label: String,
+    pub value: Setting,
+    /// The choices of a `Setting::Pick`.
+    pub options: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Setting {
+    On(bool),
+    /// 0 to 1.
+    Level(f32),
+    Pick(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,12 +192,14 @@ impl Cue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
     /// Show this player in the lane.
     Focus(u32),
     /// Do this now (the sheet's FIRE NOW).
     Fire(CueAction),
+    /// Set this control (the drawer), by its key.
+    Set(String, Setting),
 }
 
 pub struct Tracker {
@@ -196,6 +229,11 @@ pub struct Tracker {
     drag: Option<ui::ChipDrag>,
     /// The cue the sheet is open on, and for how many frames.
     sheet_for: Option<(u64, u8)>,
+    /// The controls drawer is open.
+    drawer: bool,
+    /// The cut previews as egui holds them, by name.
+    thumbs: std::collections::HashMap<String, egui::TextureHandle>,
+    drawer_seen_selected: Option<u64>,
 }
 
 impl Tracker {
@@ -222,6 +260,9 @@ impl Tracker {
             zoom: None,
             drag: None,
             sheet_for: None,
+            drawer: false,
+            thumbs: Default::default(),
+            drawer_seen_selected: None,
         }
     }
 

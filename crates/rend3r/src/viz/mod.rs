@@ -9,17 +9,25 @@
 pub mod bz;
 pub mod catalog;
 pub mod clip;
+pub mod e8;
+pub mod landscape;
 pub mod loom;
 pub mod reading;
+pub mod rings;
 pub mod sand;
+pub mod sandplate;
 pub mod turing;
 pub mod wave;
 
 pub use bz::Bz;
 pub use catalog::{catalog, find};
 pub use clip::Clip;
+pub use e8::E8;
+pub use landscape::Landscape;
 pub use loom::Loom;
+pub use rings::Rings;
 pub use sand::Sand;
+pub use sandplate::SandPlate;
 pub use turing::Turing;
 pub use wave::Wave;
 
@@ -77,39 +85,6 @@ pub fn draw(t: f32, reading: &Reading, timeline: &Timeline, size: Size) -> Frame
             let mut sand = sand::Sand::init(seed, rate, lookahead);
             sand.draw(t, &ctx)
         }
-        "wave" => {
-            let ctx = DrawCtx {
-                size,
-                seed,
-                follow,
-                reading,
-                patch: &look.patch,
-            };
-            let mut wave = wave::Wave;
-            wave.draw(t, &ctx)
-        }
-        "turing" => {
-            let ctx = DrawCtx {
-                size,
-                seed,
-                follow,
-                reading,
-                patch: &look.patch,
-            };
-            let mut turing = turing::Turing::init(seed);
-            turing.draw(t, &ctx)
-        }
-        "bz" => {
-            let ctx = DrawCtx {
-                size,
-                seed,
-                follow,
-                reading,
-                patch: &look.patch,
-            };
-            let mut bz = bz::Bz::init(seed);
-            bz.draw(t, &ctx)
-        }
         "clip" => {
             let ctx = DrawCtx {
                 size,
@@ -121,7 +96,9 @@ pub fn draw(t: f32, reading: &Reading, timeline: &Timeline, size: Size) -> Frame
             let mut clip = clip::Clip;
             clip.draw(t, &ctx)
         }
-        _ => {
+        // Every other viz is built from its name and seed, and stepped to `t`
+        // from there; an unknown name draws loom.
+        name => {
             let ctx = DrawCtx {
                 size,
                 seed,
@@ -129,10 +106,29 @@ pub fn draw(t: f32, reading: &Reading, timeline: &Timeline, size: Size) -> Frame
                 reading,
                 patch: &look.patch,
             };
-            let mut loom = loom::Loom;
-            loom.draw(t, &ctx)
+            let mut viz = live(name, seed).unwrap_or_else(|| Box::new(loom::Loom));
+            viz.draw(t, &ctx)
         }
     }
+}
+
+/// A long-lived instance of the viz `name`, for a host that draws it frame
+/// after frame (the live show): it keeps its state and steps it forward as `t`
+/// advances. Every catalog viz but the media (`clip`); an unknown name is
+/// `None`.
+pub fn live(name: &str, seed: u32) -> Option<Box<dyn Draw + Send>> {
+    Some(match name {
+        "loom" => Box::new(Loom),
+        "sand" => Box::new(Sand::init(seed, 1.0, 0.5)),
+        "wave" => Box::new(Wave),
+        "turing" => Box::new(Turing::init(seed)),
+        "bz" => Box::new(Bz::init(seed)),
+        "landscape" => Box::new(Landscape::init(seed)),
+        "e8" => Box::new(E8::init(seed)),
+        "sandplate" => Box::new(SandPlate::init(seed)),
+        "rings" => Box::new(Rings::new()),
+        _ => return None,
+    })
 }
 
 /// The section active at `t`: the last section that has started, else the first.
@@ -288,6 +284,47 @@ mod tests {
                 assert!(any_pixel(&f), "{viz} blank at t={t}");
             }
         }
+    }
+
+    #[test]
+    fn the_new_cuts_draw_through_the_dispatch() {
+        let r = reading();
+        for viz in ["landscape", "e8", "sandplate", "rings", "clip", "nope"] {
+            let tl = timeline(viz);
+            let a = draw(21.0, &r, &tl, Size::new(40, 40));
+            let b = draw(21.0, &r, &tl, Size::new(40, 40));
+            assert_eq!(a.pixels, b.pixels, "{viz}");
+            assert!(a.pixels.iter().any(|&p| p > 0x20 && p != 0xFF), "{viz}");
+        }
+    }
+
+    #[test]
+    fn live_builds_every_catalog_viz_but_the_media() {
+        let r = reading();
+        for viz in catalog() {
+            let Some(mut made) = live(&viz.name, 7) else {
+                assert_eq!(viz.name, "clip");
+                continue;
+            };
+            let ctx = DrawCtx {
+                size: Size::new(64, 36),
+                seed: 7,
+                follow: 0.5,
+                reading: &r,
+                patch: &viz.patches[0],
+            };
+            let late = made.draw(3.0, &ctx);
+            assert!(
+                late.pixels.iter().any(|&p| p > 0x20 && p != 0xFF),
+                "{} blank",
+                viz.name
+            );
+            // back to an earlier t, a long-lived viz draws what a fresh one does
+            let back = made.draw(1.0, &ctx);
+            let fresh = live(&viz.name, 7).unwrap().draw(1.0, &ctx);
+            assert_eq!(back.pixels, fresh.pixels, "{} rewind", viz.name);
+        }
+        assert!(live("nope", 7).is_none());
     }
 
     #[test]

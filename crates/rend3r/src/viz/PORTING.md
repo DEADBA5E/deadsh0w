@@ -33,11 +33,45 @@ follow picker (a media viz shows `media` with no choices).
 | `loom`, `sand`, `wave` | `paint` + reading bands | sand is (`init/step/clone/rate`) | moments + bands |
 | `turing` | `field` (Gray-Scott: `lap`, `kick`, `wipe`, `paint_liquid`) | `init/step` at 60 Hz | moments + bands |
 | `bz` | `field` (Barkley: `lap`, `kick`, cut) | `init/step` at 60 Hz | moments + bands |
+| `landscape` | `paint` (`fill_rect`) | no (seeded jitter) | moments + bands |
+| `e8` | `paint` (`blend_line`) | no (seeded points) | moments + bands |
+| `sandplate` | `cymatics::plate` (`Plate::field`, `scatter`, `step`, `reach`) | `init/step_to` at 60 Hz | moments + bands |
+| `rings` | per-pixel, table-driven | the roll's phase, at 60 Hz | moments + bands |
 | `clip` | `paint` placeholder | no | nothing (media) |
 
 `turing` and `bz` are the first liquid ports: each is one registry entry, pure
-in `t` (the state is stepped to `t` from its seed on every draw, rewinding on
-seek), and they declare `supports_moments()`.
+in `t` (the state is stepped to `t` from its seed, rewinding on seek), and
+they declare `supports_moments()`.
+
+`landscape`, `e8`, `sandplate` and `rings` are V1Z's cuts
+(`V1Z/web/site/src/play`: `deadsh0w/sketches.ts`, `sayless/sandPlate.ts`,
+`rings.ts`), ported so every cut the web player draws is native here:
+
+- `landscape` and `e8` are V1Z's sketches of those names: a skyline of bars
+  and a seeded constellation whose links breathe with the follow signal. They
+  are not sync-the-cuts' `landscape` and `e8` below (the reading's spectrum as
+  geometry, the E8 root system), which are still to port.
+- `sandplate` is sync-the-cuts' `sand · plate` as V1Z plays it: the bass
+  drives one note of a chord, the highs its fifth, a drop moves to the next
+  note and throws fresh sand. V1Z finds its drops from the audio (a kick after
+  six quiet seconds); here that rule runs on the low band, beside the
+  reading's own drop moments.
+- `rings` is V1Z's fragment shader on the CPU: tables for the ring profile and
+  the hue, and the six lobes from `(p/r)⁶` instead of an angle. The shader's
+  roll is `time × speed(mids)`, which jumps when the mids move late in a
+  track; here the roll is that speed's integral.
+
+## One constructor for a host
+
+`viz::live(name, seed)` returns a long-lived `Box<dyn Draw + Send>` for every
+catalog viz but the media. A host that draws frame after frame (the droid's
+cuts) keeps it and calls `draw(t, ctx)`: a stateful viz steps forward from
+where it is, and rewinds from its seed only when `t` goes backwards. The
+renderer core's `draw` builds one per frame from the section's seed, which is
+the same picture, stepped from zero.
+
+`cargo run --release --offline -p rend3r --example cuts -- <dir>` times every
+live viz at the droid's size and writes a frame of each.
 
 ## sync-the-cuts — the rest, and what each needs
 
@@ -58,8 +92,8 @@ is its own equation + drawing, over that math.
 
 ### The plate (`cymatics.rs` has the full physics: `plate::Plate`, `sand::Sand`, `field`, `step`)
 
-- `sand · plate` — the plate's grains; needs a viz wrapper that drives the
-  plate's frequency from the reading (the melody/helix) and draws the grains.
+- `sand · plate` — ported as `sandplate` (V1Z's playing of it: a chord by
+  section, not the melody/helix, which is still open).
 - `chladni plate`, `chladni board` — draw the Chladni lines from the plate's
   modes; same physics, line rendering instead of grains.
 

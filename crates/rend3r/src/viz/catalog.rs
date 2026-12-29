@@ -155,6 +155,62 @@ pub fn catalog() -> Vec<Viz> {
                 ),
             ],
         },
+        // The cuts ported from V1Z's sketches.
+        Viz {
+            name: "landscape".to_string(),
+            params: vec![
+                param("columns", 8.0, 128.0, 48.0),
+                param("react", 0.0, 1.0, 0.5),
+            ],
+            follow: follow_all(),
+            choices: vec![shape_choice()],
+            patches: vec![
+                patch("skyline", &[("columns", 48.0), ("react", 0.5)]),
+                patch("city", &[("columns", 96.0), ("react", 0.8)]),
+                patch("still", &[("columns", 32.0), ("react", 0.0)]),
+            ],
+        },
+        Viz {
+            name: "e8".to_string(),
+            params: vec![
+                param("reach", 0.25, 2.0, 1.0),
+                param("react", 0.0, 1.0, 0.5),
+            ],
+            follow: follow_all(),
+            choices: vec![shape_choice()],
+            patches: vec![
+                patch("constellation", &[("reach", 1.0), ("react", 0.5)]),
+                patch("web", &[("reach", 1.6), ("react", 0.7)]),
+                patch("sparse", &[("reach", 0.6), ("react", 1.0)]),
+            ],
+        },
+        Viz {
+            name: "sandplate".to_string(),
+            params: vec![
+                param("slice", 0.5, 2.0, 1.0),
+                param("drive", 0.0, 2.0, 1.0),
+                param("chord", 0.0, 2.0, 1.0),
+                param("grain", 0.5, 3.0, 1.4),
+            ],
+            follow: follow_all(),
+            choices: vec![shape_choice()],
+            patches: vec![
+                patch("plate", &[("slice", 1.0), ("drive", 1.0), ("chord", 1.0)]),
+                patch("octave", &[("slice", 2.0), ("grain", 1.0)]),
+                patch("one note", &[("chord", 0.0), ("drive", 1.5)]),
+            ],
+        },
+        Viz {
+            name: "rings".to_string(),
+            params: vec![param("gain", 0.0, 2.0, 1.0), param("rings", 2.0, 24.0, 8.0)],
+            follow: follow_all(),
+            choices: vec![shape_choice()],
+            patches: vec![
+                patch("rings", &[("gain", 1.0), ("rings", 8.0)]),
+                patch("tight", &[("gain", 1.2), ("rings", 16.0)]),
+                patch("bloom", &[("gain", 1.6), ("rings", 4.0)]),
+            ],
+        },
         // Media: the picture is the media, not the reading, so it follows
         // nothing (the empty follow declaration is what the editor reads as
         // "no follow").
@@ -194,7 +250,21 @@ mod tests {
     #[test]
     fn catalog_has_the_core_viz_set() {
         let names: Vec<String> = catalog().into_iter().map(|v| v.name).collect();
-        assert_eq!(names, vec!["loom", "sand", "wave", "turing", "bz", "clip"]);
+        assert_eq!(
+            names,
+            vec![
+                "loom",
+                "sand",
+                "wave",
+                "turing",
+                "bz",
+                "landscape",
+                "e8",
+                "sandplate",
+                "rings",
+                "clip"
+            ]
+        );
     }
 
     #[test]

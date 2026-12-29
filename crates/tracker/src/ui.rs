@@ -3,7 +3,7 @@
 //! to run the context; touch targets are at least 48 pt.
 
 use crate::logic::{self, Grid};
-use crate::{preset_name, Cue, CueAction, Deck, Intent, Model, Scope, Tracker};
+use crate::{preset_name, Control, Cue, CueAction, Deck, Intent, Model, Scope, Setting, Tracker};
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Id, Mesh, Order, Painter, Pos2, Rect, Sense, Shape,
     Stroke, StrokeKind, TextureId, Ui, UiBuilder, Vec2,
@@ -109,29 +109,38 @@ pub(crate) fn draw(
             let short = screen.width().min(screen.height());
             let header_h = (short * 0.28).clamp(96.0, 150.0);
             let (header, rest) = screen.split_top_bottom_at_y(screen.top() + header_h);
-            header_ui(ui, header, model, preview, &mut out);
+            header_ui(t, ui, header, model, preview, &mut out);
 
+            // a cue picked while the drawer is open takes its place
+            if t.selected.is_some() && t.drawer_seen_selected != t.selected {
+                t.drawer = false;
+            }
+            t.drawer_seen_selected = t.selected;
             let cue = t
                 .selected
+                .filter(|_| !t.drawer)
                 .and_then(|id| t.cues.iter().find(|c| c.id == id).cloned());
-            let (body, sheet) = match (&cue, landscape) {
-                (None, _) => (rest, None),
-                (Some(_), true) => {
+            let (body, sheet) = match (cue.is_some() || t.drawer, landscape) {
+                (false, _) => (rest, None),
+                (true, true) => {
                     let w = (rest.width() * 0.42).clamp(300.0, 420.0);
                     let (a, b) = rest.split_left_right_at_x(rest.right() - w);
                     (a, Some(b))
                 }
-                (Some(_), false) => {
+                (true, false) => {
                     let h = (rest.height() * 0.5).clamp(300.0, 430.0);
                     let (a, b) = rest.split_top_bottom_at_y(rest.bottom() - h);
                     (a, Some(b))
                 }
             };
             body_ui(t, ui, body, rest, landscape, model, now);
-            if let (Some(rect), Some(cue)) = (sheet, cue) {
-                sheet_ui(t, ui, rect, landscape, &cue, model, &mut out);
-            } else {
-                t.sheet_for = None;
+            match (sheet, cue) {
+                (Some(rect), Some(cue)) => sheet_ui(t, ui, rect, landscape, &cue, model, &mut out),
+                (Some(rect), None) => {
+                    t.sheet_for = None;
+                    drawer_ui(t, ui, rect, landscape, model, &mut out);
+                }
+                _ => t.sheet_for = None,
             }
         });
     if model.playing {
@@ -143,6 +152,7 @@ pub(crate) fn draw(
 // ---------------------------------------------------------------- header
 
 fn header_ui(
+    t: &mut Tracker,
     ui: &Ui,
     rect: Rect,
     model: &Model,
@@ -177,6 +187,27 @@ fn header_ui(
         }
     }
     p.rect_stroke(view, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    // the output is the handle of its own controls: tap it for the drawer
+    if !model.controls.is_empty() {
+        let tap = ui.interact(view, Id::unique("tracker-drawer"), Sense::click());
+        if tap.clicked() {
+            t.drawer = !t.drawer;
+        }
+        let tag = Rect::from_min_size(pos2(view.right() - 46.0, view.top()), vec2(46.0, 18.0));
+        let fill = if t.drawer {
+            TEAL
+        } else {
+            Color32::from_black_alpha(190)
+        };
+        p.rect_filled(tag, 0.0, fill);
+        p.text(
+            tag.center(),
+            Align2::CENTER_CENTER,
+            "MIX",
+            FontId::monospace(11.0),
+            Color32::WHITE,
+        );
+    }
     let small = FontId::proportional(11.0);
     if !model.preset.is_empty() {
         let strip = Rect::from_min_max(pos2(view.left(), view.bottom() - 17.0), view.max);
@@ -935,6 +966,165 @@ fn chips(
     }
 }
 
+// ---------------------------------------------------------------- drawer
+
+/// The renderer's controls: switches first, then levels and choices.
+fn drawer_ui(
+    t: &mut Tracker,
+    ui: &mut Ui,
+    rect: Rect,
+    landscape: bool,
+    model: &Model,
+    out: &mut Vec<Intent>,
+) {
+    const PER: usize = 3;
+    ui.interact(
+        rect,
+        Id::unique("tracker-drawer-bg"),
+        Sense::click_and_drag(),
+    );
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, PANEL);
+    let edge = if landscape {
+        Rect::from_min_size(rect.min, vec2(2.0, rect.height()))
+    } else {
+        Rect::from_min_size(rect.min, vec2(rect.width(), 2.0))
+    };
+    p.rect_filled(edge, 0.0, TEAL);
+    let inner = rect.shrink(8.0);
+    let close = Rect::from_min_size(pos2(inner.right() - 76.0, inner.top()), vec2(76.0, 34.0));
+    p.text(
+        inner.left_top() + vec2(1.0, 17.0),
+        Align2::LEFT_CENTER,
+        "MIX",
+        FontId::monospace(12.0),
+        DIM,
+    );
+    if button(
+        ui,
+        close,
+        "tracker-drawer-close",
+        "CLOSE",
+        Look::Plain,
+        12.0,
+    ) {
+        t.drawer = false;
+    }
+    let list = Rect::from_min_max(pos2(inner.left(), close.bottom() + GAP), inner.max);
+    let set =
+        |out: &mut Vec<Intent>, c: &Control, v: Setting| out.push(Intent::Set(c.key.clone(), v));
+    ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+        ui.set_clip_rect(list);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        egui::ScrollArea::vertical()
+            .id_salt("tracker-drawer-list")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let w = ui.available_width();
+                let bw = (w - GAP * (PER as f32 - 1.0)) / PER as f32;
+                let cell = |r: Rect, j: usize| {
+                    Rect::from_min_size(r.min + vec2(j as f32 * (bw + GAP), 0.0), vec2(bw, TOUCH))
+                };
+                let switches: Vec<&Control> = model
+                    .controls
+                    .iter()
+                    .filter(|c| matches!(c.value, Setting::On(_)))
+                    .collect();
+                for row in switches.chunks(PER) {
+                    let (r, _) = ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());
+                    for (j, c) in row.iter().enumerate() {
+                        let Setting::On(on) = c.value else { continue };
+                        let look = if on { Look::On } else { Look::Plain };
+                        if button(
+                            ui,
+                            cell(r, j),
+                            ("tracker-switch", &c.key),
+                            &c.label,
+                            look,
+                            12.0,
+                        ) {
+                            set(out, c, Setting::On(!on));
+                        }
+                    }
+                }
+                for c in &model.controls {
+                    match &c.value {
+                        Setting::On(_) => {}
+                        Setting::Level(v) => {
+                            let (r, _) =
+                                ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());
+                            let bar = Rect::from_min_size(r.min, vec2(w, TOUCH));
+                            let resp = ui.interact(
+                                bar,
+                                Id::unique(("tracker-level", &c.key)),
+                                Sense::click_and_drag(),
+                            );
+                            let mut v = v.clamp(0.0, 1.0);
+                            let held = resp.dragged()
+                                || resp.clicked()
+                                || resp.is_pointer_button_down_on();
+                            if let (true, Some(at)) = (held, resp.interact_pointer_pos()) {
+                                let to = ((at.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+                                if (to - v).abs() > 0.004 {
+                                    v = to;
+                                    set(out, c, Setting::Level(to));
+                                }
+                            }
+                            let p = ui.painter();
+                            p.rect_filled(bar, 3.0, RAISED);
+                            let fill =
+                                Rect::from_min_size(bar.min, vec2(bar.width() * v, bar.height()));
+                            p.rect_filled(fill, 3.0, scale(TEAL, 0.55));
+                            p.rect_stroke(bar, 3.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+                            p.text(
+                                bar.left_center() + vec2(12.0, 0.0),
+                                Align2::LEFT_CENTER,
+                                &c.label,
+                                FontId::proportional(13.0),
+                                Color32::WHITE,
+                            );
+                            p.text(
+                                bar.right_center() - vec2(12.0, 0.0),
+                                Align2::RIGHT_CENTER,
+                                format!("{:.0}", v * 100.0),
+                                FontId::monospace(12.0),
+                                TEXT,
+                            );
+                        }
+                        Setting::Pick(now) => {
+                            let (h, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+                            ui.painter().text(
+                                h.left_bottom() + vec2(2.0, -5.0),
+                                Align2::LEFT_BOTTOM,
+                                &c.label,
+                                FontId::monospace(11.0),
+                                DIM,
+                            );
+                            for row in c.options.chunks(PER) {
+                                let (r, _) =
+                                    ui.allocate_exact_size(vec2(w, TOUCH + GAP), Sense::hover());
+                                for (j, o) in row.iter().enumerate() {
+                                    let look = if o == now { Look::On } else { Look::Plain };
+                                    let name = if o.is_empty() { "off" } else { o.as_str() };
+                                    if button(
+                                        ui,
+                                        cell(r, j),
+                                        ("tracker-pick", &c.key, o),
+                                        name,
+                                        look,
+                                        12.0,
+                                    ) {
+                                        set(out, c, Setting::Pick(o.clone()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+    });
+}
+
 // ----------------------------------------------------------------- sheet
 
 #[derive(Clone)]
@@ -964,6 +1154,19 @@ fn sheet_ui(
 ) {
     // swallow touches so nothing under the sheet reacts
     ui.interact(rect, Id::unique("tracker-sheet"), Sense::click_and_drag());
+    // a preview that has arrived becomes a texture once
+    for th in &model.thumbs {
+        if !t.thumbs.contains_key(&th.name) && th.rgba.len() == th.size[0] * th.size[1] * 4 {
+            let image = egui::ColorImage::from_rgba_unmultiplied(th.size, &th.rgba);
+            let handle = ui.ctx().load_texture(
+                format!("cut-{}", th.name),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            t.thumbs.insert(th.name.clone(), handle);
+        }
+    }
+    let thumbs = t.thumbs.clone();
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, PANEL);
     let color = cue_color(cue);
@@ -1176,10 +1379,22 @@ fn sheet_ui(
                             } else if resp.is_pointer_button_down_on() {
                                 p.rect_filled(r, 0.0, RAISED);
                             }
+                            // a cut shows what it looks like
+                            let mut indent = 14.0;
+                            if let (CueAction::Cut(_), Some(tex)) = (action, thumbs.get(label)) {
+                                let h = r.height() - 6.0;
+                                let pic = Rect::from_min_size(
+                                    r.min + vec2(8.0, 3.0),
+                                    vec2(h * 16.0 / 9.0, h),
+                                );
+                                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                                p.image(tex.id(), pic, uv, Color32::WHITE);
+                                indent = pic.width() + 18.0;
+                            }
                             p.text(
-                                r.left_center() + vec2(14.0, 0.0),
+                                r.left_center() + vec2(indent, 0.0),
                                 Align2::LEFT_CENTER,
-                                fit(p, label, &row_font, r.width() - 26.0),
+                                fit(p, label, &row_font, r.width() - indent - 12.0),
                                 row_font.clone(),
                                 if on { Color32::WHITE } else { TEXT },
                             );

@@ -6,6 +6,7 @@
 #![cfg(target_os = "android")]
 
 mod bundle;
+mod controls;
 mod cuts;
 mod input;
 mod link;
@@ -154,6 +155,7 @@ struct Stage {
     model: model::Builder,
     painter: Option<Painter>,
     preview: Option<egui::TextureId>,
+    previews: std::sync::mpsc::Receiver<(String, rend3r::Frame)>,
     show: Show,
     stream: Option<stream::Stream>,
     tracker: Tracker,
@@ -222,6 +224,7 @@ impl Stage {
             model: model::Builder::new(presets, cuts::names()),
             painter: None,
             preview: None,
+            previews: cuts::previews(),
             show,
             stream,
             tracker: Tracker::new(cues),
@@ -372,13 +375,13 @@ impl Host {
         stage.show.frame(&mut stage.comp)?;
 
         let state = stage.show.hub().state();
+        while let Ok((name, f)) = stage.previews.try_recv() {
+            let size = [f.size.width as usize, f.size.height as usize];
+            stage.model.thumb(name, size, f.pixels);
+        }
         let model = stage.model.build(&state, stage.show.decks());
         if let Some(cuts) = &stage.cuts {
-            let opacity = if state.cut_opacity > 0.0 {
-                state.cut_opacity
-            } else {
-                1.0
-            };
+            let opacity = state.cut_opacity;
             match &stage.model.air {
                 Some((track, position, playing, tempo)) => {
                     cuts.follow(Some(track), *position, *playing, *tempo, opacity)
@@ -495,6 +498,7 @@ impl Host {
             match intent {
                 Intent::Focus(player) => stage.model.focus(player),
                 Intent::Fire(action) => stage.fire(action),
+                Intent::Set(key, value) => controls::apply(&mut stage.show, &key, value),
             }
         }
         // ! The external display's refresh paces the loop when there is one; otherwise the show's own clock does.

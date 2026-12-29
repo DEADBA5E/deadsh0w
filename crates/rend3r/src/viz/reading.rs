@@ -30,6 +30,45 @@ pub(crate) fn high_at(reading: &Reading, t: f32) -> f32 {
     band_at(&reading.energy.high, reading.energy.hz, t)
 }
 
+/// The mid band's level at `t`.
+pub(crate) fn mid_at(reading: &Reading, t: f32) -> f32 {
+    band_at(&reading.energy.mid, reading.energy.hz, t)
+}
+
+/// The full-range level at `t`.
+pub(crate) fn full_at(reading: &Reading, t: f32) -> f32 {
+    band_at(&reading.energy.full, reading.energy.hz, t)
+}
+
+/// A reading with a kick on every beat, for the vizzes' tests.
+#[cfg(test)]
+pub(crate) fn test_reading() -> Reading {
+    use crate::model::{BeatGrid, Energy};
+    let hz = 20.0;
+    let n = 1200;
+    let beat = |i: usize| (i as f32 / hz) % 0.5;
+    Reading {
+        energy: Energy {
+            hz,
+            low: (0..n).map(|i| 0.9 * (-beat(i) * 6.0).exp()).collect(),
+            mid: (0..n)
+                .map(|i| 0.4 + 0.2 * (i as f32 / 40.0).sin())
+                .collect(),
+            high: (0..n).map(|i| 0.5 + 0.3 * (i as f32 / 9.0).sin()).collect(),
+            full: (0..n).map(|i| 0.4 + 0.4 * (-beat(i) * 4.0).exp()).collect(),
+        },
+        moments: vec![Moment {
+            kind: MomentKind::Drop,
+            time: 4.0,
+        }],
+        hot_cues: vec![],
+        beat_grid: BeatGrid {
+            bpm: 120.0,
+            beats: (0..120).map(|i| i as f32 * 0.5).collect(),
+        },
+    }
+}
+
 /// How many beats land in `(a, b]`.
 pub(crate) fn beats_in(reading: &Reading, a: f32, b: f32) -> usize {
     if b <= a {

@@ -137,6 +137,21 @@ fn model(at_ms: f64) -> Model {
         preset: "Geiss/Geiss - Reaction Diffusion 2.milk".into(),
         cut: String::new(),
         cuts: vec!["strobe".into(), "logo".into(), "tunnel".into()],
+        thumbs: vec![],
+        controls: vec![
+            tracker::Control {
+                key: "art".into(),
+                label: "ART".into(),
+                value: tracker::Setting::On(true),
+                options: vec![],
+            },
+            tracker::Control {
+                key: "viz.opacity".into(),
+                label: "V1Z".into(),
+                value: tracker::Setting::Level(0.8),
+                options: vec![],
+            },
+        ],
         presets: (0..240)
             .map(|i| {
                 let who = ["Geiss", "Flexi", "Rovastar", "Martin", "Eo.S.", "Zylot"][i % 6];
@@ -218,6 +233,7 @@ impl eframe::App for Demo {
                     }
                 }
                 Intent::Fire(action) => self.act(&action),
+                Intent::Set(..) => {}
             }
         }
 

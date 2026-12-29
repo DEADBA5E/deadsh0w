@@ -1,0 +1,87 @@
+//! The renderer's controls as the tracker's drawer shows them: every switch,
+//! level and choice the web admin has, read from and written to the same hub
+//! state, so the two always agree.
+
+use crate::show::Show;
+use hud::protocol::ArtEffect;
+use tracker::{Control, Setting};
+
+const EFFECTS: [(&str, ArtEffect); 6] = [
+    ("none", ArtEffect::None),
+    ("vinyl", ArtEffect::Vinyl),
+    ("vhs", ArtEffect::Vhs),
+    ("bounce", ArtEffect::Bounce),
+    ("pixel", ArtEffect::Pixel),
+    ("ascii", ArtEffect::Ascii),
+];
+
+fn control(key: &str, label: &str, value: Setting) -> Control {
+    Control {
+        key: key.into(),
+        label: label.into(),
+        value,
+        options: vec![],
+    }
+}
+
+pub fn list(s: &hud::State) -> Vec<Control> {
+    let effect = EFFECTS
+        .iter()
+        .find(|(_, e)| *e == s.art_effect)
+        .map_or("none", |(n, _)| n);
+    let mut palettes = vec![String::new()];
+    palettes.extend(s.palettes.iter().map(|p| p.name.clone()));
+    vec![
+        control("art", "ART", Setting::On(s.art)),
+        control("art.follow", "COVER", Setting::On(s.art_follow)),
+        control("auto", "AUTO", Setting::On(s.auto_switch)),
+        control("autopilot", "AUTOPILOT", Setting::On(s.autopilot)),
+        control("qr", "QR", Setting::On(s.qr.unwrap_or(false))),
+        control("viz.opacity", "V1Z", Setting::Level(s.viz_opacity)),
+        control("art.opacity", "ART", Setting::Level(s.art_opacity)),
+        control("cut.opacity", "CUT", Setting::Level(s.cut_opacity)),
+        control("art.warp", "WARP", Setting::Level(s.art_warp)),
+        control("art.grade", "GRADE", Setting::Level(s.art_grade)),
+        Control {
+            options: EFFECTS.iter().map(|(n, _)| (*n).to_string()).collect(),
+            ..control("art.effect", "ART MODE", Setting::Pick(effect.into()))
+        },
+        Control {
+            options: palettes,
+            ..control(
+                "art.palette",
+                "PALETTE",
+                Setting::Pick(s.art_palette.clone()),
+            )
+        },
+    ]
+}
+
+pub fn apply(show: &mut Show, key: &str, value: Setting) {
+    if let ("auto", Setting::On(on)) = (key, &value) {
+        return show.act(hud::Action::PresetAuto(*on));
+    }
+    let hub = show.hub();
+    match (key, value) {
+        ("art", Setting::On(on)) => hub.update(|s| s.art = on),
+        ("art.follow", Setting::On(on)) => hub.update(|s| s.art_follow = on),
+        ("autopilot", Setting::On(on)) => hub.set_autopilot(on),
+        ("qr", Setting::On(on)) => hub.update(|s| s.qr = Some(on)),
+        ("viz.opacity", Setting::Level(v)) => hub.update(|s| s.viz_opacity = v),
+        ("art.opacity", Setting::Level(v)) => hub.update(|s| s.art_opacity = v),
+        ("cut.opacity", Setting::Level(v)) => hub.update(|s| s.cut_opacity = v),
+        ("art.warp", Setting::Level(v)) => hub.update(|s| s.art_warp = v),
+        ("art.grade", Setting::Level(v)) => hub.update(|s| s.art_grade = v),
+        ("art.effect", Setting::Pick(name)) => {
+            if let Some((_, e)) = EFFECTS.iter().find(|(n, _)| *n == name) {
+                hub.update(|s| s.art_effect = *e);
+            }
+        }
+        ("art.palette", Setting::Pick(name)) => hub.update(|s| s.art_palette = name),
+        (key, value) => hub.log(
+            "deadsh0w",
+            hud::Level::Warn,
+            format!("no control {key:?} takes {value:?}"),
+        ),
+    }
+}

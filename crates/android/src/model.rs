@@ -26,6 +26,15 @@ impl Builder {
     }
 
     /// Show this player in the lane, whatever the mixer says is on air.
+    /// A cut's preview has been drawn.
+    pub fn thumb(&mut self, name: String, size: [usize; 2], rgba: Vec<u8>) {
+        Arc::make_mut(&mut self.model).thumbs.push(tracker::Thumb {
+            name,
+            size,
+            rgba: Arc::new(rgba),
+        });
+    }
+
     pub fn focus(&mut self, player: u32) {
         self.focus = u8::try_from(player).ok();
     }
@@ -122,6 +131,10 @@ impl Builder {
         }
         if m.cut != state.cut {
             m.cut.clone_from(&state.cut);
+        }
+        let controls = crate::controls::list(state);
+        if m.controls != controls {
+            m.controls = controls;
         }
         self.model.clone()
     }
