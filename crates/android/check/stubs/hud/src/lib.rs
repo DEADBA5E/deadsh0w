@@ -466,7 +466,7 @@ impl Hub {
     pub fn accents(&self, _state: &State) -> [[f32; 3]; 3] {
         [[0.0; 3]; 3]
     }
-    pub fn set_cuts(&self, _cuts: usize) {}
+    pub fn set_cuts(&self, _cuts: u64) {}
     pub fn load_cut(&self, _cut: String) {}
     pub fn art(&self) -> &Art {
         &self.art
@@ -484,7 +484,7 @@ pub fn froze(_loaded: Instant, _drawn: Instant, _now: Instant) -> Option<Duratio
 }
 
 /// How many bundled cuts the hub advertises.
-pub fn bundled_cuts(_n: usize) -> usize {
+pub fn bundled_cuts(_n: u64) -> u64 {
     0
 }
 
