@@ -1,7 +1,8 @@
 //! The Pro DJ Link wire: the packets a deck sends on the link's three UDP
-//! ports, and a live client that joins the link to read them. A
-//! dependency-free crate (std only), embedded wherever a deck source reads the
-//! players directly — one binary, no external process at runtime.
+//! ports, and a live client that joins the link to read them and, asked to,
+//! write the commands a virtual player may send. A dependency-free crate (std
+//! only), embedded wherever a deck source reads the players directly — one
+//! binary, no external process at runtime.
 //!
 //! Two layers:
 //!
@@ -12,8 +13,9 @@
 //!   number ([`announce`]), assembles each deck from what it hears
 //!   ([`store`]), and asks the players what their tracks are: metadata, beat
 //!   grid, cues and waveform over [`dbserver`], cover art out of the audio
-//!   file's tags over [`nfs`] and [`tags`]. It announces and reads; nothing
-//!   it sends controls a deck.
+//!   file's tags over [`nfs`] and [`tags`]. It announces and reads by
+//!   default; with [`Config::write`] it also sends the write commands —
+//!   [`load`], [`fader`], [`onair`], [`sync`] — and nothing else.
 //!
 //! The reference for the parsers is two implementations that have each been
 //! run against real CDJ-3000s and hold each other to the wire:
@@ -32,16 +34,22 @@
 pub mod analysis;
 pub mod announce;
 pub mod dbserver;
+pub mod fader;
 mod json;
 pub mod link;
+pub mod load;
 pub mod nfs;
+pub mod onair;
 pub mod resolve;
 pub mod sha256;
 pub mod store;
+pub mod sync;
 pub mod tags;
+pub mod write;
 
 pub use analysis::Cue;
-pub use link::{Config, Joined, Link};
+pub use link::{Config, Joined, Link, WriteError};
+pub use load::TrackKey;
 pub use resolve::{lookup, Lookup};
 pub use store::{Deck, Snapshot, Track};
 
