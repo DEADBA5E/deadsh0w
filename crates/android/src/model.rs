@@ -25,6 +25,11 @@ impl Builder {
         self.0.on_air()
     }
 
+    /// The cuts the model holds, for the controls' `cut` choices.
+    pub fn cuts(&self) -> Vec<String> {
+        self.0.cuts()
+    }
+
     pub fn focus(&mut self, player: u32) {
         self.0.focus(player);
     }

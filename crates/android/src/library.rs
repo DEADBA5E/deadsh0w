@@ -43,7 +43,6 @@ struct Meta {
 /// The store: the files and the in-memory decisions, shared across the routes.
 pub struct Store {
     root: PathBuf,
-    presets: PathBuf,
     skipped: PathBuf,
     state_file: PathBuf,
     looks_file: PathBuf,
@@ -111,7 +110,7 @@ impl Store {
         }
         meta.sort_by(|a, b| a.kind.cmp(b.kind).then_with(|| a.name.cmp(&b.name)));
         let state = Pieces::parse(&std::fs::read_to_string(&state_file).unwrap_or_default());
-        let skipped: BTreeSet<String> = std::fs::read_to_string(&skipped)
+        let skipped_set: BTreeSet<String> = std::fs::read_to_string(&skipped)
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
@@ -120,7 +119,6 @@ impl Store {
         let looks = Looks::parse(&std::fs::read_to_string(&looks_file).unwrap_or_default());
         Self {
             root,
-            presets,
             skipped,
             state_file,
             looks_file,
@@ -128,7 +126,7 @@ impl Store {
             skip_tx,
             inner: Mutex::new(Inner {
                 state,
-                skipped,
+                skipped: skipped_set,
                 looks,
                 entries: None,
             }),
@@ -185,9 +183,17 @@ impl Store {
     fn patch(&self, kind: &str, name: &str, patch: &Patch) -> bool {
         let mut inner = self.inner.lock().unwrap();
         let was_hidden = inner.skipped.contains(name);
-        library::apply_patch(&mut inner.state, &mut inner.skipped, kind, name, patch);
+        {
+            let Inner {
+                state,
+                skipped,
+                entries,
+                ..
+            } = &mut *inner;
+            library::apply_patch(state, skipped, kind, name, patch);
+            *entries = None;
+        }
         let is_hidden = inner.skipped.contains(name);
-        inner.entries = None;
         let _ = std::fs::write(&self.state_file, inner.state.format());
         match (was_hidden, is_hidden) {
             (false, true) => append_line(&self.skipped, name),
@@ -259,15 +265,6 @@ impl Store {
         std::fs::write(path, bytes).is_ok()
     }
 
-
-
-    pub fn router() -> axum::Router {
-        axum::Router::new()
-            .route("/api/v1z/library", axum::routing::get(listing_route))
-            .route("/api/v1z/piece", axum::routing::get(piece_route).put(put_piece).patch(patch_route).delete(delete_piece))
-            .route("/api/v1z/thumb", axum::routing::get(thumb_route).put(put_thumb))
-            .route("/api/v1z/look", axum::routing::put(put_look).delete(delete_look))
-    }
 }
 
 /// The store, set once the show is built (it needs the scene and cut names).
@@ -276,6 +273,24 @@ static STORE: OnceLock<Arc<Store>> = OnceLock::new();
 /// Hand the store to the routes, once the show knows its scenes and cuts.
 pub fn init(store: Arc<Store>) {
     let _ = STORE.set(store);
+}
+
+/// The library contract's routes, served beside the tracker's.
+pub fn router() -> axum::Router {
+    axum::Router::new()
+        .route("/api/v1z/library", axum::routing::get(listing_route))
+        .route(
+            "/api/v1z/piece",
+            axum::routing::get(piece_route)
+                .put(put_piece)
+                .patch(patch_route)
+                .delete(delete_piece),
+        )
+        .route(
+            "/api/v1z/thumb",
+            axum::routing::get(thumb_route).put(put_thumb),
+        )
+        .route("/api/v1z/look", axum::routing::put(put_look).delete(delete_look))
 }
 
 fn store() -> Option<Arc<Store>> {

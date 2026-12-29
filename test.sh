@@ -73,6 +73,7 @@ cargo check --offline --manifest-path crates/scenes/Cargo.toml --features harnes
 # placeholders stand in for it, since a type-check never reads their bytes.
 mkdir -p target/trackweb/dist
 : > target/trackweb/dist/index.html
+: > target/trackweb/dist/manager.html
 : > target/trackweb/dist/trackweb.js
 : > target/trackweb/dist/trackweb_bg.wasm
 RUSTFLAGS="-D warnings" cargo check --offline --manifest-path crates/android/check/Cargo.toml --all-targets --all-features

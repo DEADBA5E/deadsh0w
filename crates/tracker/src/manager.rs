@@ -154,7 +154,7 @@ pub fn settings_from_controls(controls: &[Control]) -> BTreeMap<String, serde_js
             Setting::Level(v) => json!(v),
             Setting::Pick(s) => Value::String(s.clone()),
             Setting::Stepper { value, .. } => json!(value),
-            Setting::Press | Setting::Text(_) => continue,
+            Setting::Press | Setting::Text(_) | Setting::Code { .. } => continue,
         };
         out.insert(c.key.clone(), v);
     }
@@ -175,7 +175,7 @@ pub fn setting_for(control: &Control, value: &serde_json::Value) -> Option<Setti
             max: *max,
             step: *step,
         }),
-        Setting::Press | Setting::Text(_) => None,
+        Setting::Press | Setting::Text(_) | Setting::Code { .. } => None,
     }
 }
 
