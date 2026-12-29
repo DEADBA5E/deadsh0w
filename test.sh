@@ -61,6 +61,16 @@ done
 # scenes crates, so a rename or a changed return type in crates/droid goes red
 # here, before the phone does.
 gate='set -e
+# The gate builds six workspaces from scratch, and `cargo test` is the one
+# step that codegens and links. Debug symbols make each test binary hundreds
+# of MB and bloat every .rlib, and the incremental cache is pure overhead on
+# a fresh build: together they once filled the disk and the gate died at the
+# final links with "No space left on device". The gate checks fmt, clippy and
+# tests; none of those needs debug symbols or an incremental cache, so build
+# lean.
+export CARGO_INCREMENTAL=0
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
 cargo fmt --all --check
 cargo clippy --offline --all-targets --all-features -- -D warnings
 cargo test --offline
