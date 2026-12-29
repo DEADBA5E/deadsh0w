@@ -194,6 +194,7 @@ pub struct Show {
     link: Link,
     loaded: Instant,
     meter: Meter,
+    meters: [f32; 3],
     native: native::Scenes,
     output: (u32, u32),
     palette: String,
@@ -293,6 +294,7 @@ impl Show {
             link,
             loaded: Instant::now(),
             meter: Meter::default(),
+            meters: [0.0; 3],
             native,
             output: comp.size(),
             palette: String::new(),
@@ -322,6 +324,11 @@ impl Show {
 
     pub fn hub(&self) -> &Hub {
         &self.link.hub
+    }
+
+    /// The bass, mid and treb levels the HUD's meters draw.
+    pub fn meters(&self) -> [f32; 3] {
+        self.meters
     }
 
     fn load_milkdrop(&mut self, path: &Path, blend: f32) -> bool {
@@ -744,6 +751,7 @@ impl Show {
         let (wave, spectrum) = self.stage.md.sound();
         let sound = Sound::new(&wave, &spectrum, self.stage.md.levels());
         comp.set_bass(sound.levels[0]);
+        self.meters = sound.levels;
         let telemetry = self.meter.sample(&stats, sound);
         self.hub().publish(telemetry);
         self.froze();
