@@ -73,6 +73,11 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
         control("lights", "LIGHTS", Setting::On(s.lights_on)),
         control("lights.strobe", "STROBE", Setting::On(s.lights_strobe)),
         control(
+            "lights.artnet",
+            "ART-NET",
+            Setting::On(crate::lights::artnet()),
+        ),
+        control(
             "cut.tint",
             "CUT COLOR",
             Setting::On(crate::webcuts::TINT.load(std::sync::atomic::Ordering::Relaxed)),
@@ -142,6 +147,7 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
         ("live.faster", _) => crate::mic::nudge(0.5),
         ("live.tap", _) => crate::mic::tap(),
         ("lights", Setting::On(on)) => hub.update(|s| s.lights_on = on),
+        ("lights.artnet", Setting::On(on)) => crate::lights::set_artnet(on),
         ("lights.strobe", Setting::On(on)) => hub.update(|s| s.lights_strobe = on),
         ("lights.level", Setting::Level(v)) => hub.update(|s| s.lights_level = v),
         ("cut.tint", Setting::On(on)) => {

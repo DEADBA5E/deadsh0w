@@ -219,6 +219,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
         super.onStart();
         if (!started) {
             started = true;
+            Keep.start(this);
             displays.registerDisplayListener(this, null);
         }
         present();
@@ -233,6 +234,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
 
     @Override
     protected void onDestroy() {
+        stopService(new android.content.Intent(this, Keep.class));
         displays.unregisterDisplayListener(this);
         stopCuts();
         dismiss();

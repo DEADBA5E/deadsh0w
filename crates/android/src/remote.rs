@@ -3,7 +3,7 @@
 //! this app draws from and take back what was touched there.
 
 use axum::extract::{Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -49,7 +49,7 @@ pub struct Remote {
 pub struct Publisher {
     remote: Remote,
     at: Option<Instant>,
-    heavy: (String, [usize; 5]),
+    heavy: (String, [usize; 5], u64),
     stamp: Option<u64>,
 }
 

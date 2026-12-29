@@ -123,17 +123,12 @@ pub(crate) fn draw(
             let (body, sheet) = match (cue.is_some() || t.drawer, landscape) {
                 (false, _) => (rest, None),
                 (true, true) => {
-                    let w = (rest.width() * 0.42).clamp(300.0, 420.0);
+                    let w = (rest.width() * t.drawer_size[1]).max(260.0);
                     let (a, b) = rest.split_left_right_at_x(rest.right() - w);
                     (a, Some(b))
                 }
                 (true, false) => {
-                    // the drawer is tall: its cuts are picked by picture and need the room
-                    let h = if cue.is_none() {
-                        (rest.height() * 0.72).max(300.0)
-                    } else {
-                        (rest.height() * 0.5).clamp(300.0, 430.0)
-                    };
+                    let h = (rest.height() * t.drawer_size[0]).max(160.0);
                     let (a, b) = rest.split_top_bottom_at_y(rest.bottom() - h);
                     (a, Some(b))
                 }
@@ -146,6 +141,12 @@ pub(crate) fn draw(
                     drawer_ui(t, ui, rect, landscape, model, &mut out);
                 }
                 _ => t.sheet_for = None,
+            }
+            if let Some(rect) = sheet {
+                if drawer_frame(t, ui, rect, rest, landscape) {
+                    t.drawer = false;
+                    t.selected = None;
+                }
             }
         });
     if model.playing {
@@ -1078,7 +1079,6 @@ fn drawer_ui(
     };
     p.rect_filled(edge, 0.0, TEAL);
     let inner = rect.shrink(8.0);
-    let close = Rect::from_min_size(pos2(inner.right() - 76.0, inner.top()), vec2(76.0, 34.0));
     let has_input = model.controls.iter().any(input_control);
     if t.tab == Tab::Input && !has_input {
         t.tab = Tab::Mix;
@@ -1089,7 +1089,7 @@ fn drawer_ui(
         (Tab::Cuts, "CUTS"),
         (Tab::Input, "INPUT"),
     ];
-    let tab_w = ((inner.width() - 76.0 - GAP * 4.0) / 4.0).min(78.0);
+    let tab_w = ((inner.width() - GAP * 3.0) / 4.0).min(110.0);
     for (i, (tab, label)) in tabs.into_iter().enumerate() {
         if tab == Tab::Input && !has_input {
             continue;
@@ -1104,35 +1104,9 @@ fn drawer_ui(
         }
     }
     let tab = t.tab;
-    // every folder of scenes, found once per list
-    if t.scene_dirs.0 != model.presets.len() {
-        let mut dirs: Vec<String> = model
-            .presets
-            .iter()
-            .map(|n| scene_dir(n).to_owned())
-            .collect();
-        dirs.sort();
-        dirs.dedup();
-        t.scene_dirs = (model.presets.len(), dirs);
-        if !t.scene_dirs.1.contains(&t.scene_dir) {
-            t.scene_dir = scene_dir(&model.preset).to_owned();
-        }
-    }
-    let dirs = t.scene_dirs.1.clone();
-    let mut dir = t.scene_dir.clone();
-    let mut open = t.scene_open;
+    let mut nav = scene_nav(t, model);
     let mut wanted: Vec<String> = vec![];
-    if button(
-        ui,
-        close,
-        "tracker-drawer-close",
-        "CLOSE",
-        Look::Plain,
-        12.0,
-    ) {
-        t.drawer = false;
-    }
-    let list = Rect::from_min_max(pos2(inner.left(), close.bottom() + GAP), inner.max);
+    let list = Rect::from_min_max(pos2(inner.left(), inner.top() + 34.0 + GAP), inner.max);
     let set =
         |out: &mut Vec<Intent>, c: &Control, v: Setting| out.push(Intent::Set(c.key.clone(), v));
     ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
@@ -1253,51 +1227,12 @@ fn drawer_ui(
                             );
                             // the cuts are picked by their picture
                             if c.key == "cut" {
-                                let tile = (w - GAP * (PER as f32 - 1.0)) / PER as f32;
-                                let tall = tile * 9.0 / 16.0 + 18.0;
-                                for row in c.options.chunks(PER) {
-                                    let (r, _) =
-                                        ui.allocate_exact_size(vec2(w, tall + GAP), Sense::hover());
-                                    for (j, o) in row.iter().enumerate() {
-                                        let at = Rect::from_min_size(
-                                            pos2(r.left() + j as f32 * (tile + GAP), r.top()),
-                                            vec2(tile, tall),
-                                        );
-                                        let hit = ui.interact(
-                                            at,
-                                            Id::unique(("tracker-cut-tile", o)),
-                                            Sense::click(),
-                                        );
-                                        if hit.clicked() {
-                                            set(out, c, Setting::Pick(o.clone()));
-                                        }
-                                        let p = ui.painter();
-                                        p.rect_filled(at, 2.0, Color32::from_rgb(2, 3, 4));
-                                        let pic = Rect::from_min_size(
-                                            at.min,
-                                            vec2(tile, tile * 9.0 / 16.0),
-                                        );
-                                        if let Some(tex) = thumbs.get(o) {
-                                            let uv =
-                                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                                            p.image(tex.id(), pic, uv, Color32::WHITE);
-                                        }
-                                        let name = if o.is_empty() { "off" } else { o.as_str() };
-                                        let font = FontId::proportional(10.0);
-                                        p.text(
-                                            pos2(at.left() + 3.0, at.bottom() - 9.0),
-                                            Align2::LEFT_CENTER,
-                                            fit(p, name, &font, tile - 6.0),
-                                            font,
-                                            Color32::WHITE,
-                                        );
-                                        let edge = if o == now {
-                                            Stroke::new(2.0, TEAL)
-                                        } else {
-                                            Stroke::new(1.0, LINE)
-                                        };
-                                        p.rect_stroke(at, 2.0, edge, StrokeKind::Inside);
-                                    }
+                                let names: Vec<&String> = c.options.iter().collect();
+                                let on = |o: &str| o == now;
+                                if let Some(o) =
+                                    tiles(ui, w, PER, &names, &on, &thumbs, None, "cut")
+                                {
+                                    set(out, c, Setting::Pick(o));
                                 }
                                 continue;
                             }
@@ -1323,125 +1258,55 @@ fn drawer_ui(
                     }
                 }
                 if tab == Tab::Scenes {
-                    let chips = |ui: &mut Ui, names: &[(String, String)], on: &str, per: usize| {
-                        let mut picked = None;
-                        let cw = (w - GAP * (per as f32 - 1.0)) / per as f32;
-                        for row in names.chunks(per) {
-                            let (r, _) =
-                                ui.allocate_exact_size(vec2(w, 36.0 + GAP), Sense::hover());
-                            for (j, (path, label)) in row.iter().enumerate() {
-                                let at = Rect::from_min_size(
-                                    pos2(r.left() + j as f32 * (cw + GAP), r.top()),
-                                    vec2(cw, 36.0),
-                                );
-                                let look = if path == on { Look::On } else { Look::Plain };
-                                let font = FontId::proportional(11.0);
-                                let text = fit(ui.painter(), label, &font, cw - 10.0);
-                                if button(ui, at, ("tracker-scene-dir", path), &text, look, 11.0) {
-                                    picked = Some(path.clone());
-                                }
-                            }
-                        }
-                        picked
-                    };
-                    // a folder is open on its scenes, or the folders show: the
-                    // top ones, then those inside the one chosen
-                    let top = dir.split('/').next().unwrap_or("").to_owned();
-                    if open {
-                        let (r, _) = ui.allocate_exact_size(vec2(w, 36.0 + GAP), Sense::hover());
-                        let at = Rect::from_min_size(r.min, vec2(w, 36.0));
-                        let font = FontId::proportional(12.0);
-                        let name = if dir.is_empty() { "top" } else { &dir };
-                        let text = fit(ui.painter(), &format!("<  {name}"), &font, w - 12.0);
-                        if button(ui, at, "tracker-scene-up", &text, Look::Plain, 12.0) {
-                            open = false;
-                        }
-                    } else {
-                        let mut tops: Vec<(String, String)> = dirs
-                            .iter()
-                            .map(|d| d.split('/').next().unwrap_or("").to_owned())
-                            .map(|d| (d.clone(), if d.is_empty() { "top".into() } else { d }))
-                            .collect();
-                        tops.dedup();
-                        if let Some(to) = chips(ui, &tops, &top, 4) {
-                            // a folder that holds scenes itself opens; else its folders show
-                            open = dirs.contains(&to)
-                                && !dirs.iter().any(|d| d.starts_with(&format!("{to}/")));
-                            dir = to;
-                        }
-                        let top = dir.split('/').next().unwrap_or("").to_owned();
-                        let subs: Vec<(String, String)> = dirs
-                            .iter()
-                            .filter(|d| !top.is_empty() && d.starts_with(&format!("{top}/")))
-                            .map(|d| (d.clone(), d[top.len() + 1..].to_owned()))
-                            .collect();
-                        if !subs.is_empty() {
-                            ui.allocate_exact_size(vec2(w, GAP), Sense::hover());
-                            if let Some(to) = chips(ui, &subs, &dir, 3) {
-                                dir = to;
-                                open = true;
-                            }
-                        }
-                    }
-                    ui.allocate_exact_size(vec2(w, GAP), Sense::hover());
-                    // the scenes of the folder, by picture
-                    let here: Vec<&String> = model
-                        .presets
-                        .iter()
-                        .filter(|n| scene_dir(n) == dir)
-                        .collect();
-                    let tile = (w - GAP * (PER as f32 - 1.0)) / PER as f32;
-                    let tall = tile * 9.0 / 16.0 + 18.0;
-                    for row in here.chunks(PER) {
-                        let (r, _) = ui.allocate_exact_size(vec2(w, tall + GAP), Sense::hover());
-                        if !ui.is_rect_visible(r) {
-                            continue;
-                        }
-                        for (j, name) in row.iter().enumerate() {
-                            let at = Rect::from_min_size(
-                                pos2(r.left() + j as f32 * (tile + GAP), r.top()),
-                                vec2(tile, tall),
-                            );
-                            let hit = ui.interact(
-                                at,
-                                Id::unique(("tracker-scene", *name)),
-                                Sense::click(),
-                            );
-                            if hit.clicked() {
-                                out.push(Intent::Fire(CueAction::Preset((*name).clone())));
-                            }
-                            let p = ui.painter();
-                            p.rect_filled(at, 2.0, Color32::from_rgb(2, 3, 4));
-                            let pic = Rect::from_min_size(at.min, vec2(tile, tile * 9.0 / 16.0));
-                            match thumbs.get(*name) {
-                                Some(tex) => {
-                                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                                    p.image(tex.id(), pic, uv, Color32::WHITE);
-                                }
-                                None => wanted.push((*name).clone()),
-                            }
-                            let font = FontId::proportional(10.0);
-                            let label = name.rsplit('/').next().unwrap_or(name);
-                            p.text(
-                                pos2(at.left() + 3.0, at.bottom() - 9.0),
-                                Align2::LEFT_CENTER,
-                                fit(p, label, &font, tile - 6.0),
-                                font,
-                                Color32::WHITE,
-                            );
-                            let edge = if **name == model.preset {
-                                Stroke::new(2.0, TEAL)
-                            } else {
-                                Stroke::new(1.0, LINE)
-                            };
-                            p.rect_stroke(at, 2.0, edge, StrokeKind::Inside);
-                        }
+                    let on = model.preset.clone();
+                    if let Some(name) =
+                        scenes_browser(ui, w, PER, model, &mut nav, &on, &thumbs, &mut wanted)
+                    {
+                        out.push(Intent::Fire(CueAction::Preset(name)));
                     }
                 }
             });
     });
-    t.scene_dir = dir;
-    t.scene_open = open;
+    scene_done(t, nav, wanted, out);
+}
+
+// ----------------------------------------------------------------- sheet
+
+type Thumbs = std::collections::HashMap<String, egui::TextureHandle>;
+
+/// Where the scenes browser is: every folder, the one chosen, whether it is open.
+struct SceneNav {
+    dirs: Vec<String>,
+    dir: String,
+    open: bool,
+}
+
+/// Every folder of scenes (found once per list), and where the browser stands.
+fn scene_nav(t: &mut Tracker, model: &Model) -> SceneNav {
+    if t.scene_dirs.0 != model.presets.len() {
+        let mut dirs: Vec<String> = model
+            .presets
+            .iter()
+            .map(|n| scene_dir(n).to_owned())
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        t.scene_dirs = (model.presets.len(), dirs);
+        if !t.scene_dirs.1.contains(&t.scene_dir) {
+            t.scene_dir = scene_dir(&model.preset).to_owned();
+        }
+    }
+    SceneNav {
+        dirs: t.scene_dirs.1.clone(),
+        dir: t.scene_dir.clone(),
+        open: t.scene_open,
+    }
+}
+
+/// Keep where the browser stands, and ask for the pictures it lacked.
+fn scene_done(t: &mut Tracker, nav: SceneNav, wanted: Vec<String>, out: &mut Vec<Intent>) {
+    t.scene_dir = nav.dir;
+    t.scene_open = nav.open;
     if !wanted.is_empty() {
         // room for the pictures coming: let go of scenes' pictures off screen
         if t.thumbs.len() > SCENE_THUMBS {
@@ -1451,7 +1316,204 @@ fn drawer_ui(
     }
 }
 
-// ----------------------------------------------------------------- sheet
+/// Picture tiles, `per` a row: returns the name tapped. A name with no
+/// picture goes on `wanted`, when someone can send it.
+#[allow(clippy::too_many_arguments)]
+fn tiles(
+    ui: &mut Ui,
+    w: f32,
+    per: usize,
+    names: &[&String],
+    on: &dyn Fn(&str) -> bool,
+    thumbs: &Thumbs,
+    mut wanted: Option<&mut Vec<String>>,
+    salt: &'static str,
+) -> Option<String> {
+    let mut picked = None;
+    let tile = (w - GAP * (per as f32 - 1.0)) / per as f32;
+    let tall = tile * 9.0 / 16.0 + 18.0;
+    for row in names.chunks(per) {
+        let (r, _) = ui.allocate_exact_size(vec2(w, tall + GAP), Sense::hover());
+        if !ui.is_rect_visible(r) {
+            continue;
+        }
+        for (j, name) in row.iter().enumerate() {
+            let at = Rect::from_min_size(
+                pos2(r.left() + j as f32 * (tile + GAP), r.top()),
+                vec2(tile, tall),
+            );
+            let hit = ui.interact(
+                at,
+                Id::unique(("tracker-tile", salt, *name)),
+                Sense::click(),
+            );
+            if hit.clicked() {
+                picked = Some((*name).clone());
+            }
+            let p = ui.painter();
+            p.rect_filled(at, 2.0, Color32::from_rgb(2, 3, 4));
+            let pic = Rect::from_min_size(at.min, vec2(tile, tile * 9.0 / 16.0));
+            match (thumbs.get(*name), &mut wanted) {
+                (Some(tex), _) => {
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    p.image(tex.id(), pic, uv, Color32::WHITE);
+                }
+                (None, Some(wanted)) if !name.is_empty() => wanted.push((*name).clone()),
+                _ => {}
+            }
+            let font = FontId::proportional(10.0);
+            let label = match name.rsplit('/').next() {
+                Some("") | None => "off",
+                Some(last) => last,
+            };
+            p.text(
+                pos2(at.left() + 3.0, at.bottom() - 9.0),
+                Align2::LEFT_CENTER,
+                fit(p, label, &font, tile - 6.0),
+                font,
+                Color32::WHITE,
+            );
+            let edge = if on(name) {
+                Stroke::new(2.0, TEAL)
+            } else {
+                Stroke::new(1.0, LINE)
+            };
+            p.rect_stroke(at, 2.0, edge, StrokeKind::Inside);
+        }
+    }
+    picked
+}
+
+/// The scenes: their folders, or the open folder's scenes by picture.
+/// Returns the scene tapped.
+#[allow(clippy::too_many_arguments)]
+fn scenes_browser(
+    ui: &mut Ui,
+    w: f32,
+    per: usize,
+    model: &Model,
+    nav: &mut SceneNav,
+    on: &str,
+    thumbs: &Thumbs,
+    wanted: &mut Vec<String>,
+) -> Option<String> {
+    let chips = |ui: &mut Ui, names: &[(String, String)], on: &str, per: usize| {
+        let mut picked = None;
+        let cw = (w - GAP * (per as f32 - 1.0)) / per as f32;
+        for row in names.chunks(per) {
+            let (r, _) = ui.allocate_exact_size(vec2(w, 36.0 + GAP), Sense::hover());
+            for (j, (path, label)) in row.iter().enumerate() {
+                let at = Rect::from_min_size(
+                    pos2(r.left() + j as f32 * (cw + GAP), r.top()),
+                    vec2(cw, 36.0),
+                );
+                let look = if path == on { Look::On } else { Look::Plain };
+                let font = FontId::proportional(11.0);
+                let text = fit(ui.painter(), label, &font, cw - 10.0);
+                if button(ui, at, ("tracker-scene-dir", path), &text, look, 11.0) {
+                    picked = Some(path.clone());
+                }
+            }
+        }
+        picked
+    };
+    // a folder is open on its scenes, or the folders show: the top ones,
+    // then those inside the one chosen
+    let top = nav.dir.split('/').next().unwrap_or("").to_owned();
+    if nav.open {
+        let (r, _) = ui.allocate_exact_size(vec2(w, 36.0 + GAP), Sense::hover());
+        let at = Rect::from_min_size(r.min, vec2(w, 36.0));
+        let font = FontId::proportional(12.0);
+        let name = if nav.dir.is_empty() { "top" } else { &nav.dir };
+        let text = fit(ui.painter(), &format!("<  {name}"), &font, w - 12.0);
+        if button(ui, at, "tracker-scene-up", &text, Look::Plain, 12.0) {
+            nav.open = false;
+        }
+    } else {
+        let mut tops: Vec<(String, String)> = nav
+            .dirs
+            .iter()
+            .map(|d| d.split('/').next().unwrap_or("").to_owned())
+            .map(|d| (d.clone(), if d.is_empty() { "top".into() } else { d }))
+            .collect();
+        tops.dedup();
+        if let Some(to) = chips(ui, &tops, &top, 4) {
+            // a folder that holds scenes itself opens; else its folders show
+            nav.open = nav.dirs.contains(&to)
+                && !nav.dirs.iter().any(|d| d.starts_with(&format!("{to}/")));
+            nav.dir = to;
+        }
+        let top = nav.dir.split('/').next().unwrap_or("").to_owned();
+        let subs: Vec<(String, String)> = nav
+            .dirs
+            .iter()
+            .filter(|d| !top.is_empty() && d.starts_with(&format!("{top}/")))
+            .map(|d| (d.clone(), d[top.len() + 1..].to_owned()))
+            .collect();
+        if !subs.is_empty() {
+            ui.allocate_exact_size(vec2(w, GAP), Sense::hover());
+            if let Some(to) = chips(ui, &subs, &nav.dir, 3) {
+                nav.dir = to;
+                nav.open = true;
+            }
+        }
+    }
+    ui.allocate_exact_size(vec2(w, GAP), Sense::hover());
+    let here: Vec<&String> = model
+        .presets
+        .iter()
+        .filter(|n| nav.open && scene_dir(n) == nav.dir)
+        .collect();
+    let lit = |name: &str| name == on;
+    tiles(ui, w, per, &here, &lit, thumbs, Some(wanted), "scene")
+}
+
+/// The drawer's frame, drawn over it and what is beside it: a grip on its
+/// free edge that resizes it, and an X box outside its corner that closes it.
+/// Returns true when it is to close.
+fn drawer_frame(t: &mut Tracker, ui: &Ui, rect: Rect, rest: Rect, landscape: bool) -> bool {
+    let x = if landscape {
+        Rect::from_min_size(
+            pos2(rect.left() - TOUCH, rect.top() + GAP),
+            vec2(TOUCH, TOUCH),
+        )
+    } else {
+        Rect::from_min_size(
+            pos2(rect.right() - TOUCH - GAP, rect.top() - TOUCH),
+            vec2(TOUCH, TOUCH),
+        )
+    };
+    let grip = if landscape {
+        Rect::from_min_max(
+            pos2(rect.left() - 12.0, x.bottom() + GAP),
+            pos2(rect.left() + 12.0, rect.bottom()),
+        )
+    } else {
+        Rect::from_min_max(
+            pos2(rect.left(), rect.top() - 14.0),
+            pos2(x.left() - GAP, rect.top() + 10.0),
+        )
+    };
+    let drag = ui.interact(grip, Id::unique("tracker-drawer-grip"), Sense::drag());
+    if drag.dragged() {
+        let i = usize::from(landscape);
+        let (by, whole) = if landscape {
+            (-drag.drag_delta().x, rest.width())
+        } else {
+            (-drag.drag_delta().y, rest.height())
+        };
+        t.drawer_size[i] = (t.drawer_size[i] + by / whole.max(1.0)).clamp(0.2, 0.9);
+    }
+    let p = ui.painter();
+    let bar = if landscape {
+        Rect::from_center_size(pos2(rect.left(), rect.center().y), vec2(4.0, 44.0))
+    } else {
+        Rect::from_center_size(pos2(rect.center().x, rect.top() + 1.0), vec2(44.0, 4.0))
+    };
+    p.rect_filled(bar.expand(2.0), 3.0, PANEL);
+    p.rect_filled(bar, 2.0, if drag.dragged() { Color32::WHITE } else { DIM });
+    button(ui, x, "tracker-drawer-x", "X", Look::Glass, 18.0)
+}
 
 /// A cut's preview that has arrived becomes a texture, once.
 fn load_thumbs(t: &mut Tracker, ui: &Ui, model: &Model) {
@@ -1472,18 +1534,12 @@ fn load_thumbs(t: &mut Tracker, ui: &Ui, model: &Model) {
 enum Act {
     Set(CueAction),
     Scope(Scope),
-    Nudge(i64),
-    Fire,
     Delete,
-    Close,
 }
 
-enum Row {
-    Head(&'static str),
-    Pick(CueAction, String),
-}
-
-#[allow(clippy::too_many_lines)]
+/// A cue's sheet: one line of buttons (which line the cue is on, the quick
+/// choices, delete), then the choices by picture. Moving a cue is done in the
+/// lane, by dragging it.
 fn sheet_ui(
     t: &mut Tracker,
     ui: &mut Ui,
@@ -1493,254 +1549,97 @@ fn sheet_ui(
     model: &Model,
     out: &mut Vec<Intent>,
 ) {
+    const PER: usize = 3;
+    const LINE_H: f32 = 40.0;
     // swallow touches so nothing under the sheet reacts
     ui.interact(rect, Id::unique("tracker-sheet"), Sense::click_and_drag());
     load_thumbs(t, ui, model);
     let thumbs = t.thumbs.clone();
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, PANEL);
-    let color = cue_color(cue);
-    let scope = cue.scope();
-    if landscape {
-        p.rect_filled(
-            Rect::from_min_size(rect.min, vec2(2.0, rect.height())),
-            0.0,
-            color,
-        );
+    let (color, scope) = (cue_color(cue), cue.scope());
+    let edge = if landscape {
+        Rect::from_min_size(rect.min, vec2(2.0, rect.height()))
     } else {
-        p.rect_filled(
-            Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
-            0.0,
-            color,
-        );
-    }
+        Rect::from_min_size(rect.min, vec2(rect.width(), 2.0))
+    };
+    p.rect_filled(edge, 0.0, color);
     let inner = rect.shrink(8.0);
 
-    // what is selected: where, when, what
-    let (bar, beat) = Grid::bar_of(cue.beat);
-    let mut title = if landscape {
-        format!("{bar}.{beat}")
-    } else {
-        format!("CUE  {bar}.{beat}")
-    };
-    if let Some(g) = t.grid {
-        title = format!("{title}  {}", logic::clock(g.time_of(cue.beat)));
-    }
-    let title_h = 22.0;
-    let title_font = FontId::monospace(12.0);
-    let title_w = p
-        .layout_no_wrap(title.clone(), title_font.clone(), DIM)
-        .size()
-        .x;
-    p.text(
-        inner.left_top() + vec2(1.0, title_h / 2.0 - 2.0),
-        Align2::LEFT_CENTER,
-        title,
-        title_font,
-        DIM,
-    );
-    let name_font = FontId::proportional(13.0);
-    let (buttons, list) = if landscape {
-        let top = inner.top() + title_h;
-        let w = (inner.width() * 0.47).round();
-        (
-            Rect::from_min_max(
-                pos2(inner.left(), top),
-                pos2(inner.left() + w, inner.bottom()),
-            ),
-            Rect::from_min_max(pos2(inner.left() + w + GAP, inner.top()), inner.max),
-        )
-    } else {
-        let top = inner.top() + title_h;
-        let h = 4.0 * TOUCH + 3.0 * GAP;
-        (
-            Rect::from_min_max(pos2(inner.left(), top), pos2(inner.right(), top + h)),
-            Rect::from_min_max(pos2(inner.left(), top + h + GAP), inner.max),
-        )
-    };
-    let name_w = if landscape {
-        buttons.width() - title_w - 12.0
-    } else {
-        inner.width() - title_w - 12.0
-    };
-    p.text(
-        inner.left_top() + vec2(title_w + 12.0, title_h / 2.0 - 2.0),
-        Align2::LEFT_CENTER,
-        fit(&p, &cue.label(), &name_font, name_w),
-        name_font,
-        Color32::WHITE,
-    );
-
-    let set = |label: &'static str, a: CueAction| (label, Act::Set(a));
-    let next = set("NEXT", CueAction::PresetNext);
-    let random = set(
-        if landscape { "RAND" } else { "RANDOM" },
-        CueAction::PresetRandom,
-    );
-    let blackout = set(
-        if landscape { "BLACK" } else { "BLACKOUT" },
-        CueAction::Blackout,
-    );
-    // which line the cue is on comes first: V1Z, the cuts, or both
-    let lines = vec![
+    let mut line: Vec<(&'static str, Act)> = vec![
         ("V1Z", Act::Scope(Scope::V1z)),
         ("CUTS", Act::Scope(Scope::Cuts)),
         ("BOTH", Act::Scope(Scope::Both)),
     ];
-    let v1z = vec![next, random, blackout];
-    let back = vec![("− BAR", Act::Nudge(-4)), ("− BEAT", Act::Nudge(-1))];
-    let on = vec![("+ BEAT", Act::Nudge(1)), ("+ BAR", Act::Nudge(4))];
-    let ends = vec![
-        (if landscape { "FIRE" } else { "FIRE NOW" }, Act::Fire),
-        (if landscape { "DEL" } else { "DELETE" }, Act::Delete),
-        ("CLOSE", Act::Close),
-    ];
-    let mut rows: Vec<Vec<(&'static str, Act)>> = vec![lines];
-    if scope != Scope::Cuts {
-        rows.push(v1z);
-    }
-    if landscape {
-        rows.extend([back, on]);
+    if scope == Scope::Cuts {
+        line.push(("OFF", Act::Set(CueAction::Cut(String::new()))));
     } else {
-        rows.push(back.into_iter().chain(on).collect());
+        line.extend([
+            ("NEXT", Act::Set(CueAction::PresetNext)),
+            ("RAND", Act::Set(CueAction::PresetRandom)),
+            ("BLACK", Act::Set(CueAction::Blackout)),
+        ]);
     }
-    rows.push(ends);
+    line.push(("DEL", Act::Delete));
     let mut hit: Option<Act> = None;
-    let n = rows.len() as f32;
-    let row_h = ((buttons.height() - GAP * (n - 1.0)) / n).min(54.0);
-    for (i, row) in rows.iter().enumerate() {
-        let m = row.len() as f32;
-        let w = (buttons.width() - GAP * (m - 1.0)) / m;
-        for (j, (label, act)) in row.iter().enumerate() {
-            let r = Rect::from_min_size(
-                buttons.min + vec2(j as f32 * (w + GAP), i as f32 * (row_h + GAP)),
-                vec2(w, row_h),
-            );
-            let look = match act {
-                Act::Set(a) if *a == cue.action => Look::On,
-                Act::Scope(s) if *s == scope => Look::On,
-                Act::Fire => Look::Call,
-                Act::Delete => Look::Danger,
-                _ => Look::Plain,
-            };
-            if button(ui, r, ("tracker-sheet-btn", i, j), label, look, 13.0) {
-                hit = Some(act.clone());
-            }
+    let n = line.len() as f32;
+    let bw = (inner.width() - GAP * (n - 1.0)) / n;
+    for (j, (label, act)) in line.iter().enumerate() {
+        let r = Rect::from_min_size(
+            inner.min + vec2(j as f32 * (bw + GAP), 0.0),
+            vec2(bw, LINE_H),
+        );
+        let look = match act {
+            Act::Set(a) if *a == cue.action => Look::On,
+            Act::Scope(s) if *s == scope => Look::On,
+            Act::Delete => Look::Danger,
+            _ => Look::Plain,
+        };
+        if button(ui, r, ("tracker-sheet-btn", j), label, look, 11.0) {
+            hit = Some(act.clone());
         }
     }
 
-    // the long lists: cuts (when there are any), then the preset library
-    let mut picks = Vec::with_capacity(model.cuts.len() + model.presets.len() + 3);
-    if scope != Scope::V1z {
-        picks.push(Row::Head("CUTS"));
-        picks.push(Row::Pick(CueAction::Cut(String::new()), "cut off".into()));
-        for c in &model.cuts {
-            picks.push(Row::Pick(CueAction::Cut(c.clone()), c.clone()));
-        }
-    }
-    if scope != Scope::Cuts && !model.presets.is_empty() {
-        picks.push(Row::Head("PRESETS"));
-        for name in &model.presets {
-            picks.push(Row::Pick(
-                CueAction::Preset(name.clone()),
-                preset_name(name).to_owned(),
-            ));
-        }
-    }
-    p.rect_filled(list, 3.0, LANE);
-    if picks.is_empty() {
-        p.text(
-            list.center(),
-            Align2::CENTER_CENTER,
-            "NO PRESET LIST",
-            FontId::monospace(11.0),
-            DIM,
-        );
-    } else {
-        let row_font = FontId::proportional(14.0);
-        // a sheet opening on a cue starts its list at that cue's choice; the
-        // offset only holds once the list has been laid out, so ask for a few frames
-        let frames = match t.sheet_for {
-            Some((id, n)) if id == cue.id => n,
-            _ => 0,
-        };
-        let jump = (frames < 3).then(|| {
-            picks
-                .iter()
-                .position(|r| matches!(r, Row::Pick(a, _) if *a == cue.action))
-                .unwrap_or(0)
-        });
-        t.sheet_for = Some((cue.id, frames.saturating_add(1)));
-        ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-            ui.set_clip_rect(list);
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let mut area = egui::ScrollArea::vertical()
-                .id_salt("tracker-sheet-list")
-                .auto_shrink(false);
-            if let Some(row) = jump {
-                area = area.vertical_scroll_offset((row as f32 - 1.0).max(0.0) * TOUCH);
-            }
-            area.show_rows(ui, TOUCH, picks.len(), |ui, range| {
-                for row in &picks[range] {
-                    let (r, resp) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), TOUCH), Sense::click());
-                    let p = ui.painter();
-                    match row {
-                        Row::Head(name) => {
-                            p.text(
-                                r.left_bottom() + vec2(10.0, -7.0),
-                                Align2::LEFT_BOTTOM,
-                                name,
-                                FontId::monospace(11.0),
-                                DIM,
-                            );
-                        }
-                        Row::Pick(action, label) => {
-                            let on = *action == cue.action
-                                || matches!((action, &cue.cut), (CueAction::Cut(a), Some(b)) if a == b);
-                            let c = action_color(action);
-                            if on {
-                                p.rect_filled(r, 0.0, scale(c, 0.45));
-                                p.rect_filled(
-                                    Rect::from_min_size(r.min, vec2(4.0, r.height())),
-                                    0.0,
-                                    c,
-                                );
-                            } else if resp.is_pointer_button_down_on() {
-                                p.rect_filled(r, 0.0, RAISED);
-                            }
-                            // a cut shows what it looks like
-                            let mut indent = 14.0;
-                            if let (CueAction::Cut(_), Some(tex)) = (action, thumbs.get(label)) {
-                                let h = r.height() - 6.0;
-                                let pic = Rect::from_min_size(
-                                    r.min + vec2(8.0, 3.0),
-                                    vec2(h * 16.0 / 9.0, h),
-                                );
-                                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                                p.image(tex.id(), pic, uv, Color32::WHITE);
-                                indent = pic.width() + 18.0;
-                            }
-                            p.text(
-                                r.left_center() + vec2(indent, 0.0),
-                                Align2::LEFT_CENTER,
-                                fit(p, label, &row_font, r.width() - indent - 12.0),
-                                row_font.clone(),
-                                if on { Color32::WHITE } else { TEXT },
-                            );
-                            if resp.clicked() {
-                                hit = Some(Act::Set(action.clone()));
-                            }
-                        }
+    let list = Rect::from_min_max(pos2(inner.left(), inner.top() + LINE_H + GAP), inner.max);
+    let mut nav = scene_nav(t, model);
+    let mut wanted: Vec<String> = vec![];
+    ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+        ui.set_clip_rect(list);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        egui::ScrollArea::vertical()
+            .id_salt(("tracker-sheet-list", scope as u8))
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let w = ui.available_width();
+                if scope != Scope::V1z {
+                    let off = String::new();
+                    let names: Vec<&String> = (scope == Scope::Both)
+                        .then_some(&off)
+                        .into_iter()
+                        .chain(&model.cuts)
+                        .collect();
+                    let on = |name: &str| {
+                        matches!(&cue.action, CueAction::Cut(c) if c == name)
+                            || cue.cut.as_deref() == Some(name)
+                    };
+                    if let Some(name) = tiles(ui, w, PER, &names, &on, &thumbs, None, "cue-cut") {
+                        hit = Some(Act::Set(CueAction::Cut(name)));
                     }
-                    p.line_segment(
-                        [r.left_bottom(), r.right_bottom()],
-                        Stroke::new(1.0, Color32::from_white_alpha(12)),
-                    );
+                }
+                if scope != Scope::Cuts {
+                    let on = match &cue.action {
+                        CueAction::Preset(name) => name.clone(),
+                        _ => String::new(),
+                    };
+                    if let Some(name) =
+                        scenes_browser(ui, w, PER, model, &mut nav, &on, &thumbs, &mut wanted)
+                    {
+                        hit = Some(Act::Set(CueAction::Preset(name)));
+                    }
                 }
             });
-        });
-    }
+    });
+    scene_done(t, nav, wanted, out);
 
     match hit {
         Some(Act::Set(action)) => {
@@ -1779,19 +1678,7 @@ fn sheet_ui(
             }
             t.commit();
         }
-        Some(Act::Nudge(by)) => {
-            let mut beat = (i64::from(cue.beat) + by).max(1) as u32;
-            if let Some(g) = t.grid {
-                beat = beat.min(g.snap(f64::MAX, model.duration_ms));
-            }
-            if let Some(c) = t.cue_mut(cue.id) {
-                c.beat = beat;
-            }
-            t.commit();
-        }
-        Some(Act::Fire) => out.extend(cue.actions().into_iter().map(Intent::Fire)),
         Some(Act::Delete) => t.remove_cue(cue.id),
-        Some(Act::Close) => t.selected = None,
         None => {}
     }
 }

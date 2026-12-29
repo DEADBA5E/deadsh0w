@@ -17,6 +17,7 @@ mod model;
 mod native;
 mod output;
 mod paint;
+mod perf;
 mod qr;
 mod remote;
 mod scenes;
@@ -175,6 +176,7 @@ struct Stage {
     /// Follows the deck on air when the lane shows another; see `frame`.
     air: Tracker,
     air_in_lane: bool,
+    perf: perf::Perf,
 }
 
 impl Stage {
@@ -223,6 +225,7 @@ impl Stage {
             .or_else(|| app.internal_data_path())
         {
             mic::restore(dir.join("mic"));
+            lights::start_artnet(show.hub_arc(), dir.join("artnet"));
             source::restore(dir.join("source"));
         }
         let presets = show.presets();
@@ -238,7 +241,12 @@ impl Stage {
         show.hub().set_cuts(hud::bundled_cuts(1));
         let (pictures, previews) = std::sync::mpsc::channel();
         cuts::web_previews(pictures.clone(), files.root.clone());
-        let scenes = scenes::Scenes::new(&comp.gpu().device, files.pictures.clone(), pictures);
+        let scenes = scenes::Scenes::new(
+            &comp.gpu().device,
+            files.pictures.clone(),
+            files.pushed_pictures.clone(),
+            pictures,
+        );
         show.hub().update(|s| s.cut_opacity = 1.0);
         Ok(Self {
             blit,
@@ -257,6 +265,7 @@ impl Stage {
             stream,
             air: Tracker::new(cues.clone()),
             air_in_lane: true,
+            perf: Default::default(),
             tracker: Tracker::new(cues),
         })
     }
@@ -404,7 +413,9 @@ impl Host {
         let Some(stage) = &mut self.stage else {
             return Ok(());
         };
+        stage.perf.start();
         stage.show.frame(&mut stage.comp)?;
+        stage.perf.mark("show");
 
         let state = stage.show.hub().state();
         while let Ok((name, size, pixels)) = stage.previews.try_recv() {
@@ -428,9 +439,11 @@ impl Host {
                 stage.show.blackout(),
             );
         }
+        stage.perf.mark("layers");
         let model = stage
             .model
             .build(&state, stage.show.decks(), stage.show.blackout());
+        stage.perf.mark("model");
         // Only the deck on air fires cues. When it is the one in the lane the
         // lane's tracker fires them; when the lane shows another deck (cues
         // being laid for what comes next) a second tracker follows the air.
@@ -470,6 +483,7 @@ impl Host {
             }
         }
 
+        stage.perf.mark("cues+stream");
         let gpu = stage.comp.gpu();
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         let mut presents = vec![];
@@ -510,6 +524,7 @@ impl Host {
             }
         }
 
+        stage.perf.mark("blits");
         let mut intents: Vec<Intent> = vec![];
         if let (Some(screen), Some(painter)) = (&self.screen, &mut stage.painter)
             && let Some(tex) = screen.frame(&gpu.device)
@@ -543,7 +558,9 @@ impl Host {
             let out = self
                 .egui
                 .run_pass(raw, |ctx| intents = tracker.ui(ctx, &model, preview, now));
+            stage.perf.mark("ui");
             let jobs = self.egui.tessellate(out.shapes, out.pixels_per_point);
+            stage.perf.mark("tessellate");
             painter.paint(
                 &gpu.device,
                 &gpu.queue,
@@ -555,14 +572,17 @@ impl Host {
                 &out.textures_delta,
             );
             presents.push(tex);
+            stage.perf.mark("paint");
         } else {
             self.events.clear();
         }
 
         gpu.queue.submit([enc.finish()]);
+        stage.perf.mark("submit");
         for tex in presents {
             gpu.queue.present(tex);
         }
+        stage.perf.mark("present");
 
         // what the tracker on another screen touched is done here, the same way
         for msg in stage.remote.tend(&model, &stage.tracker, Instant::now()) {
@@ -585,6 +605,10 @@ impl Host {
                     (key, value) => controls::apply(&mut stage.show, key, value),
                 },
             }
+        }
+        stage.perf.mark("intents");
+        if let Some(said) = stage.perf.said() {
+            stage.show.hub().log("perf", hud::Level::Info, said);
         }
         // ! The external display's refresh paces the loop when there is one; otherwise the show's own clock does.
         let wait = stage.show.wait();

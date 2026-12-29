@@ -87,8 +87,16 @@ the activity, no sidecar processes.
   drawer. Android asks once to allow it.
 - **only the deck on air fires cues.** The lane can show another deck, to lay
   cues for what comes next; the deck on air keeps firing its own.
-- **Back does nothing**, and going to another app leaves the output up (the
-  show itself pauses until the app is in front again).
+- **Back does nothing**, and the show keeps running behind another app: a
+  foreground service (`Keep.java`) holds the process, so the output, the
+  stream, the web tracker and the lights carry on.
+- **Art-Net**: ART-NET in the MIX drawer broadcasts the lights' frame as
+  ArtDmx (universe 0, UDP 6454, 40 a second) on the wifi, with or without
+  the USB adapter.
+- **a cue's sheet** is one line of buttons (which line it is on, the quick
+  choices, delete) and then the choices by picture. A cue is moved by
+  dragging it. The sheet and the MIX drawer close by the X box at their
+  corner and resize by the grip on their edge.
 - **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
   whole Cream of the Crop library to the droid.
 - **native scenes**: `android/scenes/` holds WGSL fragment shaders, one file a

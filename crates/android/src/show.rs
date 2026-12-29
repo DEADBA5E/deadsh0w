@@ -196,6 +196,7 @@ pub struct Show {
     meter: Meter,
     meters: [f32; 3],
     native: native::Scenes,
+    pace: Pace,
     output: (u32, u32),
     palette: String,
     plug: crate::lights::Plug,
@@ -295,6 +296,10 @@ impl Show {
             loaded: Instant::now(),
             meter: Meter::default(),
             meters: [0.0; 3],
+            pace: Pace::new(
+                Duration::from_secs_f64(comp.period_ms() / 1000.0),
+                Instant::now(),
+            ),
             native,
             output: comp.size(),
             palette: String::new(),
@@ -320,6 +325,11 @@ impl Show {
         };
         show.advance(false, 0.0);
         Ok(show)
+    }
+
+    /// The hub, to hand to a thread.
+    pub fn hub_arc(&self) -> Arc<Hub> {
+        self.link.hub.clone()
     }
 
     pub fn hub(&self) -> &Hub {
@@ -371,7 +381,8 @@ impl Show {
         let source = match self.native.source(name) {
             Ok(source) => source,
             Err(e) => {
-                self.hub().log("scene", Level::Error, format!("{name}: {e:#}"));
+                self.hub()
+                    .log("scene", Level::Error, format!("{name}: {e:#}"));
                 return false;
             }
         };
@@ -502,10 +513,10 @@ impl Show {
         if self.history.len() > 1 {
             self.history.pop();
             let scene = self.history[self.history.len() - 1].clone();
-            match &scene {
+            let _ = match &scene {
                 SceneId::Milkdrop(path) => self.load_milkdrop(path, BLEND),
                 SceneId::Native(name) => self.load_native(name),
-            }
+            };
         }
     }
 

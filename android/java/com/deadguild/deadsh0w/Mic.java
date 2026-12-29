@@ -47,6 +47,8 @@ final class Mic {
 
     // The answer to the permission prompt has come.
     void answered() {
+        // allowed now: the service that keeps the show up says so, to listen behind other apps
+        Keep.start(activity);
         follow();
     }
 

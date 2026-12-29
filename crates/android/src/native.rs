@@ -50,7 +50,7 @@ impl Scene {
         });
         // wgpu reports shader and pipeline errors through an uncaptured handler
         // that panics by default; a validation scope captures them instead.
-        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pipeline = render::fullscreen_pipeline(
             device,
             &layout,
@@ -59,7 +59,7 @@ impl Scene {
             format,
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
-        let scope_error = pollster::block_on(device.pop_error_scope());
+        let scope_error = pollster::block_on(scope.pop());
         if let Some(e) = scope_error {
             anyhow::bail!("{name}: {e}");
         }
@@ -95,7 +95,7 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
-        device: &wgpu::Device,
+        _device: &wgpu::Device,
         queue: &wgpu::Queue,
         enc: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
@@ -188,7 +188,6 @@ impl Scenes {
         let path = self
             .find(name)
             .ok_or_else(|| anyhow::anyhow!("no scene named {name:?}"))?;
-        Ok(std::fs::read_to_string(&path)
-            .map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?)
+        std::fs::read_to_string(&path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))
     }
 }

@@ -1032,6 +1032,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2004,6 +2006,13 @@ name = "scene"
 version = "0.1.0"
 dependencies = [
  "naga",
+]
+
+[[package]]
+name = "scene-pictures"
+version = "0.1.0"
+dependencies = [
+ "image",
 ]
 
 [[package]]

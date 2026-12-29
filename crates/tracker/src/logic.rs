@@ -108,22 +108,35 @@ pub fn crossed(prev_ms: f64, cur_ms: f64, cue_ms: f64, max_jump_ms: f64) -> bool
     cur_ms > prev_ms && cur_ms - prev_ms <= max_jump_ms && prev_ms < cue_ms && cue_ms <= cur_ms
 }
 
-/// Smooth playhead between position updates that arrive at 10-30 Hz.
+/// The playhead between the deck's reports. It runs at the deck's tempo on
+/// our own clock and is only ever *steered* toward the reports: each one's
+/// disagreement is averaged with the ones before (a report's arrival time is
+/// noisy by a frame or two) and closed by running a few percent fast or slow.
+/// The picture never steps unless the deck really jumped.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playhead {
     base_ms: f64,
     base_t: f64,
     heard_t: f64,
     tempo: f64,
-    /// A small change of rate that closes the last disagreement with the deck
-    /// over the next `GLIDE_S`, so the picture never steps.
+    /// The change of rate that is closing the disagreement.
     trim: f64,
+    /// The disagreement with the deck, averaged over its last reports, in ms.
+    err: f64,
     playing: bool,
     sample: Option<(u32, bool)>,
 }
 
-/// How long a small disagreement with the deck takes to close.
-const GLIDE_S: f64 = 0.5;
+/// A disagreement this large is a jump on the deck, not jitter: follow it at once.
+const SEEK_MS: f64 = 250.0;
+/// How long the averaged disagreement takes to close, in seconds.
+const CLOSE_S: f64 = 1.0;
+/// The most the playhead runs fast or slow to close it: too little to see.
+const TRIM_MAX: f64 = 0.04;
+/// The weight of a new report in the average.
+const HEED: f64 = 0.25;
+/// How long a correction runs with no new report.
+const GLIDE_S: f64 = 1.0;
 
 impl Playhead {
     /// Give it the latest reading every frame; only a changed one counts.
@@ -136,15 +149,16 @@ impl Playhead {
         let predicted = self.at(now);
         let fresh = f64::from(position_ms);
         let err = fresh - predicted;
-        // a small disagreement is clock jitter: glide toward it instead of
-        // jumping, by running a touch fast or slow, and never backwards
-        let glide = self.sample.is_some() && self.playing && playing && err.abs() < 120.0;
-        self.base_ms = if glide { predicted } else { fresh };
-        self.trim = if glide {
-            (err / (GLIDE_S * 1000.0)).clamp(-0.5 * tempo, 0.5)
+        let steer = self.sample.is_some() && self.playing && playing && err.abs() < SEEK_MS;
+        if steer {
+            self.err += (err - self.err) * HEED;
+            self.base_ms = predicted;
+            self.trim = (self.err / (CLOSE_S * 1000.0)).clamp(-TRIM_MAX, TRIM_MAX);
         } else {
-            0.0
-        };
+            self.err = 0.0;
+            self.base_ms = fresh;
+            self.trim = 0.0;
+        }
         self.base_t = now;
         self.heard_t = now;
         self.tempo = tempo;
@@ -345,26 +359,47 @@ mod tests {
     }
 
     #[test]
-    fn playhead_slews_small_errors_and_jumps_big_ones() {
+    fn playhead_steers_toward_reports_and_jumps_on_a_seek() {
+        // a deck 40 ms ahead of where we thought, reporting every 100 ms
         let mut p = Playhead::default();
         p.feed(1000, true, 1.0, 0.0);
-        // predicted 1100 at t=0.1, told 1108: no step now, the 8 ms closes
-        // over the next half second
-        p.feed(1108, true, 1.0, 0.1);
-        assert!((p.at(0.1) - 1100.0).abs() < 1e-6);
-        assert!((p.at(0.35) - (1350.0 + 4.0)).abs() < 1e-6);
-        assert!((p.at(0.6) - (1600.0 + 8.0)).abs() < 1e-6);
+        let (mut last, mut t) = (p.at(0.0), 0.0);
+        for i in 1..=80 {
+            let now = f64::from(i) * 0.1;
+            // no step at a report: the position just before and at it agree
+            let before = p.at(now);
+            p.feed((1040.0 + now * 1000.0) as u32, true, 1.0, now);
+            assert!((p.at(now) - before).abs() < 1e-6);
+            // between reports it never runs more than 4% off the deck's rate
+            let rate = (p.at(now) - last) / ((now - t) * 1000.0);
+            assert!((0.96 - 1e-9..=1.04 + 1e-9).contains(&rate), "rate {rate}");
+            (last, t) = (p.at(now), now);
+        }
+        // and it has closed the 40 ms
+        assert!((p.at(8.0) - 9040.0).abs() < 2.0, "{}", p.at(8.0));
+
+        // reports that arrive a frame early or late barely move the rate
+        let mut j = Playhead::default();
+        j.feed(1000, true, 1.0, 0.0);
+        for i in 1..=50 {
+            let now = f64::from(i) * 0.1;
+            let noise = if i % 2 == 0 { 8.0 } else { -8.0 };
+            j.feed((1000.0 + now * 1000.0 + noise) as u32, true, 1.0, now);
+            let rate = (j.at(now + 0.05) - j.at(now)) / 50.0;
+            assert!((rate - 1.0).abs() < 0.005, "rate {rate}");
+        }
+
         // told it is behind: it slows, and never runs backwards
         let mut q = Playhead::default();
         q.feed(1000, true, 1.0, 0.0);
         q.feed(1010, true, 1.0, 0.1);
         assert!(q.at(0.1) < q.at(0.11) && q.at(0.5) < q.at(0.51));
         // a seek lands exactly
-        p.feed(90_000, true, 1.0, 0.3);
-        assert!((p.at(0.3) - 90_000.0).abs() < 1e-6);
+        p.feed(90_000, true, 1.0, 8.1);
+        assert!((p.at(8.1) - 90_000.0).abs() < 1e-6);
         // paused holds
-        p.feed(90_010, false, 1.0, 0.4);
-        assert!((p.at(5.0) - 90_010.0).abs() < 1e-6);
+        p.feed(90_010, false, 1.0, 8.2);
+        assert!((p.at(15.0) - 90_010.0).abs() < 1e-6);
     }
 
     #[test]

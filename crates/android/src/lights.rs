@@ -7,6 +7,7 @@ use hud::{Hub, Level};
 use std::ffi::{c_int, c_void};
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -88,30 +89,138 @@ fn music(hub: &Hub, now: Instant) -> Option<dmx::Music> {
     })
 }
 
+/// The lights' next frame, worked out from the show, and kept for whoever
+/// else sends it.
+fn frame(hub: &Hub) -> dmx::Universe {
+    let now = Instant::now();
+    let (controls, colors) = hub.read(|s| {
+        (
+            dmx::Controls {
+                level: s.lights_level,
+                on: s.lights_on,
+                strobe: s.lights_strobe,
+            },
+            hub.accents(s),
+        )
+    });
+    let music = music(hub, now);
+    let universe = {
+        let mut rig = RIG.lock().unwrap();
+        let rig = rig.get_or_insert_with(Default::default);
+        rig.paint(colors, now);
+        rig.light(music, controls, now)
+    };
+    *LAST.lock().unwrap() = universe;
+    universe
+}
+
+/// The frame last worked out.
+static LAST: Mutex<dmx::Universe> = Mutex::new([0; 512]);
+
+// ---------------------------------------------------------------- Art-Net
+//
+// The same frame over the network: ArtDmx packets (Art-Net 4, OpCode 0x5000),
+// universe 0, broadcast on the wifi at 40 a second. A node at the fixtures
+// turns them back into DMX, so the lights need no cable to the droid.
+
+const ARTNET_PORT: u16 = 6454;
+const ARTNET_EVERY: Duration = Duration::from_millis(25);
+
+static ARTNET: AtomicBool = AtomicBool::new(false);
+static ARTNET_KEPT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+pub fn artnet() -> bool {
+    ARTNET.load(Ordering::Relaxed)
+}
+
+pub fn set_artnet(on: bool) {
+    ARTNET.store(on, Ordering::Relaxed);
+    if let Some(file) = &*ARTNET_KEPT.lock().unwrap() {
+        let _ = std::fs::write(file, if on { "on" } else { "off" });
+    }
+}
+
+/// An ArtDmx packet for the universe.
+fn art_dmx(sequence: u8, universe: u16, data: &dmx::Universe) -> Vec<u8> {
+    let mut p = Vec::with_capacity(18 + data.len());
+    p.extend_from_slice(b"Art-Net\0");
+    p.extend_from_slice(&0x5000u16.to_le_bytes());
+    p.extend_from_slice(&14u16.to_be_bytes());
+    p.push(sequence);
+    p.push(0);
+    p.extend_from_slice(&universe.to_le_bytes());
+    p.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    p.extend_from_slice(data);
+    p
+}
+
+/// Start the Art-Net sender; whether it sends is the switch, remembered in `file`.
+pub fn start_artnet(hub: Arc<Hub>, file: std::path::PathBuf) {
+    ARTNET.store(
+        std::fs::read_to_string(&file).is_ok_and(|s| s.trim() == "on"),
+        Ordering::Relaxed,
+    );
+    *ARTNET_KEPT.lock().unwrap() = Some(file);
+    let _ = std::thread::Builder::new()
+        .name("artnet".into())
+        .spawn(move || {
+            let mut socket: Option<std::net::UdpSocket> = None;
+            let mut sequence = 0u8;
+            let mut said = false;
+            loop {
+                std::thread::sleep(ARTNET_EVERY);
+                if !artnet() {
+                    socket = None;
+                    said = false;
+                    continue;
+                }
+                // the adapter's thread works the frame out when there is one
+                let universe = if SENDER.lock().unwrap().is_some() {
+                    *LAST.lock().unwrap()
+                } else {
+                    frame(&hub)
+                };
+                if socket.is_none() {
+                    socket = std::net::UdpSocket::bind(("0.0.0.0", 0))
+                        .and_then(|s| s.set_broadcast(true).map(|()| s))
+                        .ok();
+                }
+                let Some(s) = &socket else { continue };
+                // 0 is "no sequence" in Art-Net: count 1..=255
+                sequence = sequence % 255 + 1;
+                match s.send_to(
+                    &art_dmx(sequence, 0, &universe),
+                    ("255.255.255.255", ARTNET_PORT),
+                ) {
+                    Ok(_) if !said => {
+                        said = true;
+                        hub.log(
+                            "lights",
+                            Level::Info,
+                            "Art-Net: sending universe 0 on the wifi",
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        if said {
+                            hub.log("lights", Level::Warn, format!("Art-Net: {e}"));
+                        }
+                        said = false;
+                        socket = None;
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            }
+        });
+}
+
 fn light(hub: &Arc<Hub>, port: impl dmx::Port) -> io::Result<()> {
     let mut sender = SENDER.lock().unwrap();
     sender.take();
     let (feed, lost) = (hub.clone(), hub.clone());
     *sender = Some(dmx::Sender::spawn(
         port,
-        move || {
-            let now = Instant::now();
-            let (controls, colors) = feed.read(|s| {
-                (
-                    dmx::Controls {
-                        level: s.lights_level,
-                        on: s.lights_on,
-                        strobe: s.lights_strobe,
-                    },
-                    feed.accents(s),
-                )
-            });
-            let music = music(&feed, now);
-            let mut rig = RIG.lock().unwrap();
-            let rig = rig.get_or_insert_with(Default::default);
-            rig.paint(colors, now);
-            rig.light(music, controls, now)
-        },
+        move || frame(&feed),
         move |e| {
             lost.log("lights", Level::Warn, format!("lost the DMX adapter: {e}"));
             lost.update(|s| s.lights = LightsStatus::Unplugged);

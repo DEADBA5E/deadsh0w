@@ -270,6 +270,8 @@ pub struct Tracker {
     scene_dirs: (usize, Vec<String>),
     /// A folder is open, showing its scenes; closed, the folders show.
     scene_open: bool,
+    /// How much of the lane the drawer takes, as a fraction: portrait, landscape.
+    drawer_size: [f32; 2],
     /// Where the output preview was last drawn, in points.
     preview_at: Option<egui::Rect>,
 }
@@ -306,6 +308,7 @@ impl Tracker {
             scene_dir: String::new(),
             scene_dirs: (usize::MAX, Vec::new()),
             scene_open: true,
+            drawer_size: [0.62, 0.42],
         }
     }
 

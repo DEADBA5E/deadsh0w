@@ -10,4 +10,5 @@ members = [
   "crates/mix",
   "crates/scene",
   "crates/scene-render",
+  "tools/scene-pictures",
 ]

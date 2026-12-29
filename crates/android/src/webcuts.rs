@@ -17,6 +17,11 @@ struct Frame {
 static NEWEST: Mutex<Option<Frame>> = Mutex::new(None);
 /// The cuts take their color from the palette on air (the drawer's CUT COLOR).
 pub static TINT: AtomicBool = AtomicBool::new(false);
+/// A frame's buffer the loop has uploaded, for the page's thread to fill again.
+static SPARE: Mutex<Option<Frame>> = Mutex::new(None);
+/// The ramp of hues the cuts are tinted with, when they are.
+static HUES: Mutex<Option<[[u8; 3]; 256]>> = Mutex::new(None);
+
 /// The page's frames carry real alpha (seen once, believed from then on).
 static ALPHA: AtomicBool = AtomicBool::new(false);
 
@@ -54,10 +59,10 @@ extern "system" fn Java_com_deadguild_deadsh0w_MainActivity_cut(
         }
         std::slice::from_raw_parts(at.cast::<u8>(), len as usize)
     };
-    let mut frame = NEWEST
-        .lock()
-        .unwrap()
-        .take()
+    // a buffer the loop has finished with, else the frame it never took
+    let spare = SPARE.lock().unwrap().take();
+    let mut frame = spare
+        .or_else(|| NEWEST.lock().unwrap().take())
         .filter(|f| f.pixels.len() == w * h * 4)
         .unwrap_or_else(|| Frame {
             width: 0,
@@ -67,6 +72,23 @@ extern "system" fn Java_com_deadguild_deadsh0w_MainActivity_cut(
     (frame.width, frame.height) = (w as u32, h as u32);
     for (y, out) in frame.pixels.chunks_exact_mut(w * 4).enumerate() {
         out.copy_from_slice(&rows[y * stride..y * stride + w * 4]);
+    }
+    // The pixel work is done here, on the page's thread, so the render loop
+    // only uploads. A display's picture comes back opaque, black where the
+    // page drew nothing: then a pixel hides what is under it only as much as
+    // it is lit. Real alpha, when the page's frames have it, is kept as it is.
+    if !ALPHA.load(Ordering::Relaxed) && frame.pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
+    {
+        ALPHA.store(true, Ordering::Relaxed);
+    }
+    if !ALPHA.load(Ordering::Relaxed) {
+        for p in frame.pixels.as_chunks_mut::<4>().0 {
+            p[3] = p[0].max(p[1]).max(p[2]);
+        }
+    }
+    let ramp = *HUES.lock().unwrap();
+    if let Some(ramp) = ramp.filter(|_| TINT.load(Ordering::Relaxed)) {
+        tint(&mut frame.pixels, &ramp);
     }
     *NEWEST.lock().unwrap() = Some(frame);
 }
@@ -84,24 +106,14 @@ impl WebCuts {
 
     /// Put the newest frame of the page, if there is one, on the layer.
     pub fn tend(&self, device: &wgpu::Device, queue: &wgpu::Queue, palette: Option<[[f32; 3]; 9]>) {
-        let Some(mut f) = NEWEST.lock().unwrap().take() else {
+        // the colors the page's thread tints the next frames with
+        let ramp = palette.filter(|_| TINT.load(Ordering::Relaxed)).map(hues);
+        if *HUES.lock().unwrap() != ramp {
+            *HUES.lock().unwrap() = ramp;
+        }
+        let Some(f) = NEWEST.lock().unwrap().take() else {
             return;
         };
-        // A display's picture comes back opaque, black where the page drew
-        // nothing: then a pixel hides what is under it only as much as it is
-        // lit. Real alpha, when the page's frames have it, is kept as it is.
-        if !ALPHA.load(Ordering::Relaxed) && f.pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
-        {
-            ALPHA.store(true, Ordering::Relaxed);
-        }
-        if !ALPHA.load(Ordering::Relaxed) {
-            for p in f.pixels.as_chunks_mut::<4>().0 {
-                p[3] = p[0].max(p[1]).max(p[2]);
-            }
-        }
-        if let Some(palette) = palette.filter(|_| TINT.load(Ordering::Relaxed)) {
-            tint(&mut f.pixels, &hues(palette));
-        }
         let extent = wgpu::Extent3d {
             width: f.width,
             height: f.height,
@@ -125,6 +137,7 @@ impl WebCuts {
                 );
             },
         );
+        *SPARE.lock().unwrap() = Some(f);
     }
 }
 
