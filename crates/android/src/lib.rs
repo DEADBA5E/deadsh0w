@@ -12,6 +12,7 @@
 
 mod bundle;
 mod controls;
+mod copilot;
 mod cores;
 mod cuts;
 mod hotspot;
@@ -214,6 +215,8 @@ struct Stage {
     show: Show,
     stream: Option<stream::Stream>,
     tracker: Tracker,
+    /// Whether the co-pilot was on last frame: a switch-off removes its cues.
+    copilot_on: bool,
     /// Follows the deck on air when the lane shows another; see `frame`.
     air: droid::air::Air,
     perf: perf::Perf,
@@ -271,6 +274,7 @@ impl Stage {
             .or_else(|| app.internal_data_path())
         {
             mic::restore(dir.join("mic"));
+            copilot::restore(dir.join("copilot"));
             words::restore(dir.join("cut-text"));
             qr::restore(dir.join("qr"));
             transition::restore(dir.join("cut-transition"));
@@ -346,6 +350,7 @@ impl Stage {
             remote: show.remote().publisher(),
             show,
             stream,
+            copilot_on: false,
             air: droid::air::Air::new(cues.clone()),
             perf: Default::default(),
             sync,
@@ -583,6 +588,20 @@ impl Host {
             .fire(&mut stage.tracker, &model, stage.model.on_air(), now);
         for fired in aired {
             stage.fire(fired, true);
+        }
+
+        // The co-pilot writes cues ahead of the lane's playhead; it never
+        // changes anything on air. Switching it off removes only its own
+        // untouched cues.
+        let copilot = crate::copilot::on();
+        if copilot != stage.copilot_on {
+            if !copilot {
+                stage.tracker.remove_copilot_cues();
+            }
+            stage.copilot_on = copilot;
+        }
+        if copilot {
+            stage.show.top_up_copilot(&mut stage.tracker, &model);
         }
 
         let instance = &self.instance;

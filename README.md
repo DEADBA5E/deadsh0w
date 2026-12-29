@@ -151,18 +151,23 @@ no sidecar processes.
   harness) loads before a frame is drawn; `android/cuts/dead-word.js` is the
   model. The harness also pictures such a cut with VIVA LA UNDERGROUND
   (`<name>-long.png`), since a type cut has to hold a phrase.
-- **microphone**: the microphone is in the tracker's decks, always there, under a microphone and no deck number.
-  Tap it to put it in the lane, tap it again for its page: LISTEN (Android
-  asks once), tempo, gain. Listening, MilkDrop hears it and it is a 15-minute tape
-  that fills with what is heard, under a grid at a tempo you nudge (0.5 bpm) or
-  TAP in, or set with the BPM slider on its page; the delay buttons slide the
-  grid. Not listening, its clock, grid and playhead still run and nothing
-  more is drawn on the tape: with no deck at all it is the lane, so cues can
-  be laid ahead on a tempo alone and still fire. With no deck playing its beat
-  drives the cuts and the lights. With the mic off, MilkDrop hears the lead
-  deck's track played back from its waveform (V1Z's synth). The drawer's AUDIO
-  pick overrides that: auto (the default) prefers the mic, then the lead deck,
-  then MilkDrop's test pulse; microphone, deck and test pulse force one.
+- **DEVICE**: one deck, always listed after the players, under a device and no
+  deck number; the microphone is folded into it. Tap it to put it in the lane,
+  tap it again for its INPUT page, which picks the source: CLOCK or MIC. MIC is
+  the microphone tape as before (LISTEN — Android asks once —, gain, the
+  15-minute tape that fills with what is heard under a grid at a tempo you
+  nudge, TAP or set with the BPM slider). CLOCK has no sound in: the same
+  tempo, grid and playhead give the show a beat and bar, and a generator makes
+  the levels and spectrum — a beat pulse (kick on the beat, decay), pink noise,
+  a slow sine swell, or a curve (ramp per bar, saw per four bars, random walk),
+  driven by a level. The generator reaches everything sound reaches: MilkDrop's
+  levels, the native scenes' spectrum, the cuts' energy and the lights, so
+  energy-driven cuts move with no music. The clock runs listening or not, so
+  cues can be laid ahead on the tempo alone and still fire, and with no deck
+  playing the DEVICE's beat drives the cuts and the lights. Saved mic settings
+  and the mic tape's cues are kept (the same track key). With a deck playing,
+  MilkDrop hears the lead deck's track played back from its waveform (V1Z's
+  synth); the drawer's AUDIO pick still overrides that.
 - **scenes**: the MIX drawer's SCENES page picks a preset by folder and
   picture. No preset ships with a picture, so the droid takes one of each
   scene once it has played six seconds and keeps it in `pictures/` in its own
@@ -170,8 +175,8 @@ no sidecar processes.
 - **QR**: the tracker's address, drawn by the droid at the output's bottom right.
 - **lights**: an Open DMX USB adapter (FTDI FT232R) on a USB hub beside the
   display runs V1Z's `dmx` rig (a 14-channel fixture): its colours are the
-  show's, it moves to the lead deck's beat or, with no deck, the microphone
-  tape's, and it takes its next scene (beams, ball, UV) with every scene and
+  show's, it moves to the lead deck's beat or, with no deck, the DEVICE's
+  clock, and it takes its next scene (beams, ball, UV) with every scene and
   cut change. LIGHTS, STROBE and a level are in the MIX drawer. A lights cue
   in the tracker's LIGHTS lane holds a look, the strobe, or the dark until
   the next lights cue; FOLLOW hands the lights back to the visuals. The lane
@@ -185,9 +190,10 @@ no sidecar processes.
   app's storage. Android asks once to allow it.
 - **only the deck on air fires cues.** The lane can show another deck, to lay
   cues for what comes next; the deck on air keeps firing its own.
-- **autopilot**: the MIX drawer's AUTOPILOT switch drives the droid's own
-  pilot (`crates/droid/src/pilot.rs`, host-testable), built beside V1Z's and
-  used instead of it. It learns a tiny model of csquared's taste — a
+- **autopilot**: the MIX drawer's AUTOPILOT switch is the one switch — it folds
+  V1Z's old AUTO timer into the droid's own pilot (`crates/droid/src/pilot.rs`,
+  host-testable), built beside V1Z's and used instead of it; there is no
+  separate AUTO control. It learns a tiny model of csquared's taste — a
   `Beta(yes, no)` count per scene folder, per individual scene and cut with
   any evidence, per musical context (quiet/build/drop/steady, read from
   MilkDrop's three bands), and a small folder-transition table — kept in a
@@ -195,12 +201,21 @@ no sidecar processes.
   by Thompson sampling (folder first, then the preset in it), never repeats a
   preset until its folder's bag is spent, never plays two folders in a row,
   and walks the unknown folders by a golden-ratio low-discrepancy sequence so
-  an hour covers the library. It changes scene on an 8-bar phrase boundary,
-  never sooner than 16 bars nor later than 64, puts a cut on at a drop and
-  takes it off at the next break, and logs each choice as one line
-  (`pilot: ...`). The seed is the clock mixed with the track on air, so no
+  an hour covers the library. It changes scene on an 8-bar phrase boundary
+  when there is a beat (a deck, or the DEVICE), never sooner than 16 bars nor
+  later than 64, and on a 30-second timer when there is none; it puts a cut on
+  at a drop and takes it off at the next break, and logs each choice as one
+  line (`pilot: ...`). The seed is the clock mixed with the track on air, so no
   two nights and no two tracks start alike. PILOT FORGET clears what it
   learned; the skipped list is "never".
+- **co-pilot**: a second switch beside AUTOPILOT. It never changes anything on
+  air: it writes cues ahead of the lane's playhead for the track in the lane
+  (scene changes on phrases, a cut at each moment and cut off after), using the
+  same taste model, marked as its own — a field on the cue, drawn with a
+  different outline — so csquared can move, edit or delete them like any cue;
+  a cue csquared edits becomes theirs. It never sits on a cue csquared placed,
+  tops up as the track plays, and switching it off removes only its own
+  untouched cues.
 - **Back does nothing**, and the show keeps running behind another app: a
   foreground service (`Keep.java`) holds the process, so the output, the
   stream, the web tracker and the lights carry on.
