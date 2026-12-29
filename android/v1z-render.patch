@@ -11,8 +11,23 @@ index ca2ea17..a52dc1a 100644
  pub use listener::Listener;
  pub use mdns::Mdns;
  pub use meter::{Meter, Sound};
+diff --git a/crates/render/src/art.rs b/crates/render/src/art.rs
+index 874e692..005f8fd 100644
+--- a/crates/render/src/art.rs
++++ b/crates/render/src/art.rs
+@@ -705,6 +705,10 @@ impl ArtLayer {
+         }
+     }
+ 
++    pub fn palette(&self) -> Option<Palette> {
++        self.state.has_palette.then_some(self.state.current)
++    }
++
+     pub fn set_palette(&mut self, palette: Option<Palette>) {
+         self.state.set_named(palette);
+     }
 diff --git a/crates/render/src/lib.rs b/crates/render/src/lib.rs
-index c921493..dfe407c 100644
+index c921493..fda19da 100644
 --- a/crates/render/src/lib.rs
 +++ b/crates/render/src/lib.rs
 @@ -29,6 +29,7 @@ pub enum Target {
@@ -42,7 +57,19 @@ index c921493..dfe407c 100644
      pub fn dmabuf_modifiers(&self) -> &[u64] {
          &self.modifiers
      }
-@@ -784,7 +790,7 @@ fn target_texture(device: &wgpu::Device, format: wgpu::TextureFormat, w: u32, h:
+@@ -434,6 +440,11 @@ impl Compositor {
+         self.look = look;
+     }
+ 
++    /// The palette on air now (the artwork's, or the named one), eased between changes.
++    pub fn palette(&self) -> Option<[[f32; 3]; 9]> {
++        self.art.palette()
++    }
++
+     pub fn set_palette(&mut self, name: &str) {
+         self.art.set_palette(art::named_palette(name));
+     }
+@@ -784,7 +795,7 @@ fn target_texture(device: &wgpu::Device, format: wgpu::TextureFormat, w: u32, h:
          sample_count: 1,
          dimension: wgpu::TextureDimension::D2,
          format,

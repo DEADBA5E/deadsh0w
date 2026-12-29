@@ -15,6 +15,8 @@ struct Frame {
 }
 
 static NEWEST: Mutex<Option<Frame>> = Mutex::new(None);
+/// The cuts take their color from the palette on air (the drawer's CUT COLOR).
+pub static TINT: AtomicBool = AtomicBool::new(true);
 /// The page's frames carry real alpha (seen once, believed from then on).
 static ALPHA: AtomicBool = AtomicBool::new(false);
 
@@ -81,7 +83,7 @@ impl WebCuts {
     }
 
     /// Put the newest frame of the page, if there is one, on the layer.
-    pub fn tend(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn tend(&self, device: &wgpu::Device, queue: &wgpu::Queue, palette: Option<[[f32; 3]; 9]>) {
         let Some(mut f) = NEWEST.lock().unwrap().take() else {
             return;
         };
@@ -96,6 +98,9 @@ impl WebCuts {
             for p in f.pixels.as_chunks_mut::<4>().0 {
                 p[3] = p[0].max(p[1]).max(p[2]);
             }
+        }
+        if let Some(palette) = palette.filter(|_| TINT.load(Ordering::Relaxed)) {
+            tint(&mut f.pixels, &hues(palette));
         }
         let extent = wgpu::Extent3d {
             width: f.width,
@@ -120,5 +125,61 @@ impl WebCuts {
                 );
             },
         );
+    }
+}
+
+/// The palette as a ramp of hues: for each brightness, the color a pixel that
+/// bright takes, at full strength. Dark pixels take the palette's dark end,
+/// bright ones its bright end.
+fn hues(mut palette: [[f32; 3]; 9]) -> [[u8; 3]; 256] {
+    let luma = |c: &[f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    palette.sort_by(|a, b| luma(a).total_cmp(&luma(b)));
+    let mut out = [[0; 3]; 256];
+    for (i, o) in out.iter_mut().enumerate() {
+        let at = i as f32 / 255.0 * 8.0;
+        let k = (at as usize).min(7);
+        let f = at - k as f32;
+        let c: [f32; 3] =
+            std::array::from_fn(|j| palette[k][j] * (1.0 - f) + palette[k + 1][j] * f);
+        // only the hue: the pixel keeps its own brightness
+        let top = c[0].max(c[1]).max(c[2]).max(1e-3);
+        *o = c.map(|v| (v / top * 255.0) as u8);
+    }
+    out
+}
+
+/// Recolor premultiplied RGBA in place: each pixel keeps its brightness and
+/// its alpha and takes the hue the ramp gives that brightness.
+fn tint(pixels: &mut [u8], hues: &[[u8; 3]; 256]) {
+    for p in pixels.as_chunks_mut::<4>().0 {
+        let v = u32::from(p[0].max(p[1]).max(p[2]));
+        if v == 0 {
+            continue;
+        }
+        // brightness against the pixel's own alpha, so a faint edge of a bright shape reads bright
+        let a = u32::from(p[3]).max(v);
+        let hue = hues[(v * 255 / a) as usize];
+        for (c, h) in p[..3].iter_mut().zip(hue) {
+            *c = (v * u32::from(h) / 255) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tinted_pixel_keeps_its_brightness_and_alpha() {
+        let mut palette = [[0.0; 3]; 9];
+        for (i, c) in palette.iter_mut().enumerate() {
+            *c = [i as f32 / 8.0, 0.0, 0.0];
+        }
+        let ramp = hues(palette);
+        let mut px = [0, 200, 100, 255, 0, 0, 0, 0, 10, 40, 20, 40];
+        tint(&mut px, &ramp);
+        assert_eq!(px[..4], [200, 0, 0, 255]);
+        assert_eq!(px[4..8], [0, 0, 0, 0]);
+        assert_eq!(px[8..], [40, 0, 0, 40]);
     }
 }

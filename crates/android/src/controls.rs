@@ -43,6 +43,11 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
             ..control("cut", "CUT", Setting::Pick(s.cut.clone()))
         },
         control("art", "ART", Setting::On(s.art)),
+        control(
+            "cut.tint",
+            "CUT COLOR",
+            Setting::On(crate::webcuts::TINT.load(std::sync::atomic::Ordering::Relaxed)),
+        ),
         control("art.follow", "COVER", Setting::On(s.art_follow)),
         control("auto", "AUTO", Setting::On(s.auto_switch)),
         control("autopilot", "AUTOPILOT", Setting::On(s.autopilot)),
@@ -74,6 +79,9 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
     let hub = show.hub();
     match (key, value) {
         ("art", Setting::On(on)) => hub.update(|s| s.art = on),
+        ("cut.tint", Setting::On(on)) => {
+            crate::webcuts::TINT.store(on, std::sync::atomic::Ordering::Relaxed);
+        }
         ("art.follow", Setting::On(on)) => hub.update(|s| s.art_follow = on),
         ("autopilot", Setting::On(on)) => hub.set_autopilot(on),
         ("qr", Setting::On(on)) => hub.update(|s| s.qr = Some(on)),

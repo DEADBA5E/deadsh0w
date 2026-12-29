@@ -375,7 +375,9 @@ impl Host {
         }
         {
             let gpu = stage.comp.gpu();
-            stage.web.tend(&gpu.device, &gpu.queue);
+            stage
+                .web
+                .tend(&gpu.device, &gpu.queue, stage.comp.palette());
         }
         let model = stage.model.build(&state, stage.show.decks());
         for action in stage

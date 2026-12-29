@@ -188,7 +188,11 @@ fn publish(link: &prodjlink::Link, hub: &Hub) {
         };
         hub.set_lead(lead.follow(&feed, None, std::time::Instant::now()));
         let (decks, focus, now) = (feed.decks(), feed.focus.into(), feed.now(shown));
-        let (waveform, playhead) = (feed.waveform(&wave.1), feed.playhead());
+        let (waveform, mut playhead) = (feed.waveform(&wave.1), feed.playhead());
+        // ! With no deck playing the cuts run on the wall clock: V1Z's page does that when it is given no beat.
+        if !playhead.playing {
+            playhead.beat = 0;
+        }
         hub.update(|s| {
             s.decks = decks;
             s.focus = focus;
