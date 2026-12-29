@@ -229,8 +229,11 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
 /// (the shapes the settings came from), read fresh from the hub state.
 pub fn apply_look(show: &mut Show, name: &str, controls: &[Control]) {
     let Some(look) = crate::library::look(name) else {
-        show.hub()
-            .log("deadsh0w", hud::Level::Warn, format!("no look named {name:?}"));
+        show.hub().log(
+            "deadsh0w",
+            hud::Level::Warn,
+            format!("no look named {name:?}"),
+        );
         return;
     };
     if !look.scene.name.is_empty() {

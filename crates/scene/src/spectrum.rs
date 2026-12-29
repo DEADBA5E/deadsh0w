@@ -52,6 +52,42 @@ pub fn spread(levels: [f32; 3]) -> [f32; BINS] {
     out
 }
 
+/// A linear spectrum (bin `i` at `i * nyquist / len` Hz, any scale) laid on
+/// the log bins: each bin takes the loudest linear value its span covers,
+/// read between two linear bins where the span is narrower than one. `peak`
+/// is the caller's running loudest value; it sets the scale, so a quiet
+/// source and a loud one both fill the height, and it decays slowly so a
+/// breakdown still looks quieter than a drop.
+pub fn fold(linear: &[f32], nyquist: f32, peak: &mut f32) -> [f32; BINS] {
+    let mut out = [0.0; BINS];
+    if linear.len() < 2 {
+        return out;
+    }
+    let per = nyquist / linear.len() as f32;
+    let at = |hz: f32| {
+        let x = (hz / per).clamp(0.0, (linear.len() - 1) as f32);
+        let i = x.floor() as usize;
+        let j = (i + 1).min(linear.len() - 1);
+        linear[i].abs() + (linear[j].abs() - linear[i].abs()) * (x - i as f32)
+    };
+    let mut top = 0.0f32;
+    for (b, o) in out.iter_mut().enumerate() {
+        let (lo, hi) = (freq(b as f32 - 0.5), freq(b as f32 + 0.5));
+        let mut v = at(freq(b as f32));
+        let (i0, i1) = ((lo / per).ceil() as usize, (hi / per).floor() as usize);
+        for l in linear.iter().take(i1.min(linear.len() - 1) + 1).skip(i0) {
+            v = v.max(l.abs());
+        }
+        *o = v;
+        top = top.max(v);
+    }
+    *peak = (*peak * 0.999).max(top).max(1e-6);
+    for o in &mut out {
+        *o = (*o / *peak).sqrt().clamp(0.0, 1.0);
+    }
+    out
+}
+
 fn smooth(t: f32) -> f32 {
     let t = t * 0.5 + 0.5;
     let t = t.clamp(0.0, 1.0);
@@ -111,6 +147,24 @@ mod tests {
             b[i] > 0.1 && b[i] < 0.9,
             "mid fades in over the seam: {}",
             b[i]
+        );
+    }
+
+    #[test]
+    fn fold_puts_a_tone_on_its_note_and_fills_the_height() {
+        let mut linear = [0.0f32; 512];
+        let per = 22050.0 / 512.0;
+        linear[(1000.0 / per) as usize] = 0.02;
+        let mut peak = 0.0;
+        let s = fold(&linear, 22050.0, &mut peak);
+        let loud = (0..BINS).max_by(|a, b| s[*a].total_cmp(&s[*b])).unwrap();
+        assert!((loud as f32 - bin_of(1000.0)).abs() < 1.5);
+        assert!(s[loud] > 0.99 && s[0] < 0.01);
+        // silence after it stays low: the scale is remembered
+        assert!(
+            fold(&[0.0; 512], 22050.0, &mut peak)
+                .iter()
+                .all(|v| *v == 0.0)
         );
     }
 }

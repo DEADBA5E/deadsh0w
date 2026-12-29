@@ -54,6 +54,32 @@ impl PieceState {
 /// The kinds a piece can be: a native WGSL scene, a MilkDrop preset, or a cut.
 pub const KINDS: [&str; 3] = ["scene", "preset", "cut"];
 
+/// The manager's two shelves. A scene is what fills the frame (a native scene
+/// or a MilkDrop preset); a cut is light laid over it. They are never browsed
+/// together: their folders mean different things.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Scenes,
+    Cuts,
+}
+
+impl Tab {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Scenes => "SCENES",
+            Tab::Cuts => "CUTS",
+        }
+    }
+
+    /// Whether a piece of this kind is on this shelf.
+    pub fn holds(self, kind: &str) -> bool {
+        match self {
+            Tab::Scenes => kind == "scene" || kind == "preset",
+            Tab::Cuts => kind == "cut",
+        }
+    }
+}
+
 /// One scene, preset or cut, as the library lists it. A name may hold
 /// slashes, so it is always carried whole, never as a path segment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -215,8 +241,8 @@ pub struct Manager {
     pending: Vec<(String, [usize; 2], Vec<u8>)>,
     /// The folder filter: "" is all.
     folder: String,
-    /// The kind filter: "" is all.
-    kind: String,
+    /// The shelf being browsed.
+    tab: Tab,
     /// The state filter: `None` is all.
     state: Option<PieceState>,
     /// The tag filter: `None` is all.
@@ -244,7 +270,7 @@ impl Manager {
             thumbs: Default::default(),
             pending: Vec::new(),
             folder: String::new(),
-            kind: String::new(),
+            tab: Tab::Scenes,
             state: None,
             tag: None,
             search: String::new(),
@@ -535,11 +561,26 @@ impl Manager {
         })
     }
 
-    fn folders(&self, library: &Library) -> Vec<String> {
+    /// Change shelf. The folder chosen belonged to the old one, so it is let go.
+    pub fn set_tab(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.folder.clear();
+            self.cursor = None;
+        }
+    }
+
+    /// Choose a folder of this shelf ("" is all of it).
+    pub fn set_folder(&mut self, folder: &str) {
+        self.folder = folder.to_owned();
+    }
+
+    /// The folders of the shelf being browsed, each holding at least one piece.
+    pub fn folders(&self, library: &Library) -> Vec<String> {
         let mut dirs: Vec<String> = library
             .pieces
             .iter()
-            .filter(|p| self.kind.is_empty() || p.kind == self.kind)
+            .filter(|p| self.tab.holds(&p.kind) && !p.folder.is_empty())
             .map(|p| p.folder.clone())
             .collect();
         dirs.sort();
@@ -572,23 +613,34 @@ impl Manager {
             egui::vec2(if landscape { rect.width() } else { 64.0 }, 40.0),
         );
         if chip(ui, all, "all", self.folder.is_empty()) {
-            self.folder.clear();
+            self.set_folder("");
         }
         let names: Vec<String> = std::iter::once("".to_owned())
             .chain(folders.iter().cloned())
             .collect();
         if landscape {
-            let mut y = all.bottom() + GAP;
-            for name in names.iter().skip(1) {
-                let at = egui::Rect::from_min_size(
-                    egui::pos2(rect.left(), y),
-                    egui::vec2(rect.width(), 34.0),
-                );
-                if chip(ui, at, name, self.folder == *name) {
-                    self.folder = name.clone();
-                }
-                y += 34.0 + GAP;
-            }
+            // the list is longer than the desk is tall: it scrolls
+            let list =
+                egui::Rect::from_min_max(egui::pos2(rect.left(), all.bottom() + GAP), rect.max);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                ui.set_clip_rect(list);
+                egui::ScrollArea::vertical()
+                    .id_salt("manager-folders-side")
+                    .show(ui, |ui| {
+                        let top = ui.cursor().top();
+                        for (i, name) in names.iter().skip(1).enumerate() {
+                            let at = egui::Rect::from_min_size(
+                                egui::pos2(list.left(), top + i as f32 * (34.0 + GAP)),
+                                egui::vec2(list.width(), 34.0),
+                            );
+                            if chip(ui, at, name, self.folder == *name) {
+                                self.folder = name.clone();
+                            }
+                        }
+                        let rows = names.len().saturating_sub(1) as f32;
+                        ui.allocate_space(egui::vec2(list.width(), rows * (34.0 + GAP)));
+                    });
+            });
         } else {
             // a top strip: one horizontal scroll of folder chips
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -646,16 +698,11 @@ impl Manager {
                         x += w + GAP;
                         pressed
                     };
-                    if chip(ui, "all", self.kind.is_empty()) {
-                        self.kind.clear();
-                    }
-                    for kind in KINDS {
-                        if chip(ui, kind, self.kind == kind) {
-                            self.kind = if self.kind == kind {
-                                String::new()
-                            } else {
-                                kind.to_owned()
-                            };
+                    // the two shelves: one is always chosen
+                    let mut go = None;
+                    for tab in [Tab::Scenes, Tab::Cuts] {
+                        if chip(ui, tab.label(), self.tab == tab) {
+                            go = Some(tab);
                         }
                     }
                     // state chips
@@ -677,18 +724,21 @@ impl Manager {
                             };
                         }
                     }
+                    if let Some(tab) = go {
+                        self.set_tab(tab);
+                    }
                 });
         });
     }
 
     /// The pieces shown now, as indices into the library, in their order.
-    fn filter(&self, library: &Library) -> Vec<usize> {
+    pub fn filter(&self, library: &Library) -> Vec<usize> {
         let search = self.search.to_lowercase();
         library
             .pieces
             .iter()
             .enumerate()
-            .filter(|(_, p)| self.kind.is_empty() || p.kind == self.kind)
+            .filter(|(_, p)| self.tab.holds(&p.kind))
             .filter(|(_, p)| self.folder.is_empty() || p.folder == self.folder)
             .filter(|(_, p)| self.state.is_none() || p.state == self.state.unwrap())
             .filter(|(_, p)| {
@@ -1218,5 +1268,112 @@ mod tests {
             let back: PieceState = serde_json::from_str(&format!("\"{word}\"")).unwrap();
             assert_eq!(back, state);
         }
+    }
+    fn piece(kind: &str, name: &str) -> Piece {
+        Piece {
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            rev: String::new(),
+            folder: folder_of(kind, name),
+            state: PieceState::New,
+            tags: Vec::new(),
+            checked: None,
+            thumb: false,
+            source: false,
+        }
+    }
+
+    fn shelf() -> Library {
+        Library {
+            pieces: vec![
+                piece("scene", "native/bz"),
+                piece("scene", "native/mandelbrot"),
+                piece("preset", "Dancer/Aurora/a.milk"),
+                piece("preset", "Dancer/Aurora/b.milk"),
+                piece("preset", "Fractal/c.milk"),
+                piece("preset", "loose.milk"),
+                piece("cut", "dead-bz"),
+                piece("cut", "dead-helix"),
+                piece("cut", "gasket-1"),
+                piece("cut", "plain"),
+            ],
+            looks: Vec::new(),
+        }
+    }
+
+    fn names(m: &Manager, l: &Library) -> Vec<String> {
+        m.filter(l)
+            .into_iter()
+            .map(|i| l.pieces[i].name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_shelf_shows_only_its_own_kinds() {
+        let (l, mut m) = (shelf(), Manager::new());
+        // it opens on the scenes: native scenes and presets, never a cut
+        assert_eq!(names(&m, &l).len(), 6);
+        assert!(m.filter(&l).iter().all(|i| l.pieces[*i].kind != "cut"));
+        m.set_tab(Tab::Cuts);
+        assert_eq!(
+            names(&m, &l),
+            ["dead-bz", "dead-helix", "gasket-1", "plain"]
+        );
+    }
+
+    #[test]
+    fn folders_belong_to_the_shelf() {
+        let (l, mut m) = (shelf(), Manager::new());
+        assert_eq!(m.folders(&l), ["Dancer/Aurora", "Fractal", "native"]);
+        m.set_tab(Tab::Cuts);
+        assert_eq!(m.folders(&l), ["dead", "gasket"]);
+    }
+
+    #[test]
+    fn every_folder_listed_opens_on_something() {
+        let l = shelf();
+        for tab in [Tab::Scenes, Tab::Cuts] {
+            let mut m = Manager::new();
+            m.set_tab(tab);
+            for folder in m.folders(&l) {
+                m.set_folder(&folder);
+                let shown = names(&m, &l);
+                assert!(!shown.is_empty(), "{folder} is empty on {tab:?}");
+                assert!(m
+                    .filter(&l)
+                    .iter()
+                    .all(|i| l.pieces[*i].folder == folder && tab.holds(&l.pieces[*i].kind)));
+            }
+            // and "all" is the whole shelf again, loose pieces included
+            m.set_folder("");
+            assert_eq!(names(&m, &l).len(), if tab == Tab::Scenes { 6 } else { 4 });
+        }
+    }
+
+    #[test]
+    fn changing_shelf_lets_the_folder_go() {
+        let (l, mut m) = (shelf(), Manager::new());
+        m.set_folder("Fractal");
+        assert_eq!(names(&m, &l), ["Fractal/c.milk"]);
+        // the cuts have no Fractal folder: staying in it would show nothing
+        m.set_tab(Tab::Cuts);
+        assert_eq!(names(&m, &l).len(), 4);
+        // choosing the shelf already open keeps the folder
+        m.set_folder("dead");
+        m.set_tab(Tab::Cuts);
+        assert_eq!(names(&m, &l), ["dead-bz", "dead-helix"]);
+    }
+
+    #[test]
+    fn search_and_state_narrow_within_the_shelf() {
+        let (mut l, mut m) = (shelf(), Manager::new());
+        l.pieces[2].state = PieceState::Keep;
+        m.state = Some(PieceState::Keep);
+        assert_eq!(names(&m, &l), ["Dancer/Aurora/a.milk"]);
+        m.state = None;
+        m.search = "BZ".into();
+        assert_eq!(names(&m, &l), ["native/bz"]);
+        m.set_tab(Tab::Cuts);
+        assert_eq!(names(&m, &l), ["dead-bz"]);
     }
 }

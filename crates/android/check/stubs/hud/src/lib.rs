@@ -385,7 +385,7 @@ pub struct Sound {
     pub levels: [f32; 3],
 }
 impl Sound {
-    pub fn new(_wave: &[u8], _spectrum: &[u8], levels: [f32; 3]) -> Self {
+    pub fn new(_wave: &[f32], _spectrum: &[f32], levels: [f32; 3]) -> Self {
         Sound { levels }
     }
 }

@@ -71,8 +71,8 @@ impl Milkdrop {
     pub fn loading(&self) -> bool {
         false
     }
-    pub fn sound(&self) -> (Vec<u8>, Vec<u8>) {
-        (Vec::new(), Vec::new())
+    pub fn sound(&self) -> ([f32; 576], [f32; 512]) {
+        ([0.0; 576], [0.0; 512])
     }
     pub fn set_log(&mut self, _log: impl FnMut(String) + Send + 'static) {}
 }

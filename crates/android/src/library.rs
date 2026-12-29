@@ -8,10 +8,10 @@
 //! rest of what the manager decides (keep, tags, the harness's checked
 //! verdict) lives in a state file, keyed by kind then name.
 
-use axum::extract::Query;
-use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
 use axum::Json;
+use axum::extract::Query;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use droid::library::{self, Entry, State as Pieces};
 use droid::looks::{self, Looks};
 use droid::sync::Decisions;
@@ -65,6 +65,7 @@ struct Inner {
 impl Store {
     /// `preset_names` is the show's scenes and presets (full names, `native/`
     /// for a native scene); `cut_names` is V1Z's cuts. The rest are files.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         root: PathBuf,
         presets: PathBuf,
@@ -157,7 +158,12 @@ impl Store {
                             .map(|bytes| library::rev(&bytes))
                             .unwrap_or_default(),
                         source: m.source.is_some(),
-                        thumb: m.thumb,
+                        // asked now, not at the store's making: the picture
+                        // folders are placed after it, and pictures arrive later
+                        thumb: match m.kind.as_str() {
+                            "cut" => m.thumb,
+                            _ => crate::scenes::has(&m.name),
+                        },
                     })
                     .collect(),
             );
@@ -184,11 +190,7 @@ impl Store {
     /// a restart (the source and thumb are already on the filesystem).
     pub fn sync_add_piece(&self, kind: &str, name: &str) {
         let mut inner = self.inner.lock().unwrap();
-        if inner
-            .meta
-            .iter()
-            .any(|m| m.kind == kind && m.name == name)
-        {
+        if inner.meta.iter().any(|m| m.kind == kind && m.name == name) {
             return;
         }
         let source = match kind {
@@ -210,7 +212,9 @@ impl Store {
             source,
             thumb,
         });
-        inner.meta.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.name.cmp(&b.name)));
+        inner
+            .meta
+            .sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.name.cmp(&b.name)));
         inner.entries = None;
     }
 
@@ -311,12 +315,14 @@ impl Store {
             }
             record.tags = library::clean_tags(&d.tags);
             record.checked = d.checked;
-            if !record.keep && record.tags.is_empty() && record.checked.is_none() {
-                if let Some(map) = state.pieces.get_mut(kind) {
-                    map.remove(name);
-                    if map.is_empty() {
-                        state.pieces.remove(kind);
-                    }
+            if !record.keep
+                && record.tags.is_empty()
+                && record.checked.is_none()
+                && let Some(map) = state.pieces.get_mut(kind)
+            {
+                map.remove(name);
+                if map.is_empty() {
+                    state.pieces.remove(kind);
                 }
             }
             *entries = None;
@@ -438,7 +444,6 @@ impl Store {
         };
         std::fs::write(path, bytes).is_ok()
     }
-
 }
 
 /// The store, set once the show is built (it needs the scene and cut names).
@@ -472,7 +477,10 @@ pub fn router() -> axum::Router {
             "/api/v1z/thumb",
             axum::routing::get(thumb_route).put(put_thumb),
         )
-        .route("/api/v1z/look", axum::routing::put(put_look).delete(delete_look))
+        .route(
+            "/api/v1z/look",
+            axum::routing::put(put_look).delete(delete_look),
+        )
 }
 
 pub(crate) fn store() -> Option<Arc<Store>> {
@@ -578,10 +586,7 @@ async fn put_piece(
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
     let _ = _rev;
-    let wrote = match store() {
-        Some(s) if s.put_source(&q.kind, &q.name, &body) => true,
-        _ => false,
-    };
+    let wrote = matches!(store(), Some(s) if s.put_source(&q.kind, &q.name, &body));
     if wrote {
         crate::sync::tick();
     }
@@ -599,10 +604,7 @@ async fn put_thumb(Query(q): Query<PieceQuery>, body: axum::body::Bytes) -> Resp
     if body.len() > MAX_THUMB {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
-    let wrote = match store() {
-        Some(s) if s.put_thumb(&q.kind, &q.name, &body) => true,
-        _ => false,
-    };
+    let wrote = matches!(store(), Some(s) if s.put_thumb(&q.kind, &q.name, &body));
     if wrote {
         crate::sync::tick();
     }
@@ -632,7 +634,7 @@ async fn put_look(Query(q): Query<LookQuery>, Json(look): Json<Look>) -> Respons
     look.name = q.name;
     match store() {
         Some(s) => match s.save_look(look) {
-            Some(_) => return StatusCode::BAD_REQUEST.into_response(),
+            Some(_) => StatusCode::BAD_REQUEST.into_response(),
             None => {
                 crate::sync::tick();
                 StatusCode::NO_CONTENT.into_response()

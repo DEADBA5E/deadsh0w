@@ -23,6 +23,11 @@ pub fn cells(text: &str) -> Option<(u16, Vec<bool>)> {
 /// bottom right. `None` when the code cannot be made or the frame is too
 /// small to hold it.
 pub fn picture(url: &str, frame: (u32, u32)) -> Option<Vec<u8>> {
+    // nothing to say is no code: an empty string still encodes, as a code
+    // that opens nothing, and QR off would leave it on the output
+    if url.is_empty() {
+        return None;
+    }
     let code = qrcode::QrCode::new(url.as_bytes()).ok()?;
     let n = code.width() as u32;
     let colors = code.to_colors();
@@ -103,5 +108,11 @@ mod tests {
         assert!(picture("abc", (10, 10)).is_none());
         assert!(picture("abc", (300, 10)).is_none());
         assert!(picture("abc", (300, 300)).is_some());
+    }
+
+    #[test]
+    fn no_address_is_no_code() {
+        assert!(picture("", (1920, 1080)).is_none());
+        assert!(picture("http://10.0.0.1:8790/tracker", (1920, 1080)).is_some());
     }
 }

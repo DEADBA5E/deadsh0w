@@ -87,7 +87,7 @@ fn ramp(h: f32) -> vec3<f32> {
     if (h < 0.3333) {
         // A dim tint of the first accent on the floor, so the quiet surface
         // still reads as a lit plate rather than a black void.
-        return mix(u.a0.rgb * 0.06, u.a0.rgb, smoothstep(0.0, 0.3333, h));
+        return mix(u.a0.rgb * 0.16, u.a0.rgb, smoothstep(0.0, 0.3333, h));
     } else if (h < 0.6666) {
         return mix(u.a0.rgb, u.a1.rgb, smoothstep(0.3333, 0.6666, h));
     } else {
@@ -113,6 +113,7 @@ fn shade(h: f32, pu: f32, tu: f32) -> vec3<f32> {
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) color: vec4<f32>,
+    @location(1) uv: vec2<f32>,
 };
 
 @vertex
@@ -132,12 +133,19 @@ fn surf_vs(@builtin(vertex_index) vi: u32) -> VsOut {
     out.pos = u.mvp * vec4<f32>(x, y, z, 1.0);
     let lit = shade(h, pu, tu) * u.fade;
     out.color = vec4<f32>(lit, u.fade);
+    out.uv = vec2<f32>(pitch, tu);
     return out;
 }
 
 @fragment
 fn surf_fs(in: VsOut) -> @location(0) vec4<f32> {
-    return in.color;
+    // A rule at each octave and along time: in silence the plate still reads
+    // as a surface in space, where a flat dim sheet reads as nothing at all.
+    let g = vec2<f32>(in.uv.x * 9.0, in.uv.y * 8.0);
+    let d = abs(fract(g - 0.5) - 0.5) / fwidth(g);
+    let rule = 1.0 - clamp(min(d.x, d.y), 0.0, 1.0);
+    let ink = u.a1.rgb * 0.45 * u.fade;
+    return vec4<f32>(mix(in.color.rgb, max(in.color.rgb, ink), rule), in.color.a);
 }
 "#;
 

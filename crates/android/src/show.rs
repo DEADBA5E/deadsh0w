@@ -20,6 +20,10 @@ const BLEND: f32 = 2.7;
 const HISTORY: usize = 64;
 const MESH: u32 = 32;
 const REDUCED: f32 = 2.0 / 3.0;
+/// MilkDrop's size under a native scene: it is still stepped, because its
+/// hearing (levels, spectrum) feeds the scene, but nobody sees its picture, so
+/// it draws one pixel in a hundred.
+const UNSEEN: f32 = 0.1;
 const SKIP: [&str; 5] = ["strobe", "empty", "broken", "transition", "slow"];
 const SWITCH_SECONDS: f32 = 30.0;
 /// A NEXT/RANDOM within this long of the scene loading is a skip (a no).
@@ -62,6 +66,8 @@ fn accents(state: &hud::State) -> [[f32; 3]; 3] {
 struct Stage {
     hub: Arc<Hub>,
     md: Milkdrop,
+    /// The loudest value MilkDrop's spectrum has shown, the scale of the scene's.
+    spectrum_peak: f32,
     synth: hud::Synth,
     audio: &'static str,
     warp: Vec<[f32; 2]>,
@@ -97,15 +103,14 @@ impl Scene for Stage {
                 .hub
                 .lead()
                 .map_or(info.time as f32 * 2.0, |lead| lead.beats(now) as f32);
-            // The spectrum: the mic's recent samples when it is what is
-            // heard, else the deck's three bands spread across the bins
-            // (honest about being coarse), else silence.
+            // The spectrum: the mic's recent samples when it is what is heard.
             let spectrum = if self.audio == mix::Heard::Microphone.label() {
                 crate::mic::spectrum()
-            } else if self.audio == mix::Heard::Deck.label() {
-                scene::spectrum::spread(self.md.levels())
             } else {
-                scene::spectrum::silence()
+                // whatever MilkDrop is hearing (a deck through the synth, the
+                // test pulse): its own spectrum, laid on the scene's bins
+                let (_, linear) = self.md.sound();
+                scene::spectrum::fold(&linear, 22050.0, &mut self.spectrum_peak)
             };
             scene.frame(&mut native::Frame {
                 device: &self.device,
@@ -341,6 +346,7 @@ impl Show {
             stage: Stage {
                 hub,
                 md,
+                spectrum_peak: 0.0,
                 synth: Default::default(),
                 audio: "",
                 warp: vec![],
@@ -425,6 +431,7 @@ impl Show {
         match self.native.open(&self.stage.device, name) {
             Ok(scene) => {
                 self.stage.native = Some(scene);
+                self.stage.md.set_scale(UNSEEN);
                 self.loaded = Instant::now();
                 let (w, h) = self.scene;
                 self.hub().update(|s| {
@@ -807,10 +814,11 @@ impl Show {
                 if self.avoided.insert(path) {
                     self.skipped_count += 1;
                 }
-            } else if scene::is_native(name) && self.native.has(name) {
-                if self.avoided_native.insert(name.to_owned()) {
-                    self.skipped_count += 1;
-                }
+            } else if scene::is_native(name)
+                && self.native.has(name)
+                && self.avoided_native.insert(name.to_owned())
+            {
+                self.skipped_count += 1;
             }
         } else if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
             if !self.tag_avoided.contains(&path) && self.avoided.remove(&path) {

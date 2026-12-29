@@ -119,14 +119,22 @@ fn parse_url(url: &str) -> Result<(String, String, u16, String), Error> {
     Ok((scheme.to_owned(), host.to_owned(), port, path.to_owned()))
 }
 
+// ring: built without a C toolchain for the phone; its deprecation is about
+// post-quantum key exchange, which this library sync does not need.
+#[allow(deprecated)]
 #[cfg(target_os = "android")]
 fn tls_config() -> Result<std::sync::Arc<rustls::ClientConfig>, Error> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     Ok(std::sync::Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
+        // named, not guessed: with two providers built in, the guess panics
+        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::Io(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
     ))
 }
 
@@ -203,10 +211,8 @@ fn parse_response(buf: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
         .position(|w| w == b"\r\n\r\n")
         .ok_or_else(|| std::io::Error::other("bad response"))?;
     let head = &buf[..header_end];
-    let status_line = std::str::from_utf8(
-        head.split(|&b| b == b'\n').next().unwrap_or(b""),
-    )
-    .unwrap_or("");
+    let status_line =
+        std::str::from_utf8(head.split(|&b| b == b'\n').next().unwrap_or(b"")).unwrap_or("");
     let status = status_line
         .split_whitespace()
         .nth(1)
@@ -270,6 +276,7 @@ impl HttpTransport {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn send(
         &mut self,
         method: &str,
@@ -283,8 +290,14 @@ impl HttpTransport {
         let url = self.url(path, kind, name);
         let mut headers = self.auth();
         headers.extend_from_slice(extra);
-        request(method, &url, &headers, &body.unwrap_or_default(), read_timeout)
-            .map_err(|e| Error::Io(e.to_string()))
+        request(
+            method,
+            &url,
+            &headers,
+            &body.unwrap_or_default(),
+            read_timeout,
+        )
+        .map_err(|e| Error::Io(e.to_string()))
     }
 }
 
@@ -440,15 +453,8 @@ impl Transport for HttpTransport {
     }
 
     fn delete_look(&mut self, name: &str) -> Result<(), Error> {
-        let (status, _) = self.send(
-            "DELETE",
-            "/api/v1z/look",
-            None,
-            Some(name),
-            None,
-            &[],
-            None,
-        )?;
+        let (status, _) =
+            self.send("DELETE", "/api/v1z/look", None, Some(name), None, &[], None)?;
         match status {
             204 => Ok(()),
             _ => Err(Error::Refused),
@@ -462,8 +468,15 @@ impl HttpTransport {
     fn claim(&mut self, code: &str) -> Result<droid::stream::Device, Error> {
         let body = serde_json::to_vec(&droid::stream::claim_body(code))
             .map_err(|e| Error::Io(e.to_string()))?;
-        let (status, bytes) =
-            self.send("POST", "/api/devices/claim", None, None, Some(body), &[], None)?;
+        let (status, bytes) = self.send(
+            "POST",
+            "/api/devices/claim",
+            None,
+            None,
+            Some(body),
+            &[],
+            None,
+        )?;
         if status != 200 {
             return Err(Error::Refused);
         }
@@ -610,7 +623,8 @@ impl Files for LocalFiles {
     fn keep_conflict(&mut self, kind: &str, name: &str) -> Result<(), Error> {
         let (path, conflict) = match kind {
             "scene" => {
-                let p = scene::file(&self.root, name).ok_or_else(|| Error::Io("bad name".into()))?;
+                let p =
+                    scene::file(&self.root, name).ok_or_else(|| Error::Io("bad name".into()))?;
                 (p.clone(), p.with_extension("wgsl.conflict"))
             }
             "cut" => {

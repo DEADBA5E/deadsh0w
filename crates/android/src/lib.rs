@@ -72,8 +72,12 @@ fn android_main(app: AndroidApp) {
 /// The newest warning or error from the hub, one line: what the tracker's
 /// header shows, so a fault reaches the operator at the phone.
 fn newest_warning(logs: &[hud::protocol::LogLine]) -> Option<String> {
+    // a fault belongs to the scene it happened in: once another has loaded, it is history
     logs.iter()
         .rev()
+        .take_while(|l| {
+            !(l.level == hud::Level::Info && matches!(l.source.as_str(), "scene" | "milkdrop"))
+        })
         .find(|l| l.level != hud::Level::Info)
         .map(|l| format!("{}: {}", l.source, l.text))
 }
@@ -701,7 +705,9 @@ impl Host {
                     ("v1z.random", _) => stage.fire(CueAction::PresetRandom, false),
                     ("v1z.prev", _) => stage.show.act(hud::Action::PresetPrev),
                     ("v1z.blackout", _) => stage.fire(CueAction::Blackout, false),
-                    ("cut", tracker::Setting::Pick(name)) => stage.fire(CueAction::Cut(name), false),
+                    ("cut", tracker::Setting::Pick(name)) => {
+                        stage.fire(CueAction::Cut(name), false)
+                    }
                     (key, value) => controls::apply(&mut stage.show, key, value),
                 },
             }
