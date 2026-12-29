@@ -9,6 +9,7 @@
 //! Per frame the host calls [`Tracker::due_at`] then [`Tracker::ui`].
 
 pub mod logic;
+pub mod manager;
 pub mod store;
 pub mod sync;
 mod ui;
@@ -358,6 +359,10 @@ pub enum Intent {
     /// The pictures the tracker has room to show and does not have: scenes
     /// by name. The host sends each as a [`Thumb`] when it can.
     Thumbs(Vec<String>),
+    /// Fire a whole look: the scene on air, the cut on air, the cut text and
+    /// the drawer's settings, by the look's name. The manager (a browser)
+    /// sends this; the droid looks the look up and applies it.
+    FireLook(String),
 }
 
 pub struct Tracker {

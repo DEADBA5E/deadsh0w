@@ -44,6 +44,46 @@ no sidecar processes.
   `crates/trackweb`, the tracker crate compiled to wasm. The droid sends it the
   model it draws from and takes back what was touched; cues are the droid's to
   keep and the two stay in step. Its preview is the stream.
+- **the manager**: `http://DROID:8790/manager` is the scene and cut browser
+  and manager — the afternoon-before screen, an egui page in the same wasm
+  app as the tracker (so it has the tracker's look and code). Every scene,
+  preset and cut is a picture in a grid that reflows from a phone's portrait
+  to a desktop's landscape: folders (MilkDrop's, `native`, the cut families by
+  prefix) as a side list on a desk and a top strip on a phone, a search box,
+  and filters by kind, state and tag, with the counts over the grid ("412
+  new, 96 kept, 31 hidden"). One tap fires a piece on the output, to judge it
+  on the projector (arrow keys walk the grid firing each on a desktop); a tap
+  on a piece's badge marks it keep, the next marks it hide. A hidden piece is
+  never dealt by NEXT, RANDOM or the autopilot: it joins the droid's one
+  skipped list (`skipped.txt`, which the show already reads), and the
+  decision — keep, hide, tags, and the scene-and-cut harness's `checked`
+  verdict — lives in a state file, keyed by kind then name. SAVE LOOK takes
+  what is on air now — the scene, the cut, the cut text and the drawer's
+  settings — and saves it under a name; looks are listed by their scene's
+  picture, fired with one tap, renamed and deleted.
+- **the library contract** (one contract, two servers: the droid and, later,
+  deadstream; the manager page speaks only this, and the base URL is one
+  constant). All JSON. A piece is a scene (kind `scene`: a native WGSL or
+  kernel scene; kind `preset`: a MilkDrop `.milk`) or a cut (kind `cut`: a
+  `.js` cut). Names may hold slashes, so a name is always a query parameter,
+  never a path segment.
+  - `GET  /api/v1z/library` → `{"pieces":[{"kind","name","rev","folder","state":"new"|"keep"|"hide","tags":[..],"checked":true|false|null,"thumb":true|false,"source":true|false}],"looks":[Look]}`
+    (`rev` = first 12 hex of the sha256 of the source, "" when the server has
+    no source, e.g. a kernel scene compiled into the app; `checked` = the
+    harness's verdict, `null`: never run; `source` = whether GET piece answers).
+  - `GET  /api/v1z/piece?kind=&name=` → the source text (`.wgsl`, `.js`, `.milk`); 404 when it has none
+  - `GET  /api/v1z/thumb?kind=&name=` → `image/jpeg`; 404 when it has none
+  - `PUT  /api/v1z/piece?kind=&name=` body = source, header `X-Rev` → 204 (kinds scene and cut only; a contribution or a sync)
+  - `PUT  /api/v1z/thumb?kind=&name=` body = jpeg → 204
+  - `PATCH /api/v1z/piece?kind=&name=` body `{"state"?,"tags"?,"checked"?}` → 204
+  - `DELETE /api/v1z/piece?kind=&name=` → 204 (the piece, its thumb, its state)
+  - a Look is csquared's "preset": `{"name","scene":{"kind","name"},"cut":"<cut name or ''>","text":"<cut text or ''>","settings":{"<control key>":<number|bool|string>},"updated":RFC3339}`
+  - `PUT /api/v1z/look?name=` body Look → 204; `DELETE /api/v1z/look?name=` → 204
+  - Unknown kind or a bad name (empty, "..", a leading "/", over 200 bytes) → 400. Sources over 256 KB, thumbs over 512 KB → 413.
+  - The state file and the looks file live in the app's files dir (`library.json`
+    and `looks.json`); the logic that reads, writes and bounds them is in
+    `crates/droid` (tested). `sh android/web.sh` builds the wasm with no npm
+    and no rustup.
 - **no accounts**: like V1Z's own, this is a LAN controller by design, and
   anyone on the wifi can drive it.
 - **the cuts** are V1Z's own (70: gaskets, plates, polychora), JavaScript on a

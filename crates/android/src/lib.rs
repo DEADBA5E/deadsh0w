@@ -16,6 +16,7 @@ mod cuts;
 mod hotspot;
 mod huddraw;
 mod input;
+mod library;
 mod lights;
 mod link;
 mod mic;
@@ -201,6 +202,7 @@ struct Stage {
     web: webcuts::WebCuts,
     scenes: scenes::Scenes,
     qr: qr::Qr,
+    library_skips: std::sync::mpsc::Receiver<(String, bool)>,
     remote: remote::Publisher,
     show: Show,
     stream: Option<stream::Stream>,
@@ -262,6 +264,25 @@ impl Stage {
             source::restore(dir.join("source"));
         }
         let presets = show.presets();
+        let names = cuts::web_names(&files.root);
+        // the manager's library: decisions and looks, kept in the app's own
+        // files dir; hide and keep reach the show through a small channel.
+        let (skip_tx, library_skips) = std::sync::mpsc::channel();
+        if let Some(dir) = app
+            .external_data_path()
+            .or_else(|| app.internal_data_path())
+        {
+            library::init(std::sync::Arc::new(library::Store::new(
+                files.root.clone(),
+                files.presets.clone(),
+                files.skipped.clone(),
+                dir.join("library.json"),
+                dir.join("looks.json"),
+                presets.clone(),
+                names.clone(),
+                Some(skip_tx),
+            )));
+        }
         // V1Z's cuts: the page the WebView runs draws them, the hub deals them.
         let web = webcuts::WebCuts::new();
         comp.add_layer(web.slot.clone());
@@ -270,7 +291,6 @@ impl Stage {
         comp.add_layer(hud.slot.clone());
         let qr = qr::Qr::new();
         comp.add_layer(qr.slot.clone());
-        let names = cuts::web_names(&files.root);
         // the cuts are dealt from a bag shuffled by the clock: no two launches
         // deal them in the same order
         let seed = std::time::SystemTime::now()
@@ -299,6 +319,7 @@ impl Stage {
             previews,
             scenes,
             qr,
+            library_skips,
             web,
             remote: show.remote().publisher(),
             show,
@@ -469,6 +490,10 @@ impl Host {
         stage.perf.start();
         stage.show.frame(&mut stage.comp)?;
         stage.perf.mark("show");
+        // the manager hid or kept a piece: make it so now, not after a restart
+        while let Ok((name, hidden)) = stage.library_skips.try_recv() {
+            stage.show.set_skipped(&name, hidden);
+        }
         crate::mic::tend();
 
         let state = stage.show.hub().state();
@@ -636,6 +661,13 @@ impl Host {
             match intent {
                 Intent::Focus(player) => stage.model.focus(player),
                 Intent::Fire(action) => stage.fire(action, false),
+                Intent::FireLook(name) => {
+                    let state = stage.show.hub().state();
+                    let cuts = stage.model.cuts();
+                    let (blackout, skipped) = (stage.show.blackout(), stage.show.skipped());
+                    let controls = controls::list(&state, &cuts, blackout, skipped);
+                    controls::apply_look(&mut stage.show, &name, &controls);
+                }
                 Intent::Thumbs(names) => stage.scenes.want(names),
                 Intent::Set(key, value) => match (key.as_str(), value) {
                     ("v1z.next", _) => stage.fire(CueAction::PresetNext, false),

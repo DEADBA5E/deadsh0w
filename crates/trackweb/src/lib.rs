@@ -6,9 +6,10 @@
 use eframe::egui;
 use eframe::wasm_bindgen::{self, prelude::*};
 use std::sync::{Arc, Mutex};
+use tracker::manager::{self, Library, OnAir};
 use tracker::sync::{Action, CueSync};
 use tracker::wire::{Heavy, Live};
-use tracker::{Model, Sheet, Thumb, Tracker};
+use tracker::{CueAction, Intent, Model, Sheet, Thumb, Tracker};
 
 const LIVE_EVERY: f64 = 0.08;
 
@@ -315,6 +316,234 @@ impl eframe::App for App {
     }
 }
 
+// ----------------------------------------------------------------- manager
+// The scene and cut browser, at /manager. It speaks the library contract
+// (`/api/v1z/…`, one base constant) for the library, and the tracker's own
+// routes for what only the droid has: what is on air (to SAVE LOOK) and the
+// fire intents (to judge on the projector).
+
+/// The library contract's base. One constant, so the same page can be served
+/// against another server that speaks the contract.
+const LIBRARY_API: &str = "/api/v1z";
+
+/// A name as a query parameter: percent-encoded, so a slash or a space in a
+/// preset's path survives the trip.
+fn enc(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn patch_json<T: serde::Serialize>(url: String, value: &T) {
+    let Ok(body) = serde_json::to_vec(value) else {
+        return;
+    };
+    let mut req = ehttp::Request::post(url, body);
+    req.method = "PATCH".to_owned();
+    req.headers.insert("Content-Type", "application/json");
+    ehttp::fetch(req, |_| {});
+}
+
+fn put_json<T: serde::Serialize>(url: String, value: &T) {
+    let Ok(body) = serde_json::to_vec(value) else {
+        return;
+    };
+    let mut req = ehttp::Request::post(url, body);
+    req.method = "PUT".to_owned();
+    req.headers.insert("Content-Type", "application/json");
+    ehttp::fetch(req, |_| {});
+}
+
+fn delete_json(url: String) {
+    let mut req = ehttp::Request::post(url, vec![]);
+    req.method = "DELETE".to_owned();
+    ehttp::fetch(req, |_| {});
+}
+
+#[derive(serde::Deserialize, Default)]
+struct CutText {
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Default)]
+struct ManagerInbox {
+    library: Option<Library>,
+    live: Option<Live>,
+    text: Option<String>,
+    thumbs: Vec<(String, String, [usize; 2], Vec<u8>)>,
+    library_out: bool,
+    live_out: bool,
+    text_out: bool,
+}
+
+struct ManagerApp {
+    manager: manager::Manager,
+    inbox: Arc<Mutex<ManagerInbox>>,
+    library: Library,
+    live: Option<Live>,
+    cut_text: String,
+    asked_library: f64,
+    asked_live: f64,
+    asked_text: f64,
+    thumbs: std::collections::HashSet<String>,
+}
+
+impl ManagerApp {
+    fn new() -> Self {
+        Self {
+            manager: manager::Manager::new(),
+            inbox: Arc::default(),
+            library: Library::default(),
+            live: None,
+            cut_text: String::new(),
+            asked_library: f64::MIN,
+            asked_live: f64::MIN,
+            asked_text: f64::MIN,
+            thumbs: Default::default(),
+        }
+    }
+
+    fn on_air(&self) -> Option<OnAir> {
+        self.live.as_ref().map(|live| OnAir {
+            scene: live.model.preset.clone(),
+            cut: live.model.cut.clone(),
+            text: self.cut_text.clone(),
+            controls: live.model.controls.clone(),
+        })
+    }
+
+    fn poll(&mut self, ctx: &egui::Context, now: f64) {
+        {
+            let mut inbox = self.inbox.lock().unwrap();
+            if !inbox.library_out && now - self.asked_library >= 0.5 {
+                inbox.library_out = true;
+                self.asked_library = now;
+                let to = self.inbox.clone();
+                get::<Library>(ctx, &format!("{LIBRARY_API}/library"), move |lib| {
+                    let mut inbox = to.lock().unwrap();
+                    inbox.library_out = false;
+                    inbox.library = lib;
+                });
+            }
+            if !inbox.live_out && now - self.asked_live >= 0.5 {
+                inbox.live_out = true;
+                self.asked_live = now;
+                let to = self.inbox.clone();
+                get::<Live>(ctx, "/api/tracker/live", move |live| {
+                    let mut inbox = to.lock().unwrap();
+                    inbox.live_out = false;
+                    inbox.live = live;
+                });
+            }
+            if !inbox.text_out && now - self.asked_text >= 1.0 {
+                inbox.text_out = true;
+                self.asked_text = now;
+                let to = self.inbox.clone();
+                get::<CutText>(ctx, "/api/cut-text", move |text| {
+                    let mut inbox = to.lock().unwrap();
+                    inbox.text_out = false;
+                    inbox.text = text.map(|t| t.text);
+                });
+            }
+        }
+        let (library, live, text, thumbs) = {
+            let mut inbox = self.inbox.lock().unwrap();
+            (
+                inbox.library.take(),
+                inbox.live.take(),
+                inbox.text.take(),
+                std::mem::take(&mut inbox.thumbs),
+            )
+        };
+        if let Some(library) = library {
+            self.library = library;
+        }
+        if let Some(live) = live {
+            self.live = Some(live);
+        }
+        if let Some(text) = text {
+            self.cut_text = text;
+        }
+        for (kind, name, size, rgba) in thumbs {
+            self.manager.push_thumb(&kind, &name, size, rgba);
+        }
+    }
+
+    fn act(&mut self, intents: Vec<manager::Intent>) {
+        for intent in intents {
+            match intent {
+                manager::Intent::Fire { kind, name } => {
+                    let fire = if kind == "cut" {
+                        Intent::Fire(CueAction::Cut(name))
+                    } else {
+                        Intent::Fire(CueAction::Preset(name))
+                    };
+                    post("/api/tracker/intent", &fire);
+                }
+                manager::Intent::FireLook(name) => {
+                    post("/api/tracker/intent", &Intent::FireLook(name));
+                }
+                manager::Intent::Patch { kind, name, patch } => {
+                    let url = format!(
+                        "{LIBRARY_API}/piece?kind={}&name={}",
+                        enc(&kind),
+                        enc(&name)
+                    );
+                    patch_json(url, &patch);
+                }
+                manager::Intent::SaveLook(look) => {
+                    let url = format!("{LIBRARY_API}/look?name={}", enc(&look.name));
+                    put_json(url, &look);
+                }
+                manager::Intent::DeleteLook(name) => {
+                    let url = format!("{LIBRARY_API}/look?name={}", enc(&name));
+                    delete_json(url);
+                }
+                manager::Intent::Thumb { kind, name } => self.fetch_thumb(kind, name),
+            }
+        }
+    }
+
+    fn fetch_thumb(&mut self, kind: String, name: String) {
+        if !self.thumbs.insert(format!("{kind}/{name}")) {
+            return;
+        }
+        let url = format!(
+            "{LIBRARY_API}/thumb?kind={}&name={}",
+            enc(&kind),
+            enc(&name)
+        );
+        let to = self.inbox.clone();
+        ehttp::fetch(ehttp::Request::get(url), move |res| {
+            let Ok(res) = res else { return };
+            let Ok(img) = image::load_from_memory(&res.bytes) else {
+                return;
+            };
+            let img = img.thumbnail(320, 180).to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            to.lock().unwrap().thumbs.push((kind, name, size, img.into_raw()));
+        });
+    }
+}
+
+impl eframe::App for ManagerApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|i| i.time);
+        self.poll(&ctx, now);
+        let on_air = self.on_air();
+        let intents = self.manager.ui(&ctx, &self.library, on_air.as_ref());
+        self.act(intents);
+        ctx.request_repaint();
+    }
+}
+
 /// The page's video of the output goes where the tracker drew its preview.
 fn place_preview(at: Option<egui::Rect>) {
     let Some(video) = web_sys::window()
@@ -342,16 +571,42 @@ fn place_preview(at: Option<egui::Rect>) {
 
 #[wasm_bindgen(start)]
 pub async fn start() -> Result<(), JsValue> {
+    let path = web_sys::window()
+        .and_then(|w| w.location().pathname().ok())
+        .unwrap_or_default();
+    if path.starts_with("/manager") {
+        start_manager().await
+    } else {
+        start_tracker().await
+    }
+}
+
+async fn start_tracker() -> Result<(), JsValue> {
     let canvas = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.get_element_by_id("tracker"))
-        .ok_or("no canvas")?
+        .ok_or("no tracker canvas")?
         .dyn_into::<web_sys::HtmlCanvasElement>()?;
     eframe::WebRunner::new()
         .start(
             canvas,
             eframe::WebOptions::default(),
             Box::new(|_cc| Ok(Box::new(App::new()))),
+        )
+        .await
+}
+
+async fn start_manager() -> Result<(), JsValue> {
+    let canvas = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("manager"))
+        .ok_or("no manager canvas")?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    eframe::WebRunner::new()
+        .start(
+            canvas,
+            eframe::WebOptions::default(),
+            Box::new(|_cc| Ok(Box::new(ManagerApp::new()))),
         )
         .await
 }

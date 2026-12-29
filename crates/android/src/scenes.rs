@@ -39,6 +39,37 @@ pub fn jpeg(name: &str) -> Option<Vec<u8>> {
     read(name)
 }
 
+/// Whether a picture of the scene named exists (the droid's own, the pushed,
+/// or the bundled one): a cheap check for the library listing's `thumb`.
+pub fn has(name: &str) -> bool {
+    if !droid::scenes::safe_name(name) {
+        return false;
+    }
+    let check = |dir: &PathBuf| dir.join(format!("{name}.jpg")).exists();
+    DIR.get().is_some_and(check)
+        || PUSHED.get().is_some_and(check)
+        || BUNDLED.get().is_some_and(check)
+}
+
+/// Keep a JPEG for the scene named (the manager's thumb PUT), in the droid's
+/// own pictures folder.
+pub fn keep_jpeg(name: &str, jpeg: &[u8]) -> bool {
+    if !droid::scenes::safe_name(name) {
+        return false;
+    }
+    let Some(dir) = DIR.get() else {
+        return false;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let file = dir.join(format!("{name}.jpg"));
+    let tmp = dir.join(format!("{name}.jpg.tmp"));
+    std::fs::write(&tmp, jpeg)
+        .and_then(|()| std::fs::rename(&tmp, &file))
+        .is_ok()
+}
+
 /// Read the scene's picture, the droid's own first, then the pushed one.
 fn read(name: &str) -> Option<Vec<u8>> {
     if !droid::scenes::safe_name(name) {

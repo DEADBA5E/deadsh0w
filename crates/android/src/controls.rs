@@ -208,6 +208,33 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
     list
 }
 
+/// Fire a saved look: the scene on air, the cut on air, the cut text and the
+/// drawer's settings, by the look's name. `controls` is the drawer's list
+/// (the shapes the settings came from), read fresh from the hub state.
+pub fn apply_look(show: &mut Show, name: &str, controls: &[Control]) {
+    let Some(look) = crate::library::look(name) else {
+        show.hub()
+            .log("deadsh0w", hud::Level::Warn, format!("no look named {name:?}"));
+        return;
+    };
+    if !look.scene.name.is_empty() {
+        show.act(hud::Action::PresetLoad(look.scene.name.clone()));
+    }
+    show.hub().load_cut(look.cut.clone());
+    if !look.text.is_empty() {
+        crate::words::add(&look.text);
+    }
+    for (key, value) in &look.settings {
+        if let Some(control) = controls.iter().find(|c| c.key == *key)
+            && let Some(setting) = tracker::manager::setting_for(control, value)
+        {
+            apply(show, key, setting);
+        }
+    }
+    show.hub()
+        .log("deadsh0w", hud::Level::Info, format!("look {name}"));
+}
+
 pub fn apply(show: &mut Show, key: &str, value: Setting) {
     if crate::hotspot::apply(key, &value) {
         return;

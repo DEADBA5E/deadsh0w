@@ -13,6 +13,7 @@ use tracker::wire::{Heavy, Live};
 use tracker::{Intent, Model, Sheet, Tracker, stamp_of};
 
 const PAGE: &str = include_str!("../../../target/trackweb/dist/index.html");
+const MANAGER: &str = include_str!("../../../target/trackweb/dist/manager.html");
 const GLUE: &str = include_str!("../../../target/trackweb/dist/trackweb.js");
 const WASM: &[u8] = include_bytes!("../../../target/trackweb/dist/trackweb_bg.wasm");
 /// How often the live half is written out for whoever asks.
@@ -69,6 +70,8 @@ impl Remote {
         Router::new()
             .route("/tracker", get(|| async { html(PAGE) }))
             .route("/tracker/", get(|| async { html(PAGE) }))
+            .route("/manager", get(|| async { html(MANAGER) }))
+            .route("/manager/", get(|| async { html(MANAGER) }))
             .route("/tracker/scene/{*name}", get(scene))
             .route(
                 "/tracker/trackweb.js",
@@ -226,7 +229,10 @@ pub fn spawn(
         .thread_name("hud")
         .build()?;
     let listener = rt.block_on(tokio::net::TcpListener::bind(addr))?;
-    let app = remote.router().merge(hud::router(hub, files));
+    let app = remote
+        .router()
+        .merge(hud::router(hub, files))
+        .merge(crate::library::router());
     std::thread::Builder::new()
         .name("hud-server".into())
         .spawn(move || {

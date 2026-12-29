@@ -777,6 +777,34 @@ impl Show {
         self.skipped_count
     }
 
+    /// The manager marked a scene or cut hide or keep: make it so now, without
+    /// waiting for a restart. `skipped.txt` has already been written by the
+    /// library store; here the in-memory rotation is told. A tag-based skip
+    /// (strobe, broken, ...) is never lifted by the manager.
+    pub fn set_skipped(&mut self, name: &str, hidden: bool) {
+        let name = name
+            .trim_end_matches(".milk")
+            .trim_end_matches(".wgsl")
+            .trim_end_matches(".js");
+        if hidden {
+            if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
+                if self.avoided.insert(path) {
+                    self.skipped_count += 1;
+                }
+            } else if scene::is_native(name) && self.native.has(name) {
+                if self.avoided_native.insert(name.to_owned()) {
+                    self.skipped_count += 1;
+                }
+            }
+        } else if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
+            if !self.tag_avoided.contains(&path) && self.avoided.remove(&path) {
+                self.skipped_count = self.skipped_count.saturating_sub(1);
+            }
+        } else if scene::is_native(name) && self.avoided_native.remove(name) {
+            self.skipped_count = self.skipped_count.saturating_sub(1);
+        }
+    }
+
     /// Clear the skipped list: those scenes play again. The tag-based skips
     /// (strobe, broken, ...) stay.
     pub fn clear_skipped(&mut self) {
