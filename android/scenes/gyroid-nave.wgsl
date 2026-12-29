@@ -48,7 +48,7 @@ fn in_void(p0: vec3<f32>, fl: vec3<f32>) -> vec3<f32> {
     for (var i = 0; i < 6; i = i + 1) {
         let q = p * K - fl;
         let v = gyro(q);
-        // toward |G| = 1.25 (the max is 1.485): into the channel's middle
+        // toward |G| = 1.25 (the max is 1.5): into the channel's middle
         let err = v - 1.25 * sign(v);
         let g = gyro_grad(q);
         let step = clamp(err / max(dot(g, g), 0.35), -0.7, 0.7);

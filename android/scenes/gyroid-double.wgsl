@@ -98,7 +98,9 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     for (var i = 0; i < STEPS; i = i + 1) {
         p = ro + rd * t;
         f = gyro(p * K - fl);
-        let d = (abs(f) - (level - 0.06)) / (K * LIPS);
+        // the tube walls stand at |G| = level; the camera rides the matrix
+        // between them (|G| < level), so the distance is level - |G|
+        let d = (level - abs(f)) / (K * LIPS);
         glow = glow + exp(-1.8 * abs(abs(f) - level)) * max(d, 0.02);
         let eps = 0.0007 + 0.0015 * t;
         if (d < eps) {
