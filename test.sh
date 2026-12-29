@@ -51,6 +51,15 @@ done
 # `tracker`, `whep` and `droid` are their own workspaces (own lockfiles, built
 # apart), so the same three checks run from each, where the vendored-sources
 # config still applies (their deps are in vendor/ too).
+#
+# `crates/scenes` (the native scenes and their harness) and `crates/android`
+# (the phone crate) sit outside the offline workspace: scenes needs wgpu 31
+# (now vendored, so it builds offline too), and android is `cfg`-gated to the
+# Android NDK and needs V1Z, so a host cannot build it. The scenes crate is
+# built and tested; the android crate's own code is type-checked against the
+# stub crates in crates/android/check/stubs and the real droid/tracker/mix/
+# scenes crates, so a rename or a changed return type in crates/droid goes red
+# here, before the phone does.
 gate='set -e
 cargo fmt --all --check
 cargo clippy --offline --all-targets --all-features -- -D warnings
@@ -58,6 +67,15 @@ cargo test --offline
 for c in crates/tracker crates/whep crates/droid; do
   (cd "$c" && cargo fmt --check && cargo clippy --offline --all-targets --all-features -- -D warnings && cargo test --offline)
 done
+cargo test --offline --manifest-path crates/scenes/Cargo.toml
+cargo check --offline --manifest-path crates/scenes/Cargo.toml --features harness
+# remote.rs embeds the trackweb build with include_str!/include_bytes!; empty
+# placeholders stand in for it, since a type-check never reads their bytes.
+mkdir -p target/trackweb/dist
+: > target/trackweb/dist/index.html
+: > target/trackweb/dist/trackweb.js
+: > target/trackweb/dist/trackweb_bg.wasm
+RUSTFLAGS="-D warnings" cargo check --offline --manifest-path crates/android/check/Cargo.toml --all-targets --all-features
 '
 
 if command -v cargo >/dev/null 2>&1 \

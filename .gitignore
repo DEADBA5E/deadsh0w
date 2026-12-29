@@ -2,4 +2,5 @@
 /ios/build/
 /build/
 /crates/*/target/
+/crates/*/*/target/
 crates/android/hudlayer/target/

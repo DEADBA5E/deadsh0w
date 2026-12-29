@@ -1,0 +1,9 @@
+[package]
+name = "android-activity"
+version = "0.6.2"
+edition = "2021"
+description = "Host-check stub of android-activity: enough for crates/android's own code to type-check. The real crate is built with the app."
+
+
+[dependencies]
+ndk = { path = "../ndk" }

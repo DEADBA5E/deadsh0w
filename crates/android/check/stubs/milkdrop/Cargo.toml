@@ -1,0 +1,10 @@
+[package]
+name = "milkdrop"
+version = "0.1.0"
+edition = "2021"
+description = "Host-check stub of V1Z's milkdrop crate: enough for crates/android's own code to type-check. The real crate is built with the app."
+
+
+[dependencies]
+anyhow = "1"
+wgpu = "31"

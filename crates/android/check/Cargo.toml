@@ -1,0 +1,49 @@
+[package]
+name = "deadsh0w-android-check"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The host type-check of crates/android's own code: the same src/lib.rs, compiled against stub crates for the android-only and V1Z deps so a merge that breaks the phone's build cannot go green."
+
+# Its own workspace, so cargo never walks up into the real android crate
+# (whose deps need V1Z fetched) and the offline desktop workspace.
+[workspace]
+
+[lib]
+name = "deadsh0w_android_check"
+path = "../src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+bytemuck = { version = "1", features = ["derive"] }
+droid = { path = "../../droid" }
+egui = { version = "0.38", default-features = false, features = ["default_fonts", "bytemuck"] }
+axum = "0.8"
+qrcode = { version = "0.14", default-features = false }
+hudlayer = { path = "../hudlayer" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+jni-sys = "0.3"
+libc = "0.2"
+mix = { path = "../../mix" }
+pollster = "0.4"
+prodjlink = { path = "../../prodjlink" }
+raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+scene = { path = "../../scene" }
+scenes = { path = "../../scenes" }
+tar = { version = "0.4", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+tracker = { path = "../../tracker" }
+wgpu = "31"
+whep = { path = "../../whep" }
+
+# The android-only and V1Z crates, stubbed: enough surface for crates/android's
+# own code to type-check on a host. The real ones are built by android/build.sh.
+android-activity = { path = "stubs/android-activity" }
+ndk = { path = "stubs/ndk" }
+dmx = { path = "stubs/dmx" }
+hud = { path = "stubs/hud" }
+milkdrop = { path = "stubs/milkdrop" }
+render = { path = "stubs/render" }

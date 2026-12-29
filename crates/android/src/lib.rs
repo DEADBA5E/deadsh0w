@@ -2,8 +2,13 @@
 //! renderer (V1Z's MilkDrop) never draws there: its finished frame goes to
 //! the external display, to the stream, and into the tracker's small preview.
 //! The decks are read in-process by `prodjlink`.
-
-#![cfg(target_os = "android")]
+//!
+//! Built for the phone (`--target aarch64-linux-android`) this is the whole
+//! app. Type-checked on a host (`crates/android/check/Cargo.toml` points back
+//! here), the android-only system calls below fall back to `None`, so the
+//! crate's own code compiles against the stub crates in `check/stubs/` and the
+//! gate sees a rename or a changed return type in `crates/droid` before the
+//! phone does.
 
 mod bundle;
 mod controls;
@@ -71,6 +76,9 @@ fn newest_warning(logs: &[hud::protocol::LogLine]) -> Option<String> {
         .map(|l| format!("{}: {}", l.source, l.text))
 }
 
+/// An Android system property (a debug knob like `debug.deadsh0w.output`).
+/// Only Android has these; on a host the check falls back to the defaults.
+#[cfg(target_os = "android")]
 pub(crate) fn property(name: &str) -> Option<String> {
     let name = std::ffi::CString::new(name).ok()?;
     let mut buf = [0u8; libc::PROP_VALUE_MAX as usize];
@@ -78,11 +86,22 @@ pub(crate) fn property(name: &str) -> Option<String> {
     (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
 }
 
+#[cfg(not(target_os = "android"))]
+pub(crate) fn property(_name: &str) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "android")]
 fn size_property(name: &str) -> Option<(u32, u32)> {
     property(name).and_then(|s| {
         s.split_once('x')
             .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
     })
+}
+
+#[cfg(not(target_os = "android"))]
+fn size_property(_name: &str) -> Option<(u32, u32)> {
+    None
 }
 
 fn surface_on(

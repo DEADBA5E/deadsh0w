@@ -1,0 +1,11 @@
+[package]
+name = "hud"
+version = "0.1.0"
+edition = "2021"
+description = "Host-check stub of V1Z's hud crate: enough for crates/android's own code to type-check. The real crate is built with the app."
+
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+render = { path = "../render" }
