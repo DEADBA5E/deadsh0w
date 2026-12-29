@@ -43,6 +43,14 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
             ..control("cut", "CUT", Setting::Pick(s.cut.clone()))
         },
         control("art", "ART", Setting::On(s.art)),
+        control(
+            "mic",
+            match crate::mic::status() {
+                crate::mic::Status::Blocked => "MIC: NOT ALLOWED",
+                _ => "MIC",
+            },
+            Setting::On(crate::mic::status() != crate::mic::Status::Off),
+        ),
         control("lights", "LIGHTS", Setting::On(s.lights_on)),
         control("lights.strobe", "STROBE", Setting::On(s.lights_strobe)),
         control(
@@ -82,6 +90,10 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
     let hub = show.hub();
     match (key, value) {
         ("art", Setting::On(on)) => hub.update(|s| s.art = on),
+        ("mic", Setting::On(on)) => crate::mic::want(on),
+        ("live.slower", _) => crate::mic::nudge(-0.5),
+        ("live.faster", _) => crate::mic::nudge(0.5),
+        ("live.tap", _) => crate::mic::tap(),
         ("lights", Setting::On(on)) => hub.update(|s| s.lights_on = on),
         ("lights.strobe", Setting::On(on)) => hub.update(|s| s.lights_strobe = on),
         ("lights.level", Setting::Level(v)) => hub.update(|s| s.lights_level = v),

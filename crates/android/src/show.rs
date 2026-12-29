@@ -23,6 +23,8 @@ const SWITCH_SECONDS: f32 = 30.0;
 struct Stage {
     hub: Arc<Hub>,
     md: Milkdrop,
+    synth: hud::Synth,
+    audio: &'static str,
     warp: Vec<[f32; 2]>,
 }
 
@@ -34,7 +36,9 @@ impl Scene for Stage {
         target: &wgpu::TextureView,
         info: &FrameInfo,
     ) {
-        if let Err(e) = self.md.frame(info.time, None) {
+        let heard = self.listen();
+        let heard = heard.as_ref().map(|(l, r)| (l.as_slice(), r.as_slice()));
+        if let Err(e) = self.md.frame(info.time, heard) {
             self.hub.log("milkdrop", Level::Error, format!("{e:#}"));
         }
         for (fatal, m) in self.md.messages() {
@@ -50,6 +54,29 @@ impl Scene for Stage {
     fn warp(&mut self) -> Option<(&[[f32; 2]], u32, u32)> {
         let (w, h) = self.md.warp(&mut self.warp);
         Some((&self.warp, w, h))
+    }
+}
+
+impl Stage {
+    /// What MilkDrop hears: the microphone when it is on, else the lead
+    /// deck's track played back from its waveform (V1Z's synth), else
+    /// MilkDrop's own test pulse.
+    fn listen(&mut self) -> Option<(Vec<u8>, Vec<u8>)> {
+        let frames = milkdrop::window_size();
+        let mic = crate::mic::window(frames);
+        let lead = self.hub.lead();
+        let audio = match (&mic, &lead) {
+            (Some(_), _) => "microphone",
+            (None, Some(_)) => "Link",
+            (None, None) => "test pulse",
+        };
+        if audio != self.audio {
+            self.audio = audio;
+            self.hub.update(|s| s.audio = audio.into());
+        }
+        let window = mic.or_else(|| Some(self.synth.window(&lead?, Instant::now(), frames)))?;
+        self.hub.publish_audio(&window.0, &window.1);
+        Some(window)
     }
 }
 
@@ -169,6 +196,8 @@ impl Show {
             stage: Stage {
                 hub,
                 md,
+                synth: Default::default(),
+                audio: "",
                 warp: vec![],
             },
         };

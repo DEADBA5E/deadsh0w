@@ -93,6 +93,7 @@ fn model(at_ms: f64) -> Model {
         color: color.into(),
     };
     Model {
+        live: false,
         detail: Vec::new(),
         grid: Vec::new(),
         decks: vec![

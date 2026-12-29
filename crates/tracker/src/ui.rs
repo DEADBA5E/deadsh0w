@@ -138,7 +138,7 @@ pub(crate) fn draw(
                     (a, Some(b))
                 }
             };
-            body_ui(t, ui, body, rest, landscape, model, now);
+            body_ui(t, ui, body, rest, landscape, model, now, &mut out);
             match (sheet, cue) {
                 (Some(rect), Some(cue)) => sheet_ui(t, ui, rect, landscape, &cue, model, &mut out),
                 (Some(rect), None) => {
@@ -422,7 +422,7 @@ fn deck_row(p: &Painter, row: Rect, deck: &Deck, focused: bool) {
 
 // ------------------------------------------------------------------ body
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn body_ui(
     t: &mut Tracker,
     ui: &Ui,
@@ -431,6 +431,7 @@ fn body_ui(
     landscape: bool,
     model: &Model,
     now: f64,
+    out: &mut Vec<Intent>,
 ) {
     let ax = Axis {
         vert: !landscape,
@@ -722,6 +723,49 @@ fn body_ui(
                 } else {
                     Color32::WHITE
                 },
+            );
+        }
+    }
+    // a live input's tempo: nudge it, or tap it in
+    if model.live {
+        let label_size = vec2(TOUCH + 34.0, TOUCH);
+        let rows = if t.track.is_empty() { 1.0 } else { 2.0 };
+        let (less, label, more, tap) = if landscape {
+            let y = wave_rect.top() + GAP + (rows - 1.0) * (TOUCH + GAP);
+            let tap = Rect::from_min_size(
+                pos2(minus.left() - GAP * 3.0 - TOUCH * 1.4, y),
+                vec2(TOUCH * 1.4, TOUCH),
+            );
+            let more = Rect::from_min_size(pos2(tap.left() - GAP - TOUCH, y), size);
+            let label = Rect::from_min_size(pos2(more.left() - label_size.x, y), label_size);
+            let less = Rect::from_min_size(pos2(label.left() - TOUCH, y), size);
+            (less, label, more, tap)
+        } else {
+            let y = minus.top() - rows * (GAP + TOUCH);
+            let less = Rect::from_min_size(pos2(wave_rect.left() + GAP, y), size);
+            let label = Rect::from_min_size(pos2(less.right(), y), label_size);
+            let more = Rect::from_min_size(pos2(label.right(), y), size);
+            let tap = Rect::from_min_size(pos2(more.right() + GAP, y), vec2(TOUCH * 1.4, TOUCH));
+            (less, label, more, tap)
+        };
+        if body.contains_rect(less.union(tap)) {
+            let mut press = |key: &str| out.push(Intent::Set(key.into(), Setting::Press));
+            if button(ui, less, "tracker-bpm-less", "−", Look::Glass, 22.0) {
+                press("live.slower");
+            }
+            if button(ui, more, "tracker-bpm-more", "+", Look::Glass, 22.0) {
+                press("live.faster");
+            }
+            if button(ui, tap, "tracker-bpm-tap", "TAP", Look::Glass, 13.0) {
+                press("live.tap");
+            }
+            p.rect_filled(label, 2.0, Color32::from_black_alpha(190));
+            p.text(
+                label.center(),
+                Align2::CENTER_CENTER,
+                format!("{:.1} bpm", model.bpm),
+                FontId::monospace(12.0),
+                Color32::WHITE,
             );
         }
     }

@@ -72,6 +72,9 @@ pub struct Model {
     pub tempo: f32,
     /// Effective bpm of the focused deck.
     pub bpm: f32,
+    /// The lane shows a live input, not a track: its tempo is set by hand
+    /// (the host takes `live.slower`, `live.faster` and `live.tap`).
+    pub live: bool,
     /// Current preset name, display only.
     pub preset: String,
     pub cut: String,

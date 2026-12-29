@@ -194,6 +194,15 @@ fn publish(link: &prodjlink::Link, hub: &Hub) {
         // ! With no deck playing the cuts run on the wall clock: V1Z's page does that when it is given no beat.
         if !playhead.playing {
             playhead.beat = 0;
+            // ! The microphone's tape has a grid of its own: its beat leads when no deck plays.
+            if let Some(live) = crate::mic::live() {
+                playhead = hud::protocol::Playhead {
+                    beat: live.beat,
+                    playing: true,
+                    position: live.position_ms,
+                    tempo: 1.0,
+                };
+            }
         }
         hub.update(|s| {
             s.decks = decks;

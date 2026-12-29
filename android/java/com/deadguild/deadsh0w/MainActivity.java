@@ -37,6 +37,7 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
     private DisplayManager displays;
     private Output output;
     private Dmx dmx;
+    private Mic mic;
 
     // The native activity loads this library itself, where JNI can't see it.
     static {
@@ -179,6 +180,15 @@ public class MainActivity extends NativeActivity implements DisplayManager.Displ
         super.onCreate(state);
         dmx = new Dmx(this);
         dmx.ask();
+        mic = new Mic(this);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == Mic.REQUEST) {
+            mic.answered();
+        }
     }
 
     @Override

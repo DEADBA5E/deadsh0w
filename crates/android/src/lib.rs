@@ -11,6 +11,7 @@ mod cuts;
 mod input;
 mod lights;
 mod link;
+mod mic;
 mod model;
 mod output;
 mod paint;

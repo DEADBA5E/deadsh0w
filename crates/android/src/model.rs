@@ -9,6 +9,10 @@ pub struct Builder {
     focus: Option<u8>,
     model: Arc<Model>,
     track: usize,
+    /// The microphone's tape is in the lane; how much of it the model has,
+    /// and the grid it was laid by.
+    live: bool,
+    taped: (usize, u64),
 }
 
 impl Builder {
@@ -22,6 +26,8 @@ impl Builder {
                 ..Default::default()
             }),
             track: 0,
+            live: false,
+            taped: (0, u64::MAX),
         }
     }
 
@@ -46,6 +52,7 @@ impl Builder {
     }
 
     pub fn focus(&mut self, player: u32) {
+        self.live = player == crate::mic::PLAYER;
         self.focus = u8::try_from(player).ok();
     }
 
@@ -76,8 +83,10 @@ impl Builder {
             .iter()
             .find(|d| d.player == snap.focus)
             .and_then(|d| Some((d.track.clone()?, d.position, d.playing, tempo(d))));
+        let live = crate::mic::live();
+        let taped = live.is_some() && (self.live || snap.decks.is_empty());
         let m = Arc::make_mut(&mut self.model);
-        if key != self.track {
+        if !taped && key != self.track {
             self.track = key;
             m.track = track
                 .map(|t| format!("{} - {} [{}]", t.artist, t.title, t.duration))
@@ -128,6 +137,52 @@ impl Builder {
                 key: d.track.as_ref().map(|t| t.key.clone()).unwrap_or_default(),
             })
             .collect();
+        // the microphone's tape is a deck too, shown when it is picked or alone
+        if let Some(live) = &live {
+            m.decks.push(Deck {
+                player: crate::mic::PLAYER,
+                playing: true,
+                master: false,
+                on_air: !snap.decks.iter().any(|d| d.playing),
+                bpm: live.bpm,
+                beat_in_bar: (live.beat.max(1) - 1) % 4 + 1,
+                title: "MIC".into(),
+                artist: "live input".into(),
+                key: String::new(),
+            });
+        }
+        let taped = live.filter(|_| taped);
+        m.live = taped.is_some();
+        if let Some(live) = taped {
+            if self.track != usize::MAX {
+                self.track = usize::MAX;
+                m.track = "MIC (live input)".into();
+                m.columns = Vec::new();
+                m.detail = Vec::new();
+                m.hot = Vec::new();
+                m.duration_ms = crate::mic::TAPE_MS;
+                self.taped = (0, u64::MAX);
+            }
+            if self.taped.1 != live.grid {
+                m.grid = crate::mic::grid(&live);
+                // a new tape starts empty
+                if live.position_ms < 1000 {
+                    m.detail = Vec::new();
+                    self.taped.0 = 0;
+                }
+                self.taped.1 = live.grid;
+            }
+            m.detail
+                .resize(crate::mic::TAPE_MS as usize * 150 / 1000, [0; 3]);
+            self.taped.0 = crate::mic::columns(self.taped.0, &mut m.detail);
+            m.focus = crate::mic::PLAYER;
+            m.position_ms = live.position_ms;
+            m.beat = live.beat;
+            m.playing = true;
+            m.bpm = live.bpm;
+            m.tempo = 1.0;
+            return self.finish(state);
+        }
         m.focus = focus.into();
         m.position_ms = deck.map_or(0, |d| d.position);
         m.beat = deck.map_or(0, |d| d.beat);
@@ -136,6 +191,12 @@ impl Builder {
         m.tempo = deck
             .filter(|d| d.bpm > 0.0 && d.track_bpm > 0.0)
             .map_or(1.0, |d| (d.bpm / d.track_bpm) as f32);
+        self.finish(state)
+    }
+
+    /// The part of the model that is the show's, whatever deck is in the lane.
+    fn finish(&mut self, state: &hud::State) -> Arc<Model> {
+        let m = Arc::make_mut(&mut self.model);
         if m.preset != state.preset {
             m.preset.clone_from(&state.preset);
         }

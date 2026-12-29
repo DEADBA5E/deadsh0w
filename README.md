@@ -58,6 +58,20 @@ the activity, no sidecar processes.
 - **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
   `target/v1z` by the build; its controller is built by `android/hud.sh` with
   esbuild alone (no npm) and is still at `http://DROID:8790/play`.
+- **microphone**: MIC in the MIX drawer (Android asks once) makes the room an
+  input. MilkDrop hears it, and it is deck 7 in the tracker: a 15-minute tape
+  that fills with what is heard, under a grid at a tempo you nudge (0.5 bpm) or
+  TAP in; the delay buttons slide the grid. With no deck playing its beat
+  drives the cuts and the lights. With the mic off, MilkDrop hears the lead
+  deck's track played back from its waveform (V1Z's synth).
+- **scenes**: the MIX drawer's SCENES page picks a preset by folder and
+  picture. No preset ships with a picture, so the droid takes one of each
+  scene once it has played six seconds and keeps it in `pictures/` in its own
+  storage; the web tracker gets them at `/tracker/scene/<preset>.jpg`.
+- **QR**: the tracker's address, drawn by the droid at the output's bottom right.
+- **lights**: an Open DMX USB adapter (FTDI FT232R) on a USB hub beside the
+  display is V1Z's `dmx` rig: lit from the show's palette and beat, with
+  LIGHTS, STROBE and a level in the MIX drawer. Android asks once to allow it.
 - **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
   whole Cream of the Crop library to the droid.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever
