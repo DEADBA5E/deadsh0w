@@ -22,6 +22,11 @@ if [ -z "${V1Z_DIR:-}" ]; then
 fi
 git -C "$v1z" apply --reverse --check "$repo/android/v1z-render.patch" 2>/dev/null ||
 	git -C "$v1z" apply "$repo/android/v1z-render.patch"
+# The dead-* cuts join V1Z's own cuts before the HUD catalog (hud.sh) and the
+# hud crate's build.rs list them: each module and its thumbnail into V1Z's tree.
+mkdir -p "$v1z/web/ui/cuts/thumbs"
+cp "$repo"/android/cuts/*.js "$v1z/web/ui/cuts/"
+cp "$repo"/android/cuts/thumbs/*.jpg "$v1z/web/ui/cuts/thumbs/"
 sh "$repo/android/hud.sh" >/dev/null
 sh "$repo/android/web.sh"
 sh "$repo/android/cargo.sh" build --release
