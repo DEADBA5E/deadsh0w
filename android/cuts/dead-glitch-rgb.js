@@ -1,10 +1,12 @@
 // dead-glitch-rgb — chromatic mis-registration: the three channels come apart.
 //
-// A thin frame and a ring, drawn three times as the red, green and blue channels
-// at offsets that separate on the beat. At rest they nearly coincide — a faint
-// double edge of mis-registration; every beat the channels snap apart into a
-// triple ghost, and a drop throws them far and skews the frame like a lens.
-// Light on nothing, so the scene shows through the middle.
+// The broadcast "no signal" mark — a bold frame and a bold X — drawn three
+// times, once per channel: the green ghost bright and centred, the red ghost
+// dimmer and thrown left, the blue ghost dimmest and thrown right. At rest the
+// three nearly coincide and only a faint double edge of mis-registration shows;
+// every beat the channels snap apart into a triple ghost, and a drop throws
+// them far and skews them apart like a lens. Light on nothing, so the scene
+// shows through the middle.
 
 function clock(r, t) {
   const beats = r.beats, bars = r.bars, len = 60 / r.bpm;
@@ -29,7 +31,7 @@ function lastDrop(r, t) {
 
 export default {
   name: "dead-glitch-rgb",
-  about: "chromatic mis-registration: a frame and ring drawn as three channels that coincide at rest and snap apart on the beat, a drop throwing them far and skewing the lens",
+  about: "chromatic mis-registration: a bold no-signal frame and X drawn as three channels — green bright and centred, red and blue dim and thrown each way — coinciding at rest, snapping apart on the beat, a drop throwing them far and skewing the lens",
   inputs: ["reading", "moments", "lanes"],
 
   draw(ctx, t, shape, input) {
@@ -43,34 +45,33 @@ export default {
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "lighter";
 
-    const cx = w / 2, cy = h / 2;
-    const R = Math.min(w, h) * 0.30;
-    const inset = Math.min(w, h) * 0.06;
+    const inset = Math.min(w, h) * 0.07;
+    // the channel split: a hair at rest (a faint double edge), wide on the beat,
+    // thrown far on a drop. The highs also part the channels a little.
+    let dpx = (2 + 3 * c.high) * (1 + 5 * strike);
+    if (d && d.age < beat * 1.2) dpx += 90 * (1 - d.age / (beat * 1.2));
+    // a drop also skews the outer channels vertically, like a lens
+    const dpy = (d && d.age < beat * 1.2) ? 16 * (1 - d.age / (beat * 1.2)) : 0;
 
-    // the channel split: a little at rest, wide on the beat, thrown far on a drop
-    let dpx = (2 + 6 * c.high) * (0.5 + 3.0 * strike);
-    if (d && d.age < beat * 1.2) dpx += 60 * (1 - d.age / (beat * 1.2));
-
-    // the subject: an inset frame, a ring, a diameter line
-    const subject = (dx, dy, alpha) => {
+    // the mark: a frame and an X, drawn as three channels. The ghosts keep the
+    // true channel luminances (Rec.709) so, even tinted, red reads dimmer than
+    // green and blue dimmest — the three channels apart.
+    const channel = (dx, dy, alpha) => {
       ctx.strokeStyle = `rgba(255,252,246,${alpha.toFixed(3)})`;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.rect(inset + dx, inset + dy, w - 2 * inset, h - 2 * inset);
-      ctx.moveTo(cx + dx, inset + dy);
-      ctx.lineTo(cx + dx, h - inset + dy);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx + dx, cy + dy, R, 0, Math.PI * 2);
-      ctx.moveTo(cx - R + dx, cy + dy);
-      ctx.lineTo(cx + R + dx, cy + dy);
+      ctx.moveTo(inset + dx, inset + dy);
+      ctx.lineTo(w - inset + dx, h - inset + dy);
+      ctx.moveTo(w - inset + dx, inset + dy);
+      ctx.lineTo(inset + dx, h - inset + dy);
       ctx.stroke();
     };
 
-    // red left, blue right, green between — offsets opposite, so the split reads
-    subject(-dpx * 1.4, 0, 0.30);
-    subject(0, 0, 0.42);
-    subject(dpx * 1.4, 0, 0.30);
+    // red left, blue right, green between and brightest
+    channel(-dpx, -dpy, 0.30);
+    channel(0, 0, 0.52);
+    channel(dpx, dpy, 0.20);
 
     ctx.globalCompositeOperation = "source-over";
   },
