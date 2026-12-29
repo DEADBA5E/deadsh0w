@@ -91,7 +91,7 @@ pub fn wifi_join(ssid: &str, passphrase: &str) -> String {
 pub fn summary(all: &[Interface], hotspot: Option<Ipv4Addr>) -> String {
     let mut parts = Vec::new();
     match station(all, hotspot) {
-        Some(ip) if !wired(all).is_some_and(|(_, w)| w == Some(ip)) => {
+        Some(ip) if wired(all).is_none_or(|(_, w)| w != Some(ip)) => {
             parts.push(format!("WIFI {ip}"));
         }
         _ => parts.push("WIFI none".into()),
