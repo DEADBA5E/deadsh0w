@@ -16,6 +16,8 @@ const PAGE: &str = include_str!("../../../target/trackweb/dist/index.html");
 const MANAGER: &str = include_str!("../../../target/trackweb/dist/manager.html");
 const GLUE: &str = include_str!("../../../target/trackweb/dist/trackweb.js");
 const WASM: &[u8] = include_bytes!("../../../target/trackweb/dist/trackweb_bg.wasm");
+/// The droid's cut page (built by android/hud.sh beside V1Z's HUD).
+const DISPLAY: &str = include_str!("../../../target/v1z/web/hud/dist/display.html");
 /// How often the live half is written out for whoever asks.
 const EVERY: Duration = Duration::from_millis(50);
 
@@ -90,6 +92,9 @@ impl Remote {
                 "/manager/",
                 get(|| async { axum::response::Redirect::permanent("/dig") }),
             )
+            // the droid's cut page, with transitions
+            .route("/display", get(|| async { html(DISPLAY) }))
+            .route("/display/", get(|| async { html(DISPLAY) }))
             .route("/tracker/scene/{*name}", get(scene))
             .route(
                 "/tracker/trackweb.js",
@@ -109,6 +114,20 @@ impl Remote {
                     typed(
                         "application/json",
                         serde_json::json!({ "text": crate::words::now() }).to_string(),
+                    )
+                }),
+            )
+            .route(
+                "/api/cut-transition",
+                get(|| async {
+                    let (kind, length) = crate::transition::for_cut();
+                    typed(
+                        "application/json",
+                        serde_json::json!({
+                            "transition": kind.as_str(),
+                            "length": length.as_str(),
+                        })
+                        .to_string(),
                     )
                 }),
             )

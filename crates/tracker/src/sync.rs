@@ -259,6 +259,7 @@ mod tests {
                 beat: 1,
                 action: CueAction::Blackout,
                 cut: None,
+                transition: None,
             }],
             delay_ms: 0,
         };

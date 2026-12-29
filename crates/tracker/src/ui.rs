@@ -5,7 +5,7 @@
 use crate::logic::{self, Grid};
 use crate::{
     look_name, preset_name, Control, Cue, CueAction, Deck, Intent, Model, Scope, Setting, Tracker,
-    SCENE_THUMBS,
+    Transition, SCENE_THUMBS,
 };
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Id, Mesh, Order, Painter, Pos2, Rect, Sense, Shape,
@@ -1120,9 +1120,13 @@ pub(crate) enum Tab {
     Qr,
 }
 
-/// A control of the CUTS page: the cut on air, and the word the type cuts set.
+/// A control of the CUTS page: the cut on air, the word the type cuts set,
+/// and the transition the cut changes use.
 fn cuts_control(c: &Control) -> bool {
-    c.key == "cut" || c.key.starts_with("cut.text")
+    c.key == "cut"
+        || c.key.starts_with("cut.text")
+        || c.key.starts_with("cut.transition")
+        || c.key.starts_with("cut.length")
 }
 
 /// Whether a control is shown on a page of the drawer.
@@ -1880,6 +1884,7 @@ fn thumb_texture(t: &mut Tracker, ui: &Ui, model: &Model, name: &str) -> Option<
 enum Act {
     Set(CueAction),
     Scope(Scope),
+    Transition,
     Delete,
 }
 
@@ -1938,6 +1943,10 @@ fn sheet_ui(
                 ("BLACK", Act::Set(CueAction::Blackout)),
             ]);
         }
+        // a cue with a cut half carries its own transition, else the drawer's
+        if matches!(scope, Scope::Cuts | Scope::Both) {
+            line.push((transition_label(cue.transition), Act::Transition));
+        }
         line.push(("DEL", Act::Delete));
         line
     };
@@ -1952,6 +1961,7 @@ fn sheet_ui(
         let look = match act {
             Act::Set(a) if *a == cue.action => Look::On,
             Act::Scope(s) if *s == scope => Look::On,
+            Act::Transition if cue.transition.is_some() => Look::On,
             Act::Delete => Look::Danger,
             _ => Look::Plain,
         };
@@ -2101,6 +2111,20 @@ fn sheet_ui(
             }
             t.commit();
         }
+        Some(Act::Transition) => {
+            if let Some(c) = t.cue_mut(cue.id) {
+                c.transition = match c.transition {
+                    None => Some(Transition::Cut),
+                    Some(Transition::Cut) => Some(Transition::Fade),
+                    Some(Transition::Fade) => Some(Transition::Dip),
+                    Some(Transition::Dip) => Some(Transition::Wipe),
+                    Some(Transition::Wipe) => Some(Transition::Iris),
+                    Some(Transition::Iris) => Some(Transition::Flash),
+                    Some(Transition::Flash) => None,
+                };
+            }
+            t.commit();
+        }
         Some(Act::Delete) => t.remove_cue(cue.id),
         None => {}
     }
@@ -2161,6 +2185,20 @@ fn cue_color(cue: &Cue) -> Color32 {
     match cue.scope() {
         Scope::Both => Color32::from_rgb(0x9b, 0x6d, 0xff),
         _ => action_color(&cue.action),
+    }
+}
+
+/// The cue sheet's TRANSITION button: the cue's own transition, or AUTO for
+/// the drawer's setting.
+fn transition_label(t: Option<Transition>) -> &'static str {
+    match t {
+        None => "AUTO",
+        Some(Transition::Cut) => "CUT",
+        Some(Transition::Fade) => "FADE",
+        Some(Transition::Dip) => "DIP",
+        Some(Transition::Wipe) => "WIPE",
+        Some(Transition::Iris) => "IRIS",
+        Some(Transition::Flash) => "FLASH",
     }
 }
 

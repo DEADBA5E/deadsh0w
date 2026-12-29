@@ -221,6 +221,52 @@ pub enum CueAction {
     Follow,
 }
 
+/// How the outgoing cut gives way to the incoming one. A cue may carry one
+/// of its own; when it does not, the drawer's setting is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Transition {
+    /// Hard, on the beat.
+    Cut,
+    /// Crossfade.
+    Fade,
+    /// Out to nothing, then in.
+    Dip,
+    /// A soft edge, left to right.
+    Wipe,
+    /// A circle opening from the centre.
+    Iris,
+    /// Incoming under a one-beat white-to-clear burst, for drops.
+    Flash,
+}
+
+impl Transition {
+    /// The choices, as the drawer and the page name them.
+    pub const OPTIONS: [&'static str; 6] = ["cut", "fade", "dip", "wipe", "iris", "flash"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cut => "cut",
+            Self::Fade => "fade",
+            Self::Dip => "dip",
+            Self::Wipe => "wipe",
+            Self::Iris => "iris",
+            Self::Flash => "flash",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "cut" => Some(Self::Cut),
+            "fade" => Some(Self::Fade),
+            "dip" => Some(Self::Dip),
+            "wipe" => Some(Self::Wipe),
+            "iris" => Some(Self::Iris),
+            "flash" => Some(Self::Flash),
+            _ => None,
+        }
+    }
+}
+
 /// The six looks of V1Z's rig, in the rig's scene order (LOOK 1 = scene 0).
 pub const LOOKS: [&str; 6] = ["GLOW", "BEAMS", "BALL", "TRADE", "UV", "FULL"];
 
@@ -278,6 +324,13 @@ pub fn preset_name(path: &str) -> &str {
     name.strip_suffix(".milk").unwrap_or(name)
 }
 
+/// A cue that fired, with the transition its cut half carries (if any).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fired {
+    pub action: CueAction,
+    pub transition: Option<Transition>,
+}
+
 /// A renderer cue. `beat` is the 1-based grid beat; its time derives from the grid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cue {
@@ -288,6 +341,9 @@ pub struct Cue {
     /// a cue on both lines. Always `None` when `action` is itself a cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<String>,
+    /// The transition this cue's cut change uses; `None` = the drawer's setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
 }
 
 /// The line a cue acts on.
@@ -314,16 +370,31 @@ impl Cue {
 
     /// Everything the cue does, V1Z first.
     pub fn actions(&self) -> Vec<CueAction> {
-        let mut all = vec![self.action.clone()];
+        self.fired().into_iter().map(|f| f.action).collect()
+    }
+
+    /// Everything the cue does, each with the transition its cut half carries.
+    /// Only a cut action (or a V1Z cue's cut half) carries the cue's transition.
+    pub fn fired(&self) -> Vec<Fired> {
+        let mut all = vec![Fired {
+            action: self.action.clone(),
+            transition: self.action.is_cut().then_some(self.transition).flatten(),
+        }];
         // the cut half joins a V1Z cue, never a cut or a lights cue
         if !self.action.is_cut() && !self.action.is_lights() {
             if let Some(cut) = &self.cut {
-                all.push(CueAction::Cut(cut.clone()));
+                all.push(Fired {
+                    action: CueAction::Cut(cut.clone()),
+                    transition: self.transition,
+                });
             }
         }
         // BLACKOUT ALL (blackout + cut off) also takes the lights dark.
         if self.action == CueAction::Blackout && self.cut.as_deref() == Some("") {
-            all.push(CueAction::LightsOff);
+            all.push(Fired {
+                action: CueAction::LightsOff,
+                transition: None,
+            });
         }
         all
     }
@@ -526,6 +597,14 @@ impl Tracker {
     /// call, while playing. Each fires once per crossing; a seek backwards
     /// re-arms; a jump forward of more than two beats fires nothing.
     pub fn due(&mut self, model: &Model) -> Vec<CueAction> {
+        self.due_fired(model)
+            .into_iter()
+            .map(|f| f.action)
+            .collect()
+    }
+
+    /// As [`Tracker::due`], each with the transition its cut half carries.
+    pub fn due_fired(&mut self, model: &Model) -> Vec<Fired> {
         self.sync(model);
         // `due` has no wall clock: a later `due_at` starts its stall clock anew.
         self.last_now = None;
@@ -539,6 +618,14 @@ impl Tracker {
     /// (a stalled render loop): then the deck played through it and the cues
     /// crossed inside fire late, once.
     pub fn due_at(&mut self, model: &Model, now: f64) -> Vec<CueAction> {
+        self.due_at_fired(model, now)
+            .into_iter()
+            .map(|f| f.action)
+            .collect()
+    }
+
+    /// As [`Tracker::due_at`], each with the transition its cut half carries.
+    pub fn due_at_fired(&mut self, model: &Model, now: f64) -> Vec<Fired> {
         self.sync(model);
         self.head
             .feed(model.position_ms, model.playing, model.tempo, now);
@@ -570,7 +657,7 @@ impl Tracker {
         }
     }
 
-    fn crossed(&mut self, model: &Model, cur: f64, stalled: bool) -> Vec<CueAction> {
+    fn crossed(&mut self, model: &Model, cur: f64, stalled: bool) -> Vec<Fired> {
         let prev = self.last_pos.replace(cur);
         match (prev, self.grid.as_ref()) {
             (Some(prev), Some(grid)) if model.playing => {
@@ -611,6 +698,7 @@ impl Tracker {
             beat: beat.max(1),
             action,
             cut: None,
+            transition: None,
         });
         self.commit();
         Some(id)
@@ -716,13 +804,13 @@ pub fn due_cues(
     cur_ms: f64,
     stalled: bool,
     lights: bool,
-) -> Vec<CueAction> {
+) -> Vec<Fired> {
     let jump = grid.beat_ms * logic::JUMP_BEATS;
     cues.iter()
         // lights cues stay stored but do not fire while the lane is off
         .filter(|c| lights || !c.action.is_lights())
         .filter(|c| logic::crossed(prev_ms, cur_ms, grid.time_of(c.beat), jump, stalled))
-        .flat_map(Cue::actions)
+        .flat_map(Cue::fired)
         .collect()
 }
 
@@ -915,18 +1003,21 @@ mod tests {
                 beat: 5,
                 action: CueAction::PresetNext,
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 2,
                 beat: 5,
                 action: CueAction::Cut("strobe".into()),
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 3,
                 beat: 6,
                 action: CueAction::Blackout,
                 cut: None,
+                transition: None,
             },
         ];
         assert_eq!(due_cues(&cues, &g, 2000.0, 2600.0, false, true).len(), 3);
@@ -934,6 +1025,82 @@ mod tests {
         // a seek (a jump over them) fires nothing; a stall fires them late
         assert!(due_cues(&cues, &g, 0.0, 6000.0, false, true).is_empty());
         assert_eq!(due_cues(&cues, &g, 0.0, 6000.0, true, true).len(), 3);
+    }
+
+    #[test]
+    fn a_cues_transition_is_optional_and_skipped_when_absent() {
+        // an old file, without a transition field, still reads as None
+        let old: Cue = serde_json::from_str(r#"{"id":1,"beat":5,"action":{"Cut":"x"}}"#).unwrap();
+        assert_eq!(old.transition, None);
+        assert_eq!(old.action, CueAction::Cut("x".into()));
+        // a cue with a transition keeps it
+        let cued = Cue {
+            id: 2,
+            beat: 6,
+            action: CueAction::Cut("x".into()),
+            cut: None,
+            transition: Some(Transition::Wipe),
+        };
+        let text = serde_json::to_string(&cued).unwrap();
+        assert!(text.contains("\"Wipe\""), "{text}");
+        let back: Cue = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, cued);
+        // absent serializes as nothing, not null
+        assert!(!serde_json::to_string(&old).unwrap().contains("transition"));
+    }
+
+    #[test]
+    fn a_cut_cue_carries_its_transition_through_fired() {
+        let cue = Cue {
+            id: 1,
+            beat: 5,
+            action: CueAction::Cut("blade".into()),
+            cut: None,
+            transition: Some(Transition::Iris),
+        };
+        assert_eq!(
+            cue.fired(),
+            vec![Fired {
+                action: CueAction::Cut("blade".into()),
+                transition: Some(Transition::Iris),
+            }]
+        );
+        // a V1Z cue's cut half carries the transition; the V1Z half does not
+        let both = Cue {
+            id: 2,
+            beat: 6,
+            action: CueAction::PresetNext,
+            cut: Some("blade".into()),
+            transition: Some(Transition::Flash),
+        };
+        assert_eq!(
+            both.fired(),
+            vec![
+                Fired {
+                    action: CueAction::PresetNext,
+                    transition: None,
+                },
+                Fired {
+                    action: CueAction::Cut("blade".into()),
+                    transition: Some(Transition::Flash),
+                },
+            ]
+        );
+        // a cue with no transition fires None, so the drawer's setting is used
+        let plain = Cue {
+            id: 3,
+            beat: 7,
+            action: CueAction::Cut(String::new()),
+            cut: None,
+            transition: None,
+        };
+        assert_eq!(
+            plain.fired(),
+            vec![Fired {
+                action: CueAction::Cut(String::new()),
+                transition: None,
+            }]
+        );
     }
 
     #[test]
@@ -1028,6 +1195,7 @@ mod tests {
                 beat: 12,
                 action: action.clone(),
                 cut: None,
+                transition: None,
             };
             let text = serde_json::to_string(&cue).unwrap();
             let back: Cue = serde_json::from_str(&text).unwrap();
@@ -1067,12 +1235,14 @@ mod tests {
                     beat: 3,
                     action: CueAction::Blackout,
                     cut: None,
+                    transition: None,
                 },
                 Cue {
                     id: 1,
                     beat: 5,
                     action: CueAction::PresetNext,
                     cut: None,
+                    transition: None,
                 },
             ],
             delay_ms: 12,
@@ -1089,12 +1259,14 @@ mod tests {
             beat: 9,
             action: CueAction::Blackout,
             cut: None,
+            transition: None,
         };
         let early = Cue {
             id: 1,
             beat: 5,
             action: CueAction::PresetNext,
             cut: None,
+            transition: None,
         };
         // import sorts by beat: the order in the sheet does not matter
         assert_eq!(
@@ -1246,6 +1418,7 @@ mod tests {
                 beat: 3,
                 action: CueAction::Cut("x".into()),
                 cut: None,
+                transition: None,
             }],
             delay_ms: 42,
         };

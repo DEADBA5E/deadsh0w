@@ -230,6 +230,29 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
             Setting::Press,
         ));
     }
+    // the cut transition: how the outgoing cut gives way to the incoming one
+    list.push(Control {
+        options: tracker::Transition::OPTIONS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+        ..control(
+            "cut.transition",
+            "TRANSITION",
+            Setting::Pick(crate::transition::kind().as_str().into()),
+        )
+    });
+    list.push(Control {
+        options: droid::transition::Length::OPTIONS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+        ..control(
+            "cut.length",
+            "LENGTH",
+            Setting::Pick(crate::transition::length().as_str().into()),
+        )
+    });
     // the microphone's own page, opened from its deck
     list.extend([
         control(
@@ -374,6 +397,8 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
         ("cut.text", Setting::Pick(phrase)) => crate::words::pick(&phrase),
         ("cut.text.new", Setting::Text(typed)) => crate::words::add(&typed),
         ("cut.text.forget", _) => crate::words::forget(),
+        ("cut.transition", Setting::Pick(kind)) => crate::transition::pick_kind(&kind),
+        ("cut.length", Setting::Pick(length)) => crate::transition::pick_length(&length),
         ("art.palette", Setting::Pick(name)) => hub.update(|s| s.art_palette = name),
         ("audio.source", Setting::Pick(name)) => {
             if let Some(source) = mix::Source::parse(&name) {

@@ -5,7 +5,7 @@
 //! takes over without a backlog.
 
 use std::path::PathBuf;
-use tracker::{CueAction, Model, Tracker};
+use tracker::{Fired, Model, Tracker};
 
 /// Follows the deck on air when the lane shows another.
 pub struct Air {
@@ -34,24 +34,25 @@ impl Air {
         &mut self.tracker
     }
 
-    /// The actions to fire this frame. `lane` is the lane's tracker, always
-    /// advanced; `lane_model` is what the lane shows; `air_model` is the deck
-    /// on air (its track differs from the lane's when the lane shows another).
+    /// The cues to fire this frame, each with the transition its cut half
+    /// carries. `lane` is the lane's tracker, always advanced; `lane_model` is
+    /// what the lane shows; `air_model` is the deck on air (its track differs
+    /// from the lane's when the lane shows another).
     pub fn fire(
         &mut self,
         lane: &mut Tracker,
         lane_model: &Model,
         air_model: Option<&Model>,
         now: f64,
-    ) -> Vec<CueAction> {
-        let lane_due = lane.due_at(lane_model, now);
+    ) -> Vec<Fired> {
+        let lane_due = lane.due_at_fired(lane_model, now);
         match air_model {
             Some(air) if air.track != lane_model.track => {
                 if self.in_lane {
                     self.tracker.reload();
                     self.in_lane = false;
                 }
-                let due = self.tracker.due_at(air, now);
+                let due = self.tracker.due_at_fired(air, now);
                 // the microphone's tape leads only while no deck plays
                 if lane_model.live && !air.playing {
                     lane_due
@@ -61,7 +62,7 @@ impl Air {
             }
             Some(air) => {
                 // kept in step, so it takes over without a backlog
-                let _ = self.tracker.due_at(air, now);
+                let _ = self.tracker.due_at_fired(air, now);
                 self.in_lane = true;
                 lane_due
             }
@@ -73,6 +74,7 @@ impl Air {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tracker::CueAction;
     use tracker::Tracker;
 
     fn model(track: &str, position_ms: u32, playing: bool, live: bool) -> Model {
@@ -112,7 +114,7 @@ mod tests {
         air_model: &mut Model,
         pos: u32,
         now: f64,
-        out: &mut Vec<CueAction>,
+        out: &mut Vec<Fired>,
     ) {
         lane_model.position_ms = pos;
         air_model.position_ms = pos;
@@ -149,7 +151,10 @@ mod tests {
         }
         assert_eq!(
             fired,
-            vec![CueAction::PresetNext],
+            vec![Fired {
+                action: CueAction::PresetNext,
+                transition: None
+            }],
             "only the deck on air fires"
         );
         assert!(!air.in_lane(), "the air tracker took over");
@@ -185,7 +190,10 @@ mod tests {
         }
         assert_eq!(
             fired,
-            vec![CueAction::PresetNext],
+            vec![Fired {
+                action: CueAction::PresetNext,
+                transition: None
+            }],
             "the playing deck fires, not the tape"
         );
     }
@@ -220,7 +228,10 @@ mod tests {
         }
         assert_eq!(
             fired,
-            vec![CueAction::Blackout],
+            vec![Fired {
+                action: CueAction::Blackout,
+                transition: None
+            }],
             "the tape leads while no deck plays"
         );
     }
@@ -255,7 +266,14 @@ mod tests {
                 &mut fired,
             );
         }
-        assert_eq!(fired, vec![CueAction::PresetNext]);
+        assert_eq!(
+            fired,
+            vec![Fired {
+                action: CueAction::PresetNext,
+                transition: None
+            }],
+            "phase A: the lane's beat-5 cue fires"
+        );
         assert!(air.in_lane());
 
         // phase B: the lane shows another deck; the air tracker fires beat 9
@@ -273,7 +291,20 @@ mod tests {
                 &mut fired,
             );
         }
-        assert_eq!(fired, vec![CueAction::PresetNext, CueAction::Blackout]);
+        assert_eq!(
+            fired,
+            vec![
+                Fired {
+                    action: CueAction::PresetNext,
+                    transition: None
+                },
+                Fired {
+                    action: CueAction::Blackout,
+                    transition: None
+                },
+            ],
+            "phase B: the air tracker fires beat 9"
+        );
         assert!(!air.in_lane());
 
         // phase C: the lane returns to the air deck; nothing fires again
@@ -293,7 +324,16 @@ mod tests {
         }
         assert_eq!(
             fired,
-            vec![CueAction::PresetNext, CueAction::Blackout],
+            vec![
+                Fired {
+                    action: CueAction::PresetNext,
+                    transition: None
+                },
+                Fired {
+                    action: CueAction::Blackout,
+                    transition: None
+                },
+            ],
             "no double fire and no backlog across the handover"
         );
         assert!(air.in_lane());

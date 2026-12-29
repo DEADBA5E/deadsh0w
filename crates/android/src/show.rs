@@ -755,6 +755,8 @@ impl Show {
     fn pilot_act(&mut self, action: droid::pilot::Action) {
         let droid::pilot::Action { scene, cut, why } = action;
         if let Some(cut) = cut {
+            // the autopilot's cut changes use the drawer's transition
+            crate::transition::note(None);
             if cut.is_empty() {
                 self.hub().update(|s| s.cut.clear());
             } else {

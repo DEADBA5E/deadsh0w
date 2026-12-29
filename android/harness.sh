@@ -85,6 +85,9 @@ if [ "$what" = all ] || [ "$what" = cuts ]; then
     rm -f "$said"
     # shellcheck disable=SC2086
     CHROME="$CHROME" PORT="$port" OUT="$out/cuts" THUMBS="$repo/android/cuts/thumbs" node "$repo/android/cuts/harness/check.js" $names || status=1
+    # the transitions: each kind between two real cuts, checked mid-way and at
+    # the end, with a five-frame filmstrip of each
+    CHROME="$CHROME" PORT="$port" OUT="$out/transition" node "$repo/android/cuts/harness/transition-driver.js" || status=1
     kill "$srv" 2>/dev/null
   fi
 fi
@@ -94,6 +97,7 @@ fi
   echo '<h1>scene and cut harness</h1><ul>'
   [ -f "$out/scenes/index.html" ] && echo '<li><a style="color:#8cf" href="scenes/index.html">scenes</a></li>'
   [ -f "$out/cuts/index.html" ] && echo '<li><a style="color:#8cf" href="cuts/index.html">cuts</a></li>'
+  [ -f "$out/transition/index.html" ] && echo '<li><a style="color:#8cf" href="transition/index.html">transitions</a></li>'
   echo '</ul>'
 } > "$out/index.html"
 echo "$out/index.html"

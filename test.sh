@@ -79,13 +79,14 @@ for c in crates/tracker crates/whep crates/droid; do
 done
 cargo test --offline --manifest-path crates/scenes/Cargo.toml
 cargo check --offline --manifest-path crates/scenes/Cargo.toml --features harness
-# remote.rs embeds the trackweb build with include_str!/include_bytes!; empty
-# placeholders stand in for it, since a type-check never reads their bytes.
-mkdir -p target/trackweb/dist
+# remote.rs embeds the trackweb build and the cut page with include_str!/include_bytes!;
+# empty placeholders stand in for them, since a type-check never reads their bytes.
+mkdir -p target/trackweb/dist target/v1z/web/hud/dist
 : > target/trackweb/dist/index.html
 : > target/trackweb/dist/manager.html
 : > target/trackweb/dist/trackweb.js
 : > target/trackweb/dist/trackweb_bg.wasm
+: > target/v1z/web/hud/dist/display.html
 RUSTFLAGS="-D warnings" cargo check --offline --manifest-path crates/android/check/Cargo.toml --all-targets --all-features
 '
 

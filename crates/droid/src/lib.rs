@@ -21,4 +21,5 @@ pub mod scenes;
 pub mod spectrum;
 pub mod stream;
 pub mod sync;
+pub mod transition;
 pub mod words;

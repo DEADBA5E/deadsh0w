@@ -53,11 +53,11 @@ cp -R "$ui/cuts/thumbs" "$hud/dist/cuts/thumbs"
 # the face the type cuts are set in
 mkdir -p "$hud/dist/cuts/font" && cp "$repo"/android/cuts/font/* "$hud/dist/cuts/font/"
 
-esbuild "$hud/src/main.ts" --bundle --format=esm --splitting --target=es2022 --minify \
+esbuild "$hud/src/main.ts" "$repo/android/hud/display.ts" --bundle --format=esm --splitting --target=es2022 --minify \
 	--alias:@v1z/ui="$ui/src" \
 	--alias:@msgpack/msgpack="$pkg/package/dist.esm/index.mjs" \
 	--loader:.woff2=file --loader:.svg=file --loader:.png=file --loader:.ttf=file \
-	--asset-names=[name]-[hash] --chunk-names=[name]-[hash] --entry-names=main \
+	--asset-names=[name]-[hash] --chunk-names=[name]-[hash] --entry-names=[name] \
 	--outdir="$hud/dist/assets" --log-level=warning
 [ -d "$hud/public" ] && cp -R "$hud/public/." "$hud/dist/"
 cat >"$hud/dist/index.html" <<'HTML'
@@ -82,6 +82,38 @@ cat >"$hud/dist/index.html" <<'HTML'
       })();
     </script>
     <script type="module" src="/assets/main.js"></script>
+  </body>
+</html>
+HTML
+# The droid's own display page: only the cuts (no HUD), with transitions. It
+# imports V1Z's cut runtime and the transition layer beside it, so a cut change
+# crossfades/wipes/iris's while both cuts keep drawing.
+cat >"$hud/dist/display.html" <<'HTML'
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0d14" />
+    <title>DEADSH0W</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      #root { position: relative; width: 100vw; height: 100vh; }
+      #root canvas { position: absolute; inset: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      // what a type cut is handed: the face, and the tracker's CUT TEXT
+      (() => {
+        new FontFace("Stencil Gothic", "url(/cuts/font/StencilGothic.ttf)").load().then((f) => document.fonts.add(f)).catch(() => {});
+        const pull = () => fetch("/api/cut-text").then((r) => r.json()).then((j) => { globalThis.CUT_TEXT = j.text; }).catch(() => {});
+        pull();
+        setInterval(pull, 1000);
+      })();
+    </script>
+    <script type="module" src="/assets/display.js"></script>
   </body>
 </html>
 HTML

@@ -34,6 +34,7 @@ mod show;
 mod source;
 mod stream;
 mod sync;
+mod transition;
 mod webcuts;
 mod words;
 
@@ -272,6 +273,7 @@ impl Stage {
             mic::restore(dir.join("mic"));
             words::restore(dir.join("cut-text"));
             qr::restore(dir.join("qr"));
+            transition::restore(dir.join("cut-transition"));
             lights::restore(dir.join("lights"));
             lights::start_artnet(show.hub_arc(), dir.join("artnet"));
             source::restore(dir.join("source"));
@@ -356,8 +358,9 @@ impl Stage {
     /// Fire a cue or a direct action. `from_cue` is true when it came from a
     /// cue laid on the grid (a yes for the pilot), false for a hand pick now
     /// (a strong yes).
-    fn fire(&mut self, action: CueAction, from_cue: bool) {
+    fn fire(&mut self, fired: tracker::Fired, from_cue: bool) {
         use hud::Action;
+        let tracker::Fired { action, transition } = fired;
         self.show.hub().log("cue", hud::Level::Info, action.label());
         // ! Blackout is V1Z's: it leaves the cut on air, and only a V1Z cue lifts it.
         if self.show.blackout()
@@ -372,6 +375,7 @@ impl Stage {
             CueAction::PresetRandom => self.show.act(Action::PresetRandom),
             CueAction::Preset(name) => self.show.load_scene_named(name, from_cue),
             CueAction::Cut(name) => {
+                crate::transition::note(transition);
                 self.show.load_cut_named(name, from_cue);
                 lights::advance(hud::CUE_BLEND);
             }
@@ -577,8 +581,8 @@ impl Host {
         let aired = stage
             .air
             .fire(&mut stage.tracker, &model, stage.model.on_air(), now);
-        for action in aired {
-            stage.fire(action, true);
+        for fired in aired {
+            stage.fire(fired, true);
         }
 
         let instance = &self.instance;
@@ -705,7 +709,13 @@ impl Host {
         for intent in intents {
             match intent {
                 Intent::Focus(player) => stage.model.focus(player),
-                Intent::Fire(action) => stage.fire(action, false),
+                Intent::Fire(action) => stage.fire(
+                    tracker::Fired {
+                        action,
+                        transition: None,
+                    },
+                    false,
+                ),
                 Intent::FireLook(name) => {
                     let state = stage.show.hub().state();
                     let cuts = stage.model.cuts();
@@ -717,13 +727,35 @@ impl Host {
                 Intent::Set(key, value) => match (key.as_str(), value) {
                     ("sync.claim", tracker::Setting::Text(code)) => stage.sync.claim(code),
                     ("sync.signout", _) => stage.sync.sign_out(),
-                    ("v1z.next", _) => stage.fire(CueAction::PresetNext, false),
-                    ("v1z.random", _) => stage.fire(CueAction::PresetRandom, false),
+                    ("v1z.next", _) => stage.fire(
+                        tracker::Fired {
+                            action: CueAction::PresetNext,
+                            transition: None,
+                        },
+                        false,
+                    ),
+                    ("v1z.random", _) => stage.fire(
+                        tracker::Fired {
+                            action: CueAction::PresetRandom,
+                            transition: None,
+                        },
+                        false,
+                    ),
                     ("v1z.prev", _) => stage.show.act(hud::Action::PresetPrev),
-                    ("v1z.blackout", _) => stage.fire(CueAction::Blackout, false),
-                    ("cut", tracker::Setting::Pick(name)) => {
-                        stage.fire(CueAction::Cut(name), false)
-                    }
+                    ("v1z.blackout", _) => stage.fire(
+                        tracker::Fired {
+                            action: CueAction::Blackout,
+                            transition: None,
+                        },
+                        false,
+                    ),
+                    ("cut", tracker::Setting::Pick(name)) => stage.fire(
+                        tracker::Fired {
+                            action: CueAction::Cut(name),
+                            transition: None,
+                        },
+                        false,
+                    ),
                     (key, value) => controls::apply(&mut stage.show, key, value),
                 },
             }

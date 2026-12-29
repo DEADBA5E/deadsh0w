@@ -109,6 +109,7 @@ mod tests {
             beat: 17,
             action: CueAction::PresetNext,
             cut: None,
+            transition: None,
         }];
         save_all(&dir, "track/d", &cues, -15).unwrap();
         assert_eq!(load_all(&dir, "track/d"), (cues, -15));
@@ -125,36 +126,42 @@ mod tests {
                 beat: 65,
                 action: CueAction::Cut("strobe".into()),
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 1,
                 beat: 17,
                 action: CueAction::PresetNext,
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 3,
                 beat: 129,
                 action: CueAction::Preset("geiss/tunnel.milk".into()),
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 4,
                 beat: 130,
                 action: CueAction::Blackout,
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 5,
                 beat: 131,
                 action: CueAction::PresetRandom,
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 6,
                 beat: 132,
                 action: CueAction::Cut(String::new()),
                 cut: None,
+                transition: None,
             },
         ];
         save(&dir, "track/one", &cues).unwrap();
@@ -192,24 +199,28 @@ mod tests {
                 beat: 5,
                 action: CueAction::Look(3),
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 2,
                 beat: 6,
                 action: CueAction::StrobeOn,
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 3,
                 beat: 7,
                 action: CueAction::LightsOff,
                 cut: None,
+                transition: None,
             },
             Cue {
                 id: 4,
                 beat: 8,
                 action: CueAction::Follow,
                 cut: None,
+                transition: None,
             },
             // an old V1Z cue still sits beside them
             Cue {
@@ -217,6 +228,7 @@ mod tests {
                 beat: 9,
                 action: CueAction::PresetNext,
                 cut: None,
+                transition: None,
             },
         ];
         save(&dir, "track/one", &cues).unwrap();
@@ -240,6 +252,7 @@ mod tests {
             beat: 12,
             action: CueAction::NextLook,
             cut: None,
+            transition: None,
         });
         save(&dir, "track/old", &merged).unwrap();
         let again = load(&dir, "track/old");

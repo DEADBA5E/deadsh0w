@@ -642,6 +642,7 @@ mod sync_check {
                 beat: 5,
                 action: tracker::CueAction::PresetNext,
                 cut: None,
+                transition: None,
             }],
             delay_ms: 0,
         }
