@@ -278,6 +278,11 @@ fn header_ui(
             Sense::click(),
         );
         if resp.clicked() {
+            // the deck in the lane is the handle of its own controls, when it has some
+            if deck.player == model.focus && model.controls.iter().any(input_control) {
+                t.drawer = true;
+                t.tab = Tab::Input;
+            }
             out.push(Intent::Focus(deck.player));
         }
         deck_row(&p, row, deck, deck.player == model.focus);
@@ -1030,6 +1035,13 @@ pub(crate) enum Tab {
     Scenes,
     /// The cuts, by picture.
     Cuts,
+    /// The input in the lane (the microphone), when it has controls.
+    Input,
+}
+
+/// A control of the input in the lane: the host names those `mic.` or `live.`.
+fn input_control(c: &Control) -> bool {
+    c.key.starts_with("mic.") || c.key.starts_with("live.")
 }
 
 /// The folder a scene is in: "" at the top.
@@ -1067,20 +1079,27 @@ fn drawer_ui(
     p.rect_filled(edge, 0.0, TEAL);
     let inner = rect.shrink(8.0);
     let close = Rect::from_min_size(pos2(inner.right() - 76.0, inner.top()), vec2(76.0, 34.0));
-    for (i, (tab, label)) in [
+    let has_input = model.controls.iter().any(input_control);
+    if t.tab == Tab::Input && !has_input {
+        t.tab = Tab::Mix;
+    }
+    let tabs = [
         (Tab::Mix, "MIX"),
         (Tab::Scenes, "SCENES"),
         (Tab::Cuts, "CUTS"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        (Tab::Input, "INPUT"),
+    ];
+    let tab_w = ((inner.width() - 76.0 - GAP * 4.0) / 4.0).min(78.0);
+    for (i, (tab, label)) in tabs.into_iter().enumerate() {
+        if tab == Tab::Input && !has_input {
+            continue;
+        }
         let at = Rect::from_min_size(
-            pos2(inner.left() + i as f32 * (78.0 + GAP), inner.top()),
-            vec2(78.0, 34.0),
+            pos2(inner.left() + i as f32 * (tab_w + GAP), inner.top()),
+            vec2(tab_w, 34.0),
         );
         let look = if t.tab == tab { Look::On } else { Look::Plain };
-        if button(ui, at, ("tracker-tab", label), label, look, 12.0) {
+        if button(ui, at, ("tracker-tab", label), label, look, 11.0) {
             t.tab = tab;
         }
     }
@@ -1132,13 +1151,19 @@ fn drawer_ui(
                 let switches: Vec<&Control> = model
                     .controls
                     .iter()
-                    .filter(|_| tab == Tab::Mix)
+                    .filter(|c| {
+                        (tab == Tab::Mix && !input_control(c))
+                            || (tab == Tab::Input && input_control(c))
+                    })
                     .filter(|c| matches!(c.value, Setting::Press))
                     .chain(
                         model
                             .controls
                             .iter()
-                            .filter(|_| tab == Tab::Mix)
+                            .filter(|c| {
+                                (tab == Tab::Mix && !input_control(c))
+                                    || (tab == Tab::Input && input_control(c))
+                            })
                             .filter(|c| matches!(c.value, Setting::On(_))),
                     )
                     .collect();
@@ -1168,7 +1193,10 @@ fn drawer_ui(
                 }
                 for c in &model.controls {
                     // the cuts have a page of their own, the scenes another
-                    if tab == Tab::Scenes || (tab == Tab::Cuts) != (c.key == "cut") {
+                    if tab == Tab::Scenes
+                        || (tab == Tab::Cuts) != (c.key == "cut")
+                        || (tab == Tab::Input) != input_control(c)
+                    {
                         continue;
                     }
                     match &c.value {

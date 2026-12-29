@@ -38,6 +38,8 @@ struct Tape {
     /// Samples heard since the tape began, and when the first one was.
     heard: u64,
     began: Option<Instant>,
+    /// Where the tape stood when listening stopped.
+    stopped: Option<f64>,
     /// The column being filled: its peaks, its samples so far.
     peak: [f32; 3],
     filled: usize,
@@ -54,6 +56,25 @@ struct Tape {
 
 static WANTED: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Condvar::new());
 static TAPE: Mutex<Option<Tape>> = Mutex::new(None);
+/// The gain's setting, 0 to 1, in thousandths: a half is as heard.
+static GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(500);
+
+pub fn gain() -> f32 {
+    GAIN.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0
+}
+
+pub fn set_gain(v: f32) {
+    GAIN.store(
+        (v.clamp(0.0, 1.0) * 1000.0) as u32,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    keep();
+}
+
+/// What the setting multiplies by: a sixteenth at the bottom, sixteen at the top.
+fn boost() -> f32 {
+    16f32.powf(gain() * 2.0 - 1.0)
+}
 
 fn tape<T>(f: impl FnOnce(&mut Tape) -> T) -> T {
     f(TAPE.lock().unwrap().get_or_insert_with(|| Tape {
@@ -62,6 +83,7 @@ fn tape<T>(f: impl FnOnce(&mut Tape) -> T) -> T {
         columns: Vec::new(),
         heard: 0,
         began: None,
+        stopped: None,
         peak: [0.0; 3],
         filled: 0,
         low: 0.0,
@@ -73,19 +95,56 @@ fn tape<T>(f: impl FnOnce(&mut Tape) -> T) -> T {
     }))
 }
 
+/// Where the microphone's setting is kept between runs: on or off, tempo, gain.
+static KEPT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Take up the setting of the last run, and keep it in `file` from now on.
+pub fn restore(file: std::path::PathBuf) {
+    let kept = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = KEPT.set(file);
+    let mut words = kept.split_whitespace();
+    let on = words.next() == Some("on");
+    if let Some(bpm) = words.next().and_then(|w| w.parse::<f32>().ok()) {
+        tape(|t| t.bpm = bpm.clamp(BPM.0, BPM.1));
+    }
+    if let Some(gain) = words.next().and_then(|w| w.parse::<f32>().ok()) {
+        GAIN.store(
+            (gain.clamp(0.0, 1.0) * 1000.0) as u32,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    if on {
+        want(true);
+    }
+}
+
+fn keep() {
+    let Some(file) = KEPT.get() else { return };
+    let (on, bpm) = tape(|t| (t.status != Status::Off, t.bpm));
+    let _ = std::fs::write(
+        file,
+        format!("{} {bpm} {}\n", if on { "on" } else { "off" }, gain()),
+    );
+}
+
 /// Turn the microphone on or off.
 pub fn want(on: bool) {
     tape(|t| {
-        t.status = if on { Status::Asked } else { Status::Off };
         if on {
+            // a new tape
             t.columns.clear();
             t.heard = 0;
             t.began = None;
+            t.stopped = None;
             t.grid += 1;
+        } else if t.status != Status::Off {
+            t.stopped = Some(t.position());
         }
+        t.status = if on { Status::Asked } else { Status::Off };
     });
     *WANTED.0.lock().unwrap() = (on, true);
     WANTED.1.notify_one();
+    keep();
 }
 
 pub fn status() -> Status {
@@ -100,13 +159,10 @@ pub fn window(frames: usize) -> Option<(Vec<u8>, Vec<u8>)> {
             return None;
         }
         let have = t.recent.len().min(frames);
+        let boost = boost();
+        let byte = |s: &i16| ((f32::from(*s) * boost / 256.0).clamp(-128.0, 127.0) as i8) as u8;
         let mut out = vec![0u8; frames - have];
-        out.extend(
-            t.recent
-                .iter()
-                .skip(t.recent.len() - have)
-                .map(|s| (s >> 8) as i8 as u8),
-        );
+        out.extend(t.recent.iter().skip(t.recent.len() - have).map(byte));
         Some((out.clone(), out))
     })
 }
@@ -120,22 +176,23 @@ pub struct Live {
     /// Changes when the grid has to be laid again.
     pub grid: u64,
     pub anchor: f64,
+    /// Listening: off, the tape stands where it stopped.
+    pub on: bool,
 }
 
-pub fn live() -> Option<Live> {
+/// The tape, listening or not: the deck is always there.
+pub fn live() -> Live {
     tape(|t| {
-        if t.status != Status::On {
-            return None;
-        }
         let position = t.position();
         let period = 60_000.0 / f64::from(t.bpm);
-        Some(Live {
+        Live {
+            on: t.status == Status::On,
             bpm: t.bpm,
             position_ms: position as u32,
             beat: ((position - t.anchor) / period).floor().max(0.0) as u32 + 1,
             grid: t.grid,
             anchor: t.anchor,
-        })
+        }
     })
 }
 
@@ -173,6 +230,7 @@ pub fn nudge(by: f32) {
         t.anchor = held - beats * 60_000.0 / f64::from(t.bpm);
         t.grid += 1;
     });
+    keep();
 }
 
 /// A tap on the beat: it puts a beat here, and from the second tap on the
@@ -198,13 +256,16 @@ pub fn tap() {
         t.anchor = t.position();
         t.grid += 1;
     });
+    keep();
 }
 
 impl Tape {
     /// Where the tape is, in ms: by the clock, so it runs smoothly between blocks.
     fn position(&self) -> f64 {
-        self.began
-            .map_or(0.0, |at| at.elapsed().as_secs_f64() * 1000.0)
+        self.stopped.unwrap_or_else(|| {
+            self.began
+                .map_or(0.0, |at| at.elapsed().as_secs_f64() * 1000.0)
+        })
     }
 
     fn hear(&mut self, samples: &[i16]) {
@@ -217,13 +278,14 @@ impl Tape {
             self.heard = 0;
             self.grid += 1;
         }
+        let boost = boost();
         for &s in samples {
             if self.recent.len() == RECENT {
                 self.recent.pop_front();
             }
             self.recent.push_back(s);
             // three bands by two one-pole filters: under ~200 Hz, over ~4 kHz, between
-            let x = f32::from(s) / 32768.0;
+            let x = f32::from(s) / 32768.0 * boost;
             self.low += 0.026 * (x - self.low);
             self.high.0 += 0.41 * (x - self.high.0);
             let high = x - self.high.0;

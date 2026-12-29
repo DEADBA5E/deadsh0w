@@ -195,7 +195,7 @@ fn publish(link: &prodjlink::Link, hub: &Hub) {
         if !playhead.playing {
             playhead.beat = 0;
             // ! The microphone's tape has a grid of its own: its beat leads when no deck plays.
-            if let Some(live) = crate::mic::live() {
+            if let Some(live) = Some(crate::mic::live()).filter(|l| l.on) {
                 playhead = hud::protocol::Playhead {
                     beat: live.beat,
                     playing: true,

@@ -11,8 +11,8 @@ out="$repo/target/android"
 abi=arm64-v8a
 
 # V1Z is pinned: one commit of the public repo, fetched once into target/v1z,
-# plus the small patch this app needs. No sibling checkout, no npm, no rustup.
-v1z_commit=ac7df46df8a6436cb1b68066313e861ff1d42767
+# unpatched. No sibling checkout, no npm, no rustup.
+v1z_commit=c9be285bb4ceff2b8b0121831b09927d9d743052
 if [ -z "${V1Z_DIR:-}" ]; then
 	[ -d "$v1z/.git" ] || git clone -q https://github.com/DEADBA5E/V1Z.git "$v1z"
 	if [ "$(git -C "$v1z" rev-parse HEAD)" != "$v1z_commit" ]; then
@@ -20,8 +20,6 @@ if [ -z "${V1Z_DIR:-}" ]; then
 		git -C "$v1z" checkout -q "$v1z_commit"
 	fi
 fi
-git -C "$v1z" apply --reverse --check "$repo/android/v1z-render.patch" 2>/dev/null ||
-	git -C "$v1z" apply "$repo/android/v1z-render.patch"
 # The dead-* cuts join V1Z's own cuts before the HUD catalog (hud.sh) and the
 # hud crate's build.rs list them: each module and its thumbnail into V1Z's tree.
 mkdir -p "$v1z/web/ui/cuts/thumbs"
@@ -48,7 +46,7 @@ cp "$v1z/assets/presets.json" "$out/bundle/presets.json"
 # V1Z's cuts by name, and the thumbnail it ships for each
 mkdir -p "$out/bundle/cuts"
 cp "$v1z"/web/ui/cuts/thumbs/*.jpg "$out/bundle/cuts/"
-(cd "$v1z/web/ui/cuts" && ls *.js | sed 's/\.js$//' | LC_ALL=C sort) >"$out/bundle/cuts.txt"
+(cd "$v1z/web/ui/cuts" && ls *.js *.ts | sed 's/\.[jt]s$//' | LC_ALL=C sort) >"$out/bundle/cuts.txt"
 COPYFILE_DISABLE=1 tar -C "$out/bundle" --format pax -cf "$out/apk/assets/bundle.tar" cuts cuts.txt data presets presets.json textures
 (cd "$out/bundle" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256 | cut -c1-16 >"$out/apk/assets/bundle.id"
 

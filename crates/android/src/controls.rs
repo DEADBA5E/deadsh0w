@@ -33,7 +33,7 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
     palettes.extend(s.palettes.iter().map(|p| p.name.clone()));
     let mut cut_names = vec![String::new()];
     cut_names.extend(cuts.iter().cloned());
-    vec![
+    let mut list = vec![
         control("v1z.prev", "PREV", Setting::Press),
         control("v1z.random", "RANDOM", Setting::Press),
         control("v1z.next", "NEXT", Setting::Press),
@@ -80,7 +80,20 @@ pub fn list(s: &hud::State, cuts: &[String]) -> Vec<Control> {
                 Setting::Pick(s.art_palette.clone()),
             )
         },
-    ]
+    ];
+    // the microphone's own page, opened from its deck
+    list.extend([
+        control(
+            "mic.on",
+            "LISTEN",
+            Setting::On(crate::mic::status() != crate::mic::Status::Off),
+        ),
+        control("live.slower", "BPM -", Setting::Press),
+        control("live.faster", "BPM +", Setting::Press),
+        control("live.tap", "TAP", Setting::Press),
+        control("mic.gain", "GAIN", Setting::Level(crate::mic::gain())),
+    ]);
+    list
 }
 
 pub fn apply(show: &mut Show, key: &str, value: Setting) {
@@ -91,6 +104,8 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
     match (key, value) {
         ("art", Setting::On(on)) => hub.update(|s| s.art = on),
         ("mic", Setting::On(on)) => crate::mic::want(on),
+        ("mic.on", Setting::On(on)) => crate::mic::want(on),
+        ("mic.gain", Setting::Level(v)) => crate::mic::set_gain(v),
         ("live.slower", _) => crate::mic::nudge(-0.5),
         ("live.faster", _) => crate::mic::nudge(0.5),
         ("live.tap", _) => crate::mic::tap(),

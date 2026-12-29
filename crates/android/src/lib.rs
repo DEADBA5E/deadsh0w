@@ -212,6 +212,12 @@ impl Stage {
             .external_data_path()
             .or_else(|| app.internal_data_path())
             .map(|p| p.join("cues"));
+        if let Some(dir) = app
+            .external_data_path()
+            .or_else(|| app.internal_data_path())
+        {
+            mic::restore(dir.join("mic"));
+        }
         let presets = show.presets();
         // V1Z's cuts: the page the WebView runs draws them, the hub deals them.
         let web = webcuts::WebCuts::new();

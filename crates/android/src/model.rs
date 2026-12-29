@@ -84,7 +84,7 @@ impl Builder {
             .find(|d| d.player == snap.focus)
             .and_then(|d| Some((d.track.clone()?, d.position, d.playing, tempo(d))));
         let live = crate::mic::live();
-        let taped = live.is_some() && (self.live || snap.decks.is_empty());
+        let taped = self.live || (snap.decks.is_empty() && live.on);
         let m = Arc::make_mut(&mut self.model);
         if !taped && key != self.track {
             self.track = key;
@@ -137,21 +137,26 @@ impl Builder {
                 key: d.track.as_ref().map(|t| t.key.clone()).unwrap_or_default(),
             })
             .collect();
-        // the microphone's tape is a deck too, shown when it is picked or alone
-        if let Some(live) = &live {
-            m.decks.push(Deck {
-                player: crate::mic::PLAYER,
-                playing: true,
-                master: false,
-                on_air: !snap.decks.iter().any(|d| d.playing),
-                bpm: live.bpm,
-                beat_in_bar: (live.beat.max(1) - 1) % 4 + 1,
-                title: "MIC".into(),
-                artist: "live input".into(),
-                key: String::new(),
-            });
-        }
-        let taped = live.filter(|_| taped);
+        // the microphone's tape is always a deck, in the lane when it is picked,
+        // or when it listens and there is no other
+        m.decks.push(Deck {
+            player: crate::mic::PLAYER,
+            playing: live.on,
+            master: false,
+            on_air: live.on && !snap.decks.iter().any(|d| d.playing),
+            bpm: live.bpm,
+            beat_in_bar: (live.beat.max(1) - 1) % 4 + 1,
+            title: "MIC".into(),
+            artist: match crate::mic::status() {
+                crate::mic::Status::On => "listening",
+                crate::mic::Status::Asked => "starting",
+                crate::mic::Status::Blocked => "not allowed",
+                crate::mic::Status::Off => "off",
+            }
+            .into(),
+            key: String::new(),
+        });
+        let taped = taped.then_some(live);
         m.live = taped.is_some();
         if let Some(live) = taped {
             if self.track != usize::MAX {
@@ -178,7 +183,7 @@ impl Builder {
             m.focus = crate::mic::PLAYER;
             m.position_ms = live.position_ms;
             m.beat = live.beat;
-            m.playing = true;
+            m.playing = live.on;
             m.bpm = live.bpm;
             m.tempo = 1.0;
             return self.finish(state);

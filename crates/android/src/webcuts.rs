@@ -16,7 +16,7 @@ struct Frame {
 
 static NEWEST: Mutex<Option<Frame>> = Mutex::new(None);
 /// The cuts take their color from the palette on air (the drawer's CUT COLOR).
-pub static TINT: AtomicBool = AtomicBool::new(true);
+pub static TINT: AtomicBool = AtomicBool::new(false);
 /// The page's frames carry real alpha (seen once, believed from then on).
 static ALPHA: AtomicBool = AtomicBool::new(false);
 

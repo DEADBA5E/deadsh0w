@@ -58,8 +58,9 @@ the activity, no sidecar processes.
 - **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
   `target/v1z` by the build; its controller is built by `android/hud.sh` with
   esbuild alone (no npm) and is still at `http://DROID:8790/play`.
-- **microphone**: MIC in the MIX drawer (Android asks once) makes the room an
-  input. MilkDrop hears it, and it is deck 7 in the tracker: a 15-minute tape
+- **microphone**: deck 7 in the tracker is the microphone, always there.
+  Tap it to put it in the lane, tap it again for its page: LISTEN (Android
+  asks once), tempo, gain. Listening, MilkDrop hears it and it is a 15-minute tape
   that fills with what is heard, under a grid at a tempo you nudge (0.5 bpm) or
   TAP in; the delay buttons slide the grid. With no deck playing its beat
   drives the cuts and the lights. With the mic off, MilkDrop hears the lead
@@ -88,8 +89,8 @@ sh android/build.sh      # just target/android/DEADSH0W.apk
 These crates (`android`, `tracker`, `whep`) sit outside the offline workspace:
 they take crates from the network, so `android/cargo.sh` runs cargo from
 outside the repo, where the vendored-sources config does not apply.
-`android/v1z-render.patch` is the one change V1Z's `render` crate needs (an
-offscreen target on a shared GPU instance); `build.sh` applies it if missing.
+V1Z is built as it is upstream: the offscreen target this app draws to is in
+V1Z's `render` crate (DEADBA5E/V1Z#33).
 With no external display attached, `adb shell settings put global
 overlay_display_devices 1920x1080/320` gives a simulated one.
 

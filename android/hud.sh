@@ -21,7 +21,7 @@ if [ ! -d "$pkg/package" ]; then
 	tar -xzf "$pkg.tgz" -C "$pkg"
 fi
 
-# The UI finds its cuts with a vite-only glob. Build from a copy whose catalog
+# The UI finds its cuts with vite-only globs. Build from a copy whose catalog
 # names every cut file outright, so esbuild can bundle them (each cut its own
 # chunk, loaded when it is picked).
 ui="$cache/ui"
@@ -29,25 +29,25 @@ rm -rf "$ui" "$hud/dist"
 mkdir -p "$ui" "$hud/dist/assets" "$hud/dist/cuts"
 cp -R "$v1z/web/ui/src" "$v1z/web/ui/cuts" "$ui/"
 {
-	echo 'import type { Animation, Kit } from "./layer";'
-	echo 'const files: Record<string, () => Promise<{ default: Animation }>> = {'
-	for f in "$ui"/cuts/*.js; do
-		n="$(basename "$f" .js)"
-		echo "  \"$n\": () => import(\"../../cuts/$n.js\"),"
-	done
-	echo '};'
-	cat <<'TS'
-const kit = () => import("../../cuts/kit/kit.js") as unknown as Promise<Kit>;
-export const CUT_NAMES: readonly string[] = Object.keys(files).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-export const cutThumb = (name: string) => (name in files ? `/cuts/thumbs/${name}.jpg` : "");
-export const cutTitle = (name: string) => name.replace(/^(wol-r\d+-)?\d+-/, "").replaceAll("-", " ");
-export async function loadCut(name: string): Promise<[Kit, Animation]> {
-  const file = files[name];
-  if (!file) throw new Error("no such cut");
-  const [k, { default: anim }] = await Promise.all([kit(), file()]);
-  return [k, anim];
-}
-TS
+	# V1Z's own catalog, with each vite glob written out as the table it stands for
+	grep -v 'import\.meta\.glob' "$v1z/web/ui/src/cuts/catalog.ts" | sed -n '/^import /p'
+	table() { # name, glob, value-of
+		echo "const $1: Record<string, any> = {"
+		for f in $2; do
+			[ -e "$f" ] || continue
+			n="../../cuts/${f#"$ui"/cuts/}"
+			case "$3" in
+			url) echo "  \"$n\": \"/cuts/thumbs/$(basename "$f")\"," ;;
+			*) echo "  \"$n\": () => import(\"$n\")," ;;
+			esac
+		done
+		echo '};'
+	}
+	table own "$ui/cuts/*.ts" load
+	table files "$ui/cuts/*.js" load
+	table kits "$ui/cuts/kit/kit.js" load
+	table thumbs "$ui/cuts/thumbs/*.jpg" url
+	grep -v 'import\.meta\.glob' "$v1z/web/ui/src/cuts/catalog.ts" | sed '/^import /d'
 } >"$ui/src/cuts/catalog.ts"
 cp -R "$ui/cuts/thumbs" "$hud/dist/cuts/thumbs"
 
