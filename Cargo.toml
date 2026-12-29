@@ -1,4 +1,6 @@
 [workspace]
+# Built apart from the offline gate (network crates; see android/build.sh).
+exclude = ["crates/android", "crates/tracker", "crates/whep"]
 resolver = "2"
 members = [
   "crates/rend3r",

@@ -1,0 +1,66 @@
+//! What the tracker draws, built each frame from the decks `prodjlink` reads.
+
+use crate::shim as prodjlink;
+use std::sync::Arc;
+use tracker::{Deck, HotCue, Model};
+
+pub struct Builder {
+    focus: Option<u8>,
+    model: Arc<Model>,
+    track: usize,
+}
+
+impl Builder {
+    pub fn new(presets: Vec<String>) -> Self {
+        Self { focus: None, model: Arc::new(Model { presets, ..Default::default() }), track: 0 }
+    }
+
+    /// Show this player in the lane, whatever the mixer says is on air.
+    pub fn focus(&mut self, player: u32) {
+        self.focus = u8::try_from(player).ok();
+    }
+
+    pub fn build(&mut self, state: &hud::State, decks: Option<&Arc<prodjlink::Link>>) -> Arc<Model> {
+        let snap = decks.map(|d| d.snapshot()).unwrap_or_default();
+        let focus = self.focus.filter(|p| snap.decks.iter().any(|d| d.player == *p)).unwrap_or(snap.focus);
+        let deck = snap.decks.iter().find(|d| d.player == focus);
+        let track = deck.and_then(|d| d.track.as_ref());
+        let key = track.map_or(0, |t| Arc::as_ptr(t) as usize);
+        let m = Arc::make_mut(&mut self.model);
+        if key != self.track {
+            self.track = key;
+            m.track = track.map(|t| format!("{} - {} [{}]", t.artist, t.title, t.duration)).unwrap_or_default();
+            m.columns = track.map(|t| t.waveform.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()).unwrap_or_default();
+            m.duration_ms = track.map_or(0, |t| t.duration.saturating_mul(1000));
+            m.hot = track.map(|t| t.cues.iter().map(|c| HotCue { time_ms: c.time, beat: c.beat, hot: c.hot.clone(), name: c.name.clone(), color: c.color.clone() }).collect()).unwrap_or_default();
+        }
+        m.decks = snap
+            .decks
+            .iter()
+            .map(|d| Deck {
+                player: d.player.into(),
+                playing: d.playing,
+                master: d.master,
+                on_air: d.on_air,
+                bpm: d.bpm as f32,
+                beat_in_bar: d.beat_in_bar.into(),
+                title: d.track.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
+                artist: d.track.as_ref().map(|t| t.artist.clone()).unwrap_or_default(),
+                key: d.track.as_ref().map(|t| t.key.clone()).unwrap_or_default(),
+            })
+            .collect();
+        m.focus = focus.into();
+        m.position_ms = deck.map_or(0, |d| d.position);
+        m.beat = deck.map_or(0, |d| d.beat);
+        m.playing = deck.is_some_and(|d| d.playing);
+        m.bpm = deck.map_or(0.0, |d| d.bpm as f32);
+        m.tempo = deck.filter(|d| d.bpm > 0.0 && d.track_bpm > 0.0).map_or(1.0, |d| (d.bpm / d.track_bpm) as f32);
+        if m.preset != state.preset {
+            m.preset.clone_from(&state.preset);
+        }
+        if m.cut != state.cut {
+            m.cut.clone_from(&state.cut);
+        }
+        self.model.clone()
+    }
+}

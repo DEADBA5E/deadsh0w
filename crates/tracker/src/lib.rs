@@ -1,0 +1,458 @@
+//! The DEADSH0W tracker: the touch UI of the visuals operator.
+//!
+//! It shows what is coming on the decks (the focused deck's waveform, beat
+//! grid and rekordbox cues scrolling under a fixed playhead) and lets the
+//! operator drop renderer cues on the grid. The host owns the window, the
+//! painter, the touch input and all data; this crate owns the egui code and
+//! the cue logic. There is no keyboard: everything is taps, drags and lists.
+//!
+//! Per frame the host calls [`Tracker::due`] then [`Tracker::ui`].
+
+pub mod logic;
+pub mod store;
+mod ui;
+
+use logic::{Grid, Playhead};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Deck {
+    pub player: u32,
+    pub playing: bool,
+    pub master: bool,
+    pub on_air: bool,
+    /// Effective bpm, pitch applied.
+    pub bpm: f32,
+    pub beat_in_bar: u32,
+    pub title: String,
+    pub artist: String,
+    pub key: String,
+}
+
+/// A rekordbox hot cue or memory cue.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HotCue {
+    pub time_ms: u32,
+    /// 1-based grid beat, 0 when unknown.
+    pub beat: u32,
+    /// "A".. or "" for a memory cue.
+    pub hot: String,
+    pub name: String,
+    /// "#rrggbb" or "".
+    pub color: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Model {
+    pub decks: Vec<Deck>,
+    /// Player number shown in the lane.
+    pub focus: u32,
+    /// Stable key of the focused track, "" when none. Cues are stored per track.
+    pub track: String,
+    /// Whole-track waveform, evenly spaced over the duration.
+    pub columns: Vec<[u8; 3]>,
+    pub duration_ms: u32,
+    pub hot: Vec<HotCue>,
+    pub position_ms: u32,
+    /// 1-based beat number at the position, 0 when unknown.
+    pub beat: u32,
+    pub playing: bool,
+    /// Playback rate multiplier, 1.0417 = +4.17%.
+    pub tempo: f32,
+    /// Effective bpm of the focused deck.
+    pub bpm: f32,
+    /// Current preset name, display only.
+    pub preset: String,
+    pub cut: String,
+    pub cuts: Vec<String>,
+    /// The preset library names (can be hundreds).
+    pub presets: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CueAction {
+    PresetNext,
+    PresetRandom,
+    /// A named preset from the library.
+    Preset(String),
+    /// A named cut; "" = cut off.
+    Cut(String),
+    Blackout,
+}
+
+impl CueAction {
+    /// Short label, as shown on a chip.
+    pub fn label(&self) -> String {
+        match self {
+            Self::PresetNext => "NEXT".into(),
+            Self::PresetRandom => "RANDOM".into(),
+            Self::Preset(name) => preset_name(name).to_owned(),
+            Self::Cut(name) if name.is_empty() => "CUT OFF".into(),
+            Self::Cut(name) => format!("CUT {name}"),
+            Self::Blackout => "BLACKOUT".into(),
+        }
+    }
+}
+
+/// A preset path as a person reads it: no folder, no `.milk`.
+pub fn preset_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".milk").unwrap_or(name)
+}
+
+/// A renderer cue. `beat` is the 1-based grid beat; its time derives from the grid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cue {
+    pub id: u64,
+    pub beat: u32,
+    pub action: CueAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Intent {
+    /// Show this player in the lane.
+    Focus(u32),
+    /// Do this now (the sheet's FIRE NOW).
+    Fire(CueAction),
+}
+
+pub struct Tracker {
+    store: Option<PathBuf>,
+    track: String,
+    focus: u32,
+    cues: Vec<Cue>,
+    next_id: u64,
+    selected: Option<u64>,
+    last_action: CueAction,
+    // grid
+    grid: Option<Grid>,
+    anchor: Option<f64>,
+    beat_len: Option<f64>,
+    // crossing detection
+    last_pos: Option<f64>,
+    // view
+    head: Playhead,
+    live: bool,
+    view_ms: f64,
+    zoom: Option<f32>,
+    drag: Option<ui::ChipDrag>,
+    /// The cue the sheet is open on, and for how many frames.
+    sheet_for: Option<(u64, u8)>,
+}
+
+impl Tracker {
+    /// `store` is the directory where cues are saved, one JSON file per track
+    /// key; `None` keeps them in memory only.
+    pub fn new(store: Option<PathBuf>) -> Self {
+        Self {
+            store,
+            track: String::new(),
+            focus: 0,
+            cues: Vec::new(),
+            next_id: 1,
+            selected: None,
+            last_action: CueAction::PresetNext,
+            grid: None,
+            anchor: None,
+            beat_len: None,
+            last_pos: None,
+            head: Playhead::default(),
+            live: true,
+            view_ms: 0.0,
+            zoom: None,
+            drag: None,
+            sheet_for: None,
+        }
+    }
+
+    /// Draw the whole screen and take the touches. Returns what the operator asked for.
+    pub fn ui(
+        &mut self,
+        ctx: &egui::Context,
+        model: &Model,
+        preview: Option<egui::TextureId>,
+        now: f64,
+    ) -> Vec<Intent> {
+        self.sync(model);
+        ui::draw(self, ctx, model, preview, now)
+    }
+
+    /// The cues whose beat the focused deck's playhead crossed since the last
+    /// call, while playing. Each fires once per crossing; a seek backwards
+    /// re-arms; a jump forward of more than two beats fires nothing.
+    pub fn due(&mut self, model: &Model) -> Vec<CueAction> {
+        self.sync(model);
+        let cur = f64::from(model.position_ms);
+        let prev = self.last_pos.replace(cur);
+        match (prev, self.grid) {
+            (Some(prev), Some(grid)) if model.playing => due_cues(&self.cues, &grid, prev, cur),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The cues of the focused track, sorted by beat.
+    pub fn cues(&self) -> &[Cue] {
+        &self.cues
+    }
+
+    /// The beat grid of the focused track, when its tempo is known.
+    pub fn grid(&self) -> Option<Grid> {
+        self.grid
+    }
+
+    pub fn selected(&self) -> Option<u64> {
+        self.selected
+    }
+
+    /// Select a cue (opens the sheet) or clear the selection.
+    pub fn select(&mut self, id: Option<u64>) {
+        self.selected = id.filter(|id| self.cues.iter().any(|c| c.id == *id));
+    }
+
+    /// Drop a cue on a beat. Returns its id; `None` when no track is loaded.
+    pub fn add_cue(&mut self, beat: u32, action: CueAction) -> Option<u64> {
+        if self.track.is_empty() {
+            return None;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.cues.push(Cue {
+            id,
+            beat: beat.max(1),
+            action,
+        });
+        self.commit();
+        Some(id)
+    }
+
+    pub fn remove_cue(&mut self, id: u64) {
+        self.cues.retain(|c| c.id != id);
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+        self.commit();
+    }
+
+    /// Follow the playhead (true) or hold the view where it is (false).
+    pub fn set_live(&mut self, live: bool) {
+        self.live = live;
+    }
+
+    fn cue_mut(&mut self, id: u64) -> Option<&mut Cue> {
+        self.cues.iter_mut().find(|c| c.id == id)
+    }
+
+    /// Sort and save: the end of every edit.
+    fn commit(&mut self) {
+        self.cues.sort_by_key(|c| (c.beat, c.id));
+        if let (Some(dir), false) = (&self.store, self.track.is_empty()) {
+            if let Err(e) = store::save(dir, &self.track, &self.cues) {
+                eprintln!("tracker: saving cues for {:?}: {e}", self.track);
+            }
+        }
+    }
+
+    /// Follow the model: a new track loads its cues and starts a new grid.
+    fn sync(&mut self, model: &Model) {
+        if model.track != self.track || model.focus != self.focus {
+            self.track.clone_from(&model.track);
+            self.focus = model.focus;
+            self.cues = match (&self.store, self.track.is_empty()) {
+                (Some(dir), false) => store::load(dir, &self.track),
+                _ => Vec::new(),
+            };
+            self.next_id = self.cues.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+            self.selected = None;
+            self.drag = None;
+            self.anchor = None;
+            self.beat_len = None;
+            self.last_pos = None;
+            self.live = true;
+            self.head.reset();
+        }
+        let seen = logic::beat_ms_from_hot(&model.hot).or_else(|| {
+            logic::beat_ms(model.bpm, model.tempo).map(|b| logic::hold_beat_ms(self.beat_len, b))
+        });
+        self.grid = seen.map(|beat_ms| {
+            self.beat_len = Some(beat_ms);
+            let anchor_ms = logic::anchor_from_hot(&model.hot, beat_ms).unwrap_or_else(|| {
+                match logic::anchor_from_head(model.position_ms, model.beat, beat_ms) {
+                    Some(seen) => logic::hold_anchor(self.anchor, seen, beat_ms),
+                    None => self.anchor.unwrap_or(0.0),
+                }
+            });
+            self.anchor = Some(anchor_ms);
+            Grid { anchor_ms, beat_ms }
+        });
+    }
+}
+
+/// The actions of the cues crossed going from `prev_ms` to `cur_ms`.
+pub fn due_cues(cues: &[Cue], grid: &Grid, prev_ms: f64, cur_ms: f64) -> Vec<CueAction> {
+    let jump = grid.beat_ms * logic::JUMP_BEATS;
+    cues.iter()
+        .filter(|c| logic::crossed(prev_ms, cur_ms, grid.time_of(c.beat), jump))
+        .map(|c| c.action.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(position_ms: u32, playing: bool) -> Model {
+        Model {
+            focus: 1,
+            track: "t1".into(),
+            duration_ms: 360_000,
+            hot: vec![HotCue {
+                time_ms: 32060,
+                beat: 65,
+                hot: "A".into(),
+                ..Default::default()
+            }],
+            position_ms,
+            beat: ((f64::from(position_ms) - 60.0) / 500.0).floor().max(0.0) as u32 + 1,
+            playing,
+            tempo: 1.0417,
+            bpm: 125.004,
+            ..Default::default()
+        }
+    }
+
+    fn tracker() -> Tracker {
+        let mut t = Tracker::new(None);
+        t.due(&model(0, true));
+        // beat 5 = 2060 ms, beat 9 = 4060 ms
+        t.add_cue(9, CueAction::Blackout).unwrap();
+        t.add_cue(5, CueAction::PresetNext).unwrap();
+        t
+    }
+
+    #[test]
+    fn grid_from_the_live_example() {
+        let t = tracker();
+        let g = t.grid().unwrap();
+        assert!((g.beat_ms - 500.0).abs() < 0.01);
+        assert!((g.anchor_ms - 60.0).abs() < 1.0);
+        assert_eq!(t.cues()[0].beat, 5, "sorted by beat");
+    }
+
+    #[test]
+    fn fires_once_per_crossing() {
+        let mut t = tracker();
+        assert!(t.due(&model(2000, true)).is_empty(), "a jump from 0");
+        assert!(t.due(&model(2040, true)).is_empty());
+        assert_eq!(t.due(&model(2080, true)), vec![CueAction::PresetNext]);
+        assert!(t.due(&model(2120, true)).is_empty(), "only once");
+        assert!(t.due(&model(2120, true)).is_empty());
+    }
+
+    #[test]
+    fn seek_back_rearms_and_jump_forward_skips() {
+        let mut t = tracker();
+        t.due(&model(2000, true));
+        assert_eq!(t.due(&model(2100, true)).len(), 1);
+        // back before it, then through again
+        assert!(t.due(&model(1900, true)).is_empty());
+        assert_eq!(t.due(&model(2070, true)), vec![CueAction::PresetNext]);
+        // a jump over beat 9 (more than two beats) fires nothing
+        assert!(t.due(&model(6000, true)).is_empty());
+        assert!(t.due(&model(6040, true)).is_empty());
+    }
+
+    #[test]
+    fn paused_does_not_fire() {
+        let mut t = tracker();
+        t.due(&model(2000, false));
+        assert!(
+            t.due(&model(2100, false)).is_empty(),
+            "scrubbing while paused"
+        );
+        // and the scrub is not replayed on play
+        assert!(t.due(&model(2140, true)).is_empty());
+    }
+
+    #[test]
+    fn track_change_does_not_fire_into_the_new_track() {
+        let mut t = tracker();
+        t.due(&model(2000, true));
+        let mut other = model(2100, true);
+        other.track = "t2".into();
+        assert!(t.due(&other).is_empty());
+        assert!(t.cues().is_empty(), "memory only: the other track has none");
+    }
+
+    #[test]
+    fn two_cues_in_one_step() {
+        let g = Grid {
+            anchor_ms: 60.0,
+            beat_ms: 500.0,
+        };
+        let cues = vec![
+            Cue {
+                id: 1,
+                beat: 5,
+                action: CueAction::PresetNext,
+            },
+            Cue {
+                id: 2,
+                beat: 5,
+                action: CueAction::Cut("strobe".into()),
+            },
+            Cue {
+                id: 3,
+                beat: 6,
+                action: CueAction::Blackout,
+            },
+        ];
+        assert_eq!(due_cues(&cues, &g, 2000.0, 2600.0).len(), 3);
+        assert_eq!(due_cues(&cues, &g, 2000.0, 2100.0).len(), 2);
+    }
+
+    #[test]
+    fn cues_follow_the_track_on_disk() {
+        let dir = std::env::temp_dir().join(format!("tracker-test-{}-lib", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut t = Tracker::new(Some(dir.clone()));
+        t.due(&model(0, true));
+        let id = t.add_cue(17, CueAction::Preset("a/b.milk".into())).unwrap();
+        t.add_cue(33, CueAction::Blackout).unwrap();
+        t.remove_cue(id);
+        let mut other = model(0, true);
+        other.track = "t2".into();
+        t.due(&other);
+        assert!(t.cues().is_empty());
+        t.add_cue(3, CueAction::PresetRandom).unwrap();
+        // back to the first track, in a new tracker
+        let mut again = Tracker::new(Some(dir.clone()));
+        again.due(&model(0, true));
+        assert_eq!(again.cues().len(), 1);
+        assert_eq!(again.cues()[0].beat, 33);
+        assert_eq!(again.cues()[0].action, CueAction::Blackout);
+        // ids keep counting past what was loaded
+        let next = again.add_cue(1, CueAction::PresetNext).unwrap();
+        assert!(next > again.cues()[1].id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_track_no_cues() {
+        let mut t = Tracker::new(None);
+        assert_eq!(t.add_cue(1, CueAction::Blackout), None);
+        t.select(Some(9));
+        assert_eq!(t.selected(), None);
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(
+            CueAction::Preset("geiss/tunnel.milk".into()).label(),
+            "tunnel"
+        );
+        assert_eq!(CueAction::Cut(String::new()).label(), "CUT OFF");
+        assert_eq!(CueAction::Cut("strobe".into()).label(), "CUT strobe");
+        assert_eq!(preset_name("plain"), "plain");
+    }
+}

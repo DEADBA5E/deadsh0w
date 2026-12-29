@@ -1,20 +1,40 @@
 [package]
 name = "deadsh0w-android"
 version = "0.1.0"
-edition = "2021"
-description = "deadsh0w's Android app: the tracker — prodjlink deck reading + an egui UI (MilkDrop renderer later)."
+edition = "2024"
+license = "MIT"
+description = "DEADSH0W on Android: the tracker on the droid screen, the renderer (V1Z's MilkDrop) on the external display and the WebRTC stream, the decks read by prodjlink."
+
+# Built apart from the offline desktop workspace: run cargo from outside the
+# repo (android/build.sh does) so the vendored-sources config does not apply.
+[workspace]
 
 [lib]
-name = "deadsh0w_android"
+name = "deadsh0w"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
-egui = "0.31.1"
-egui-wgpu = "0.31.1"
+anyhow = "1"
+base64 = "0.23"
+bytemuck = { version = "1", features = ["derive"] }
+egui = { version = "0.38", default-features = false, features = ["default_fonts", "bytemuck"] }
+hud = { path = "../../../V1Z/crates/hud" }
 libc = "0.2"
-pollster = "0.4"
+milkdrop = { path = "../../../V1Z/crates/milkdrop" }
+ndk = { version = "0.9", features = ["media", "api-level-28"] }
 prodjlink = { path = "../prodjlink" }
 raw-window-handle = "0.6"
-reading = { path = "../reading" }
-wgpu = "24.0.5"
+render = { path = "../../../V1Z/crates/render" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tar = { version = "0.4", default-features = false }
+tracker = { path = "../tracker" }
+wgpu = "31"
+whep = { path = "../whep" }
+
+[patch.crates-io]
+wgpu-hal = { path = "../../../V1Z/third_party/wgpu-hal" }
+
+[profile.release]
+debug = 1

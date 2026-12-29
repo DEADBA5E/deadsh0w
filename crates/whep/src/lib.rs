@@ -1,0 +1,651 @@
+//! Serve a live H.264 stream to browsers as WebRTC over WHEP, at the URL shape
+//! MediaMTX uses:
+//!
+//! - `GET /live/` is a page that plays the stream full-window
+//!   (`?controls=..&muted=..&autoplay=..`).
+//! - `POST /live/whep` takes an SDP offer and answers `201` with the SDP answer
+//!   and a `Location: /live/whep/<session>`; `DELETE` there ends the session.
+//!
+//! The host pushes Annex-B access units into a [`Feed`]; every connected viewer
+//! gets them from its next keyframe on. LAN only: host candidates on one UDP
+//! port, no STUN, no TURN, no mDNS.
+
+pub mod annexb;
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use anyhow::Context;
+use axum::extract::connect_info::{ConnectInfo, Connected};
+use axum::extract::{Path, Request, State};
+use axum::http::header::{self, HeaderMap, HeaderValue};
+use axum::http::{StatusCode, Uri};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{any, get};
+use axum::serve::IncomingStream;
+use axum::Router;
+use bytes::Bytes;
+use tokio::net::{TcpListener, UdpSocket};
+use tokio::sync::{mpsc, OnceCell};
+use webrtc::api::interceptor_registry::register_default_interceptors;
+use webrtc::api::media_engine::{MediaEngine, MIME_TYPE_H264};
+use webrtc::api::setting_engine::SettingEngine;
+use webrtc::api::APIBuilder;
+use webrtc::ice::mdns::MulticastDnsMode;
+use webrtc::ice::network_type::NetworkType;
+use webrtc::ice::udp_mux::{UDPMux, UDPMuxDefault, UDPMuxParams};
+use webrtc::ice::udp_network::UDPNetwork;
+use webrtc::ice_transport::ice_candidate_type::RTCIceCandidateType;
+use webrtc::interceptor::registry::Registry;
+use webrtc::media::Sample;
+use webrtc::peer_connection::configuration::RTCConfiguration;
+use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
+use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
+use webrtc::peer_connection::RTCPeerConnection;
+use webrtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
+use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
+use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
+use webrtc::rtp_transceiver::rtp_sender::RTCRtpSender;
+use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
+use webrtc::track::track_local::TrackLocal;
+
+/// The UDP port MediaMTX carries WebRTC media on; ours by default too.
+pub const DEFAULT_UDP_PORT: u16 = 8189;
+
+/// Units a viewer may fall behind before it is cut back to the next keyframe.
+const QUEUE: usize = 90;
+/// A viewer still waiting for a keyframe after this many units asks again.
+const STARVED: u32 = 45;
+/// A session that has not connected by then is dropped.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The fmtp of the H.264 payload we send: packetization-mode 1 (FU-A).
+const H264_FMTP: &str = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f";
+
+const PLAYER: &str = include_str!("player.html");
+
+/// One H.264 access unit, as the encoder made it.
+pub struct Unit {
+    /// One Annex-B access unit.
+    pub data: Vec<u8>,
+    /// It holds an IDR picture.
+    pub keyframe: bool,
+    /// How long it is shown: the gap to the next unit's presentation time.
+    pub duration: Duration,
+}
+
+/// Where the media goes out.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The IPv4 address to offer viewers. `None` takes, per session, the local
+    /// address of the connection the offer came in on, then the request's
+    /// `Host`, then the interfaces the OS lists.
+    pub ip: Option<IpAddr>,
+    /// The one UDP port all viewers' media shares. 0 lets the OS pick.
+    pub udp_port: u16,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            ip: None,
+            udp_port: DEFAULT_UDP_PORT,
+        }
+    }
+}
+
+/// The handle the encoder holds: push units in, read how many are watching.
+#[derive(Clone)]
+pub struct Feed {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    opts: Options,
+    peers: Mutex<HashMap<String, Arc<Peer>>>,
+    /// The latest SPS+PPS seen, for a keyframe that arrives without them.
+    params: Mutex<Option<Bytes>>,
+    keyframe: AtomicBool,
+    mux: OnceCell<(Arc<UDPMuxDefault>, u16)>,
+    next_id: AtomicU64,
+}
+
+struct Peer {
+    pc: Arc<RTCPeerConnection>,
+    tx: mpsc::Sender<Sample>,
+    connected: AtomicBool,
+    /// No unit goes out until a keyframe does.
+    waiting: AtomicBool,
+    starved: AtomicU32,
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Feed {
+    /// A feed with the default [`Options`].
+    pub fn new() -> Self {
+        Self::with_options(Options::default())
+    }
+
+    pub fn with_options(opts: Options) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                opts,
+                peers: Mutex::new(HashMap::new()),
+                params: Mutex::new(None),
+                keyframe: AtomicBool::new(false),
+                mux: OnceCell::new(),
+                next_id: AtomicU64::new(0),
+            }),
+        }
+    }
+
+    /// Hand one access unit to every connected viewer. Never blocks; callable
+    /// from any thread. With nobody watching the unit is dropped.
+    pub fn push(&self, unit: Unit) {
+        let inner = &self.inner;
+        let mut cached = None;
+        if unit.keyframe {
+            let mut params = inner.params.lock().unwrap();
+            match annexb::parameter_sets(&unit.data) {
+                Some(ps) => *params = Some(Bytes::from(ps)),
+                // A bare IDR: it will need the cached sets in front of it.
+                None => cached = params.clone(),
+            }
+        }
+        let peers = inner.peers.lock().unwrap();
+        if !peers.values().any(|p| p.connected.load(Ordering::Relaxed)) {
+            return;
+        }
+        let data = match cached {
+            Some(ps) => {
+                let mut v = Vec::with_capacity(ps.len() + unit.data.len());
+                v.extend_from_slice(&ps);
+                v.extend_from_slice(&unit.data);
+                Bytes::from(v)
+            }
+            None => Bytes::from(unit.data),
+        };
+        for peer in peers.values() {
+            if !peer.connected.load(Ordering::Relaxed) {
+                continue;
+            }
+            if peer.waiting.load(Ordering::Relaxed) && !unit.keyframe {
+                if peer.starved.fetch_add(1, Ordering::Relaxed) + 1 >= STARVED {
+                    peer.starved.store(0, Ordering::Relaxed);
+                    inner.keyframe.store(true, Ordering::Relaxed);
+                }
+                continue;
+            }
+            let sample = Sample {
+                data: data.clone(),
+                duration: unit.duration,
+                ..Default::default()
+            };
+            match peer.tx.try_send(sample) {
+                Ok(()) => {
+                    peer.waiting.store(false, Ordering::Relaxed);
+                    peer.starved.store(0, Ordering::Relaxed);
+                }
+                // Fell behind (or is closing): resume it at a fresh keyframe.
+                Err(_) => {
+                    peer.waiting.store(true, Ordering::Relaxed);
+                    peer.starved.store(0, Ordering::Relaxed);
+                    inner.keyframe.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    /// Connected viewers. At 0 the encoder can idle.
+    pub fn viewers(&self) -> usize {
+        let peers = self.inner.peers.lock().unwrap();
+        peers
+            .values()
+            .filter(|p| p.connected.load(Ordering::Relaxed))
+            .count()
+    }
+
+    /// True once after a viewer connects, loses a picture (PLI/FIR) or falls
+    /// behind: the encoder should make its next frame an IDR.
+    pub fn take_keyframe_request(&self) -> bool {
+        self.inner.keyframe.swap(false, Ordering::Relaxed)
+    }
+
+    /// The UDP port media leaves from, once bound.
+    pub fn udp_port(&self) -> Option<u16> {
+        self.inner.mux.get().map(|(_, port)| *port)
+    }
+}
+
+impl Inner {
+    /// The one UDP socket every session shares, bound on first use.
+    async fn mux(&self) -> anyhow::Result<Arc<UDPMuxDefault>> {
+        let mux = self
+            .mux
+            .get_or_try_init(|| async {
+                let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, self.opts.udp_port));
+                let socket = UdpSocket::bind(addr)
+                    .await
+                    .with_context(|| format!("bind udp {addr}"))?;
+                let port = socket.local_addr()?.port();
+                anyhow::Ok((UDPMuxDefault::new(UDPMuxParams::new(socket)), port))
+            })
+            .await?;
+        Ok(mux.0.clone())
+    }
+
+    fn remove(&self, id: &str) -> bool {
+        let peer = self.peers.lock().unwrap().remove(id);
+        let Some(peer) = peer else { return false };
+        peer.connected.store(false, Ordering::Relaxed);
+        tokio::spawn(async move {
+            let _ = peer.pc.close().await;
+        });
+        true
+    }
+
+    fn session_id(&self) -> String {
+        use std::hash::{BuildHasher, Hasher};
+        let n = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let word = || {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(n);
+            h.finish()
+        };
+        format!("{:016x}{:016x}", word(), word())
+    }
+}
+
+/// How a session's host candidate is chosen.
+enum Advertise {
+    /// Exactly this address.
+    Only(Ipv4Addr),
+    /// Every interface the OS lists, loopback too (a viewer on this machine).
+    AllWithLoopback,
+    /// Every non-loopback interface the OS lists.
+    Interfaces,
+}
+
+fn advertise(opts: &Options, local: Option<IpAddr>, host: Option<IpAddr>) -> Advertise {
+    if let Some(IpAddr::V4(ip)) = opts.ip {
+        return Advertise::Only(ip);
+    }
+    for ip in [local, host].into_iter().flatten() {
+        let ip = match ip {
+            IpAddr::V4(ip) => ip,
+            IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+                Some(ip) => ip,
+                None if ip.is_loopback() => Ipv4Addr::LOCALHOST,
+                None => continue,
+            },
+        };
+        if ip.is_loopback() {
+            return Advertise::AllWithLoopback;
+        }
+        if !ip.is_unspecified() {
+            return Advertise::Only(ip);
+        }
+    }
+    Advertise::Interfaces
+}
+
+async fn new_peer_connection(
+    mux: Arc<UDPMuxDefault>,
+    how: Advertise,
+) -> anyhow::Result<RTCPeerConnection> {
+    let mut media = MediaEngine::default();
+    media.register_default_codecs()?;
+    let registry = register_default_interceptors(Registry::new(), &mut media)?;
+
+    let mut setting = SettingEngine::default();
+    // mDNS wants multicast and interface enumeration Android may not give.
+    setting.set_ice_multicast_dns_mode(MulticastDnsMode::Disabled);
+    setting.set_network_types(vec![NetworkType::Udp4]);
+    setting.set_udp_network(UDPNetwork::Muxed(mux as Arc<dyn UDPMux + Send + Sync>));
+    match how {
+        Advertise::Only(ip) => {
+            // The gatherer makes one candidate per local address it lists. Keep
+            // only loopback, which every device has, and offer it as `ip`: the
+            // result does not depend on what else enumeration returns.
+            setting.set_include_loopback_candidate(true);
+            setting.set_ip_filter(Box::new(|ip| ip.is_loopback()));
+            setting.set_nat_1to1_ips(vec![ip.to_string()], RTCIceCandidateType::Host);
+        }
+        Advertise::AllWithLoopback => setting.set_include_loopback_candidate(true),
+        Advertise::Interfaces => {}
+    }
+
+    let api = APIBuilder::new()
+        .with_media_engine(media)
+        .with_interceptor_registry(registry)
+        .with_setting_engine(setting)
+        .build();
+    Ok(api.new_peer_connection(RTCConfiguration::default()).await?)
+}
+
+/// Answer one WHEP offer: a new session, registered and ready to connect.
+async fn open_session(
+    inner: &Arc<Inner>,
+    offer: String,
+    how: Advertise,
+) -> anyhow::Result<(String, String)> {
+    let offer = RTCSessionDescription::offer(offer).context("offer")?;
+    let pc = Arc::new(new_peer_connection(inner.mux().await?, how).await?);
+
+    let track = Arc::new(TrackLocalStaticSample::new(
+        RTCRtpCodecCapability {
+            mime_type: MIME_TYPE_H264.to_owned(),
+            clock_rate: 90000,
+            sdp_fmtp_line: H264_FMTP.to_owned(),
+            ..Default::default()
+        },
+        "video".to_owned(),
+        "live".to_owned(),
+    ));
+    let sender = pc
+        .add_track(track.clone() as Arc<dyn TrackLocal + Send + Sync>)
+        .await?;
+
+    let answer = async {
+        pc.set_remote_description(offer).await.context("offer")?;
+        let answer = pc.create_answer(None).await?;
+        // Non-trickle: the answer carries every candidate.
+        let mut gathered = pc.gathering_complete_promise().await;
+        pc.set_local_description(answer).await?;
+        let _ = gathered.recv().await;
+        let sdp = pc.local_description().await.context("no answer")?.sdp;
+        anyhow::ensure!(
+            sdp.contains("a=candidate:"),
+            "no local address to offer: set Options::ip"
+        );
+        anyhow::Ok(sdp)
+    }
+    .await;
+    let sdp = match answer {
+        Ok(sdp) => sdp,
+        Err(err) => {
+            let _ = pc.close().await;
+            return Err(err);
+        }
+    };
+
+    let id = inner.session_id();
+    let (tx, rx) = mpsc::channel(QUEUE);
+    let peer = Arc::new(Peer {
+        pc: pc.clone(),
+        tx,
+        connected: AtomicBool::new(false),
+        waiting: AtomicBool::new(true),
+        starved: AtomicU32::new(0),
+    });
+    inner.peers.lock().unwrap().insert(id.clone(), peer.clone());
+
+    // The callbacks hold the session by name only, so the connection owns no
+    // reference to itself.
+    let weak = Arc::downgrade(inner);
+    let weak_peer = Arc::downgrade(&peer);
+    let session = id.clone();
+    pc.on_peer_connection_state_change(Box::new(move |state| {
+        match state {
+            RTCPeerConnectionState::Connected => {
+                if let (Some(inner), Some(peer)) = (weak.upgrade(), weak_peer.upgrade()) {
+                    peer.connected.store(true, Ordering::Relaxed);
+                    inner.keyframe.store(true, Ordering::Relaxed);
+                }
+            }
+            RTCPeerConnectionState::Disconnected
+            | RTCPeerConnectionState::Failed
+            | RTCPeerConnectionState::Closed => {
+                if let Some(inner) = weak.upgrade() {
+                    inner.remove(&session);
+                }
+            }
+            _ => {}
+        }
+        Box::pin(async {})
+    }));
+
+    tokio::spawn(write_samples(track, rx));
+    tokio::spawn(read_feedback(sender, Arc::downgrade(inner)));
+
+    let weak = Arc::downgrade(inner);
+    let weak_peer = Arc::downgrade(&peer);
+    let session = id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(CONNECT_TIMEOUT).await;
+        if let (Some(inner), Some(peer)) = (weak.upgrade(), weak_peer.upgrade()) {
+            if !peer.connected.load(Ordering::Relaxed) {
+                inner.remove(&session);
+            }
+        }
+    });
+
+    Ok((id, sdp))
+}
+
+/// One viewer's sender: packetize what the feed queues, until the session goes.
+async fn write_samples(track: Arc<TrackLocalStaticSample>, mut rx: mpsc::Receiver<Sample>) {
+    while let Some(sample) = rx.recv().await {
+        if track.write_sample(&sample).await.is_err() {
+            break;
+        }
+    }
+}
+
+/// Turn a viewer's PLI and FIR into a keyframe request.
+async fn read_feedback(sender: Arc<RTCRtpSender>, inner: Weak<Inner>) {
+    while let Ok((packets, _)) = sender.read_rtcp().await {
+        let lost = packets.iter().any(|p| {
+            let p = p.as_any();
+            p.is::<PictureLossIndication>() || p.is::<FullIntraRequest>()
+        });
+        if lost {
+            match inner.upgrade() {
+                Some(inner) => inner.keyframe.store(true, Ordering::Relaxed),
+                None => break,
+            }
+        }
+    }
+}
+
+/// The local address of the TCP connection a request came in on. Serve the
+/// router with `into_make_service_with_connect_info::<LocalAddr>()` (as
+/// [`serve`] does) and each viewer is offered the address it reached us at.
+#[derive(Clone, Copy, Debug)]
+pub struct LocalAddr(pub Option<SocketAddr>);
+
+impl Connected<IncomingStream<'_, TcpListener>> for LocalAddr {
+    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
+        LocalAddr(stream.io().local_addr().ok())
+    }
+}
+
+/// The routes: the player page at `/live/`, WHEP at `/live/whep`.
+pub fn router(feed: Feed) -> Router {
+    Router::new()
+        .route("/live", get(redirect))
+        .route("/live/", get(page))
+        .route("/live/whep", any(whep))
+        .route("/live/whep/{id}", any(whep_session))
+        .layer(axum::middleware::map_response(cors))
+        .with_state(feed)
+}
+
+/// Serve [`router`] on a bound listener, until it fails.
+pub async fn serve(listener: TcpListener, feed: Feed) -> std::io::Result<()> {
+    let app = router(feed).into_make_service_with_connect_info::<LocalAddr>();
+    axum::serve(listener, app).await
+}
+
+/// Serve on `addr` from a background thread with its own runtime, media on
+/// UDP [`DEFAULT_UDP_PORT`].
+pub fn spawn(addr: SocketAddr) -> anyhow::Result<Feed> {
+    spawn_with(addr, Options::default())
+}
+
+/// [`spawn`], choosing the offered address and the UDP port.
+pub fn spawn_with(addr: SocketAddr, opts: Options) -> anyhow::Result<Feed> {
+    Ok(spawn_bound(addr, opts)?.0)
+}
+
+/// [`spawn_with`], also returning the TCP address bound (for port 0).
+pub fn spawn_bound(addr: SocketAddr, opts: Options) -> anyhow::Result<(Feed, SocketAddr)> {
+    let listener = std::net::TcpListener::bind(addr).with_context(|| format!("bind tcp {addr}"))?;
+    listener.set_nonblocking(true)?;
+    let bound = listener.local_addr()?;
+    let feed = Feed::with_options(opts);
+    let served = feed.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<anyhow::Result<()>>();
+    std::thread::Builder::new()
+        .name("whep".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("whep-rt")
+                .enable_all()
+                .build();
+            let rt = match rt {
+                Ok(rt) => rt,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(err.into()));
+                    return;
+                }
+            };
+            rt.block_on(async move {
+                // Bind both sockets before reporting ready: a taken port is the
+                // caller's error, not a viewer's.
+                let start = async {
+                    served.inner.mux().await?;
+                    anyhow::Ok(TcpListener::from_std(listener)?)
+                };
+                match start.await {
+                    Ok(listener) => {
+                        let _ = ready_tx.send(Ok(()));
+                        let _ = serve(listener, served).await;
+                    }
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err));
+                    }
+                }
+            });
+        })?;
+    ready_rx.recv().context("whep thread died")??;
+    Ok((feed, bound))
+}
+
+async fn cors(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    h.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("Location, Link, ETag"),
+    );
+    res
+}
+
+fn preflight() -> Response {
+    (
+        StatusCode::NO_CONTENT,
+        [
+            (
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                "OPTIONS, GET, POST, PATCH, DELETE",
+            ),
+            (
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                "Authorization, Content-Type, If-Match",
+            ),
+            (header::ACCESS_CONTROL_MAX_AGE, "86400"),
+        ],
+    )
+        .into_response()
+}
+
+async fn redirect(uri: Uri) -> Response {
+    let to = match uri.query() {
+        Some(q) => format!("/live/?{q}"),
+        None => "/live/".to_owned(),
+    };
+    (StatusCode::FOUND, [(header::LOCATION, to)]).into_response()
+}
+
+async fn page() -> Response {
+    ([(header::CACHE_CONTROL, "no-cache")], Html(PLAYER)).into_response()
+}
+
+fn host_ip(headers: &HeaderMap) -> Option<IpAddr> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    if let Ok(addr) = host.parse::<SocketAddr>() {
+        return Some(addr.ip());
+    }
+    host.trim_matches(['[', ']']).parse().ok()
+}
+
+async fn whep(State(feed): State<Feed>, req: Request) -> Response {
+    let method = req.method().as_str();
+    if method == "OPTIONS" {
+        return preflight();
+    }
+    if method != "POST" {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    let local = req
+        .extensions()
+        .get::<ConnectInfo<LocalAddr>>()
+        .and_then(|c| c.0 .0)
+        .map(|a| a.ip());
+    let how = advertise(&feed.inner.opts, local, host_ip(req.headers()));
+    let body = match axum::body::to_bytes(req.into_body(), 1 << 20).await {
+        Ok(body) => body,
+        Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    };
+    let Ok(offer) = String::from_utf8(body.to_vec()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    match open_session(&feed.inner, offer, how).await {
+        Ok((id, answer)) => (
+            StatusCode::CREATED,
+            [
+                (header::CONTENT_TYPE, "application/sdp".to_owned()),
+                (header::LOCATION, format!("/live/whep/{id}")),
+            ],
+            answer,
+        )
+            .into_response(),
+        Err(err) => {
+            // A bad offer is the client's; anything else is ours.
+            let code = if err.to_string() == "offer" {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            (code, format!("{err:#}")).into_response()
+        }
+    }
+}
+
+async fn whep_session(State(feed): State<Feed>, Path(id): Path<String>, req: Request) -> Response {
+    match req.method().as_str() {
+        "OPTIONS" => preflight(),
+        // Trickle ICE: nothing to add, the answer was complete.
+        "PATCH" => StatusCode::NO_CONTENT.into_response(),
+        "DELETE" => {
+            if feed.inner.remove(&id) {
+                StatusCode::OK.into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+        _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+    }
+}

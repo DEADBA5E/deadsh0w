@@ -1,148 +1,372 @@
-//! deadsh0w's Android app: the tracker. A native activity that reads the
-//! decks with prodjlink and draws the tracker UI with egui (wgpu). The
-//! MilkDrop renderer plugs in beside this later.
+//! DEADSH0W on Android. The droid's own screen draws the tracker (egui); the
+//! renderer (V1Z's MilkDrop) never draws there: its finished frame goes to
+//! the external display, to the stream, and into the tracker's small preview.
+//! The decks are read in-process by `prodjlink`.
 
 #![cfg(target_os = "android")]
 
-mod deck;
-mod ui;
+mod bundle;
+mod input;
+mod link;
+mod model;
+mod output;
+mod paint;
+mod shim;
+mod show;
+mod stream;
 
-use android_activity::{AndroidApp, MainEvent, PollEvent};
-use raw_window_handle::HasWindowHandle;
-use std::sync::{Arc, Mutex};
+use android_activity::input::InputEvent;
+use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent, WindowManagerFlags};
+use ndk::native_window::NativeWindow;
+use paint::{Blit, Painter};
+use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+use render::{Compositor, Options, Target};
+use show::Show;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use tracker::{CueAction, Intent, Tracker};
 
-/// The on-air frame size, fixed for v0.
-const SIZE: [u32; 2] = [1280, 720];
+/// The renderer's finished frame: what the display and the stream are cut from.
+const OUTPUT: (u32, u32) = (1920, 1080);
+/// What MilkDrop itself draws at, before it is scaled up.
+const SCENE: (u32, u32) = (1280, 720);
+const POLL_UNPACKING: Duration = Duration::from_millis(50);
 
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
-    let deck = deck::spawn();
-    let code = match run(&app, deck) {
+    let code = match run(&app) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("deadsh0w: {e}");
+            eprintln!("deadsh0w: {e:#}");
             1
         }
     };
-    // MilkDrop allows one instance per process; Android starts the next
-    // activity in this one.
+    // ! MilkDrop allows one instance per process, and Android would start the next activity in this one.
     std::process::exit(code);
 }
 
-fn run(app: &AndroidApp, deck: Arc<Mutex<deck::DeckState>>) -> Result<(), String> {
-    let window = app
-        .native_window()
-        .as_ref()
-        .ok_or("no native window")?
-        .clone();
+pub(crate) fn property(name: &str) -> Option<String> {
+    let name = std::ffi::CString::new(name).ok()?;
+    let mut buf = [0u8; libc::PROP_VALUE_MAX as usize];
+    let n = unsafe { libc::__system_property_get(name.as_ptr(), buf.as_mut_ptr().cast()) };
+    (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
 
-    let instance = wgpu::Instance::default();
-    let handle = window
-        .window_handle()
-        .map_err(|e| format!("window handle: {e}"))?;
-    let surface = instance
-        .create_surface(handle)
-        .map_err(|e| format!("surface: {e}"))?;
+fn size_property(name: &str) -> Option<(u32, u32)> {
+    property(name).and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+}
 
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: Some(&surface),
-        force_fallback_adapter: false,
-    }))
-    .ok_or("no adapter")?;
+fn surface_on(instance: &wgpu::Instance, window: &NativeWindow) -> anyhow::Result<wgpu::Surface<'static>> {
+    let raw = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.ptr().cast()));
+    Ok(unsafe { instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle { raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())), raw_window_handle: raw }) }?)
+}
 
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
-            .map_err(|e| format!("device: {e}"))?;
+/// A window the app presents to: the droid's screen or the external display.
+struct Screen {
+    config: wgpu::SurfaceConfiguration,
+    surface: wgpu::Surface<'static>,
+    _window: NativeWindow,
+}
 
-    let caps = surface.get_capabilities(&adapter);
-    let format = caps.formats[0];
-    let mut config = wgpu::SurfaceConfiguration {
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        format,
-        width: SIZE[0],
-        height: SIZE[1],
-        present_mode: wgpu::PresentMode::Fifo,
-        alpha_mode: caps.alpha_modes[0],
-        view_formats: vec![],
-        desired_maximum_frame_latency: 2,
-    };
-    surface.configure(&device, &config);
-
-    let egui = egui::Context::default();
-    let mut renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
-
-    let mut running = true;
-    while running {
-        let mut quit = false;
-        app.poll_events(None, |event| match event {
-            PollEvent::Event(MainEvent::Destroy)
-            | PollEvent::Event(MainEvent::TerminateWindow { .. }) => quit = true,
-            _ => {}
-        });
-        if quit {
-            running = false;
-            break;
-        }
-
-        // Build the tracker UI.
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(SIZE[0] as f32, SIZE[1] as f32),
-        ));
-        let output = egui.run(raw, |ctx| ui::tracker(ctx, &deck));
-        let jobs = egui.tessellate(output.shapes, egui.pixels_per_point());
-
-        // Draw it to the surface.
-        let frame = match surface.get_current_texture() {
-            Ok(f) => f,
-            Err(_) => {
-                surface.configure(&device, &config);
-                continue;
-            }
+impl Screen {
+    fn new(instance: &wgpu::Instance, gpu: &render::Gpu, window: NativeWindow, size: (u32, u32), smooth: bool) -> anyhow::Result<Self> {
+        let surface = surface_on(instance, &window)?;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        anyhow::ensure!(!caps.formats.is_empty(), "the GPU can't present to this window");
+        let format = caps.formats.iter().copied().find(|f| f.remove_srgb_suffix() == *f).unwrap_or(caps.formats[0]);
+        // ! Only the output waits for its display's refresh; the tracker must never hold the renderer back.
+        let present_mode = if smooth || !caps.present_modes.contains(&wgpu::PresentMode::Mailbox) { wgpu::PresentMode::Fifo } else { wgpu::PresentMode::Mailbox };
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.0.max(1),
+            height: size.1.max(1),
+            present_mode,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            color_space: Default::default(),
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: SIZE,
-            pixels_per_point: egui.pixels_per_point(),
-        };
-        for (id, delta) in &output.textures_delta.set {
-            renderer.update_texture(&device, &queue, *id, delta);
-        }
-        renderer.update_buffers(&device, &queue, &mut enc, &jobs, &screen);
-
-        {
-            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            renderer.render(&mut rp, &jobs, &screen);
-        }
-
-        queue.submit(Some(enc.finish()));
-        frame.present();
-
-        for id in &output.textures_delta.free {
-            renderer.free_texture(id);
-        }
-
-        std::thread::sleep(std::time::Duration::from_millis(16));
+        surface.configure(&gpu.device, &config);
+        Ok(Self { config, surface, _window: window })
     }
 
-    Ok(())
+    fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+        if size != (self.config.width, self.config.height) && size.0 > 0 && size.1 > 0 {
+            (self.config.width, self.config.height) = size;
+            self.surface.configure(device, &self.config);
+        }
+    }
+
+    fn frame(&self, device: &wgpu::Device) -> Option<wgpu::SurfaceTexture> {
+        match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+            _ => {
+                self.surface.configure(device, &self.config);
+                None
+            }
+        }
+    }
+}
+
+/// Everything that exists once the bundle is unpacked and the GPU is up.
+struct Stage {
+    blit: Blit,
+    comp: Compositor,
+    frame: wgpu::BindGroup,
+    model: model::Builder,
+    painter: Option<Painter>,
+    preview: Option<egui::TextureId>,
+    show: Show,
+    stream: Option<stream::Stream>,
+    tracker: Tracker,
+    blackout: bool,
+}
+
+impl Stage {
+    fn new(app: &AndroidApp, instance: &wgpu::Instance, files: &bundle::Files) -> anyhow::Result<Self> {
+        let size = size_property("debug.deadsh0w.output").unwrap_or(OUTPUT);
+        let scene = size_property("debug.deadsh0w.scene").unwrap_or(SCENE);
+        let comp = Compositor::new(Options { target: Target::Offscreen { instance: instance.clone() }, size, scene_size: scene, frame_latency: 2, grade_table: true })?;
+        eprintln!("deadsh0w: output {}x{}, scene {:?}", size.0, size.1, comp.scene_size());
+        let show = Show::new(&comp, files)?;
+        let blit = Blit::new(&comp.gpu().device);
+        let out = comp.output_texture().ok_or_else(|| anyhow::anyhow!("the compositor has no offscreen frame"))?;
+        let frame = blit.bind(&comp.gpu().device, out);
+        let stream = match stream::Stream::start() {
+            Ok(s) => Some(s),
+            Err(e) => {
+                show.hub().log("stream", hud::Level::Warn, format!("no stream: {e:#}"));
+                None
+            }
+        };
+        let cues = app.external_data_path().or_else(|| app.internal_data_path()).map(|p| p.join("cues"));
+        let presets = show.presets();
+        Ok(Self { blit, comp, frame, model: model::Builder::new(presets), painter: None, preview: None, show, stream, tracker: Tracker::new(cues), blackout: false })
+    }
+
+    fn fire(&mut self, action: CueAction) {
+        use hud::Action;
+        self.show.hub().log("cue", hud::Level::Info, action.label());
+        if self.blackout && action != CueAction::Blackout {
+            self.blackout = false;
+            self.show.blackout(false);
+        }
+        match action {
+            CueAction::PresetNext => self.show.act(Action::PresetNext),
+            CueAction::PresetRandom => self.show.act(Action::PresetRandom),
+            CueAction::Preset(name) => self.show.act(Action::PresetLoad(name)),
+            CueAction::Cut(name) => self.show.act(Action::CutLoad(name)),
+            CueAction::Blackout => {
+                self.blackout = !self.blackout;
+                self.show.blackout(self.blackout);
+            }
+        }
+    }
+}
+
+struct Host {
+    app: AndroidApp,
+    display: Option<Screen>,
+    display_seen: u64,
+    egui: egui::Context,
+    events: Vec<egui::Event>,
+    finger: Option<i32>,
+    instance: wgpu::Instance,
+    screen: Option<Screen>,
+    stage: Option<Stage>,
+    start: Instant,
+    unpacking: Option<JoinHandle<anyhow::Result<bundle::Files>>>,
+    window: bool,
+}
+
+impl Host {
+    fn scale(&self) -> f32 {
+        (self.app.config().density().unwrap_or(420) as f32 / 160.0).clamp(1.0, 4.0)
+    }
+
+    fn build(&mut self) -> anyhow::Result<()> {
+        if self.stage.is_some() || !self.unpacking.as_ref().is_some_and(JoinHandle::is_finished) {
+            return Ok(());
+        }
+        let files = self.unpacking.take().unwrap().join().map_err(|_| anyhow::anyhow!("unpacking panicked"))??;
+        self.stage = Some(Stage::new(&self.app, &self.instance, &files)?);
+        Ok(())
+    }
+
+    /// Keep the two windows in step with what Android has given us.
+    fn windows(&mut self) {
+        let Some(stage) = &mut self.stage else { return };
+        let gpu = stage.comp.gpu();
+        match (self.window, &mut self.screen, self.app.native_window()) {
+            (true, None, Some(window)) => {
+                let size = (window.width() as u32, window.height() as u32);
+                match Screen::new(&self.instance, gpu, window, size, false) {
+                    Ok(screen) => {
+                        if stage.painter.as_ref().is_none_or(|p| p.format() != screen.config.format) {
+                            let mut painter = Painter::new(&gpu.device, screen.config.format);
+                            stage.preview = stage.comp.output_texture().map(|t| painter.register(&gpu.device, t));
+                            stage.painter = Some(painter);
+                            // ! A new painter has none of egui's textures, so egui must send them all again.
+                            self.egui = egui::Context::default();
+                        }
+                        self.screen = Some(screen);
+                    }
+                    Err(e) => eprintln!("deadsh0w: the droid screen: {e:#}"),
+                }
+            }
+            (true, Some(screen), Some(window)) => screen.resize(&gpu.device, (window.width() as u32, window.height() as u32)),
+            (false, _, _) | (_, _, None) => self.screen = None,
+        }
+        if let Some(change) = output::changed(&mut self.display_seen) {
+            self.display = None;
+            output::released(self.display_seen);
+            if let Some((window, w, h)) = change {
+                match Screen::new(&self.instance, gpu, window, (w, h), true) {
+                    Ok(d) => {
+                        stage.show.hub().log("output", hud::Level::Info, format!("external display {w}x{h}"));
+                        self.display = Some(d);
+                    }
+                    Err(e) => stage.show.hub().log("output", hud::Level::Warn, format!("external display: {e:#}")),
+                }
+            } else {
+                stage.show.hub().log("output", hud::Level::Info, "external display gone");
+            }
+        }
+    }
+
+    fn input(&mut self) {
+        let scale = self.scale();
+        let Ok(mut events) = self.app.input_events_iter() else { return };
+        while events.next(|event| match event {
+            InputEvent::MotionEvent(motion) => {
+                input::touch(motion, scale, &mut self.finger, &mut self.events);
+                InputStatus::Handled
+            }
+            _ => InputStatus::Unhandled,
+        }) {}
+    }
+
+    fn frame(&mut self) -> anyhow::Result<()> {
+        let scale = self.scale();
+        let Some(stage) = &mut self.stage else { return Ok(()) };
+        stage.show.frame(&mut stage.comp)?;
+
+        let state = stage.show.hub().state();
+        let model = stage.model.build(&state, stage.show.decks());
+        for action in stage.tracker.due(&model) {
+            stage.fire(action);
+        }
+
+        let instance = &self.instance;
+        if let Some(stream) = &mut stage.stream {
+            let gpu = stage.comp.gpu();
+            if let Some(said) = stream.tend(&gpu.device, &gpu.adapter, |w| surface_on(instance, w)) {
+                stage.show.hub().log("stream", hud::Level::Info, said);
+            }
+        }
+
+        let gpu = stage.comp.gpu();
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let mut presents = vec![];
+        let mut paced = false;
+
+        if let Some(display) = &self.display
+            && let Some(tex) = display.frame(&gpu.device)
+        {
+            stage.blit.draw(&gpu.device, &mut enc, &stage.frame, &tex.texture.create_view(&Default::default()), display.config.format);
+            presents.push(tex);
+            paced = true;
+        }
+
+        if let Some(encoder) = stage.stream.as_mut().and_then(|s| s.encoder.as_mut())
+            && encoder.due(Instant::now())
+            && let Some(surface) = &encoder.surface
+            && let wgpu::CurrentSurfaceTexture::Success(tex) | wgpu::CurrentSurfaceTexture::Suboptimal(tex) = surface.get_current_texture()
+        {
+            stage.blit.draw(&gpu.device, &mut enc, &stage.frame, &tex.texture.create_view(&Default::default()), encoder.format);
+            presents.push(tex);
+        }
+
+        let mut intents = vec![];
+        if let (Some(screen), Some(painter)) = (&self.screen, &mut stage.painter)
+            && let Some(tex) = screen.frame(&gpu.device)
+        {
+            let size = [screen.config.width, screen.config.height];
+            let content = self.app.content_rect();
+            let inset = egui::Rect::from_min_max(egui::pos2(content.left as f32 / scale, content.top as f32 / scale), egui::pos2(content.right as f32 / scale, content.bottom as f32 / scale));
+            let full = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32 / scale, size[1] as f32 / scale));
+            let now = self.start.elapsed().as_secs_f64();
+            let mut raw = egui::RawInput { screen_rect: Some(if inset.is_positive() { inset.intersect(full) } else { full }), time: Some(now), events: std::mem::take(&mut self.events), ..Default::default() };
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
+            let (tracker, preview) = (&mut stage.tracker, stage.preview);
+            let out = self.egui.run_pass(raw, |ctx| intents = tracker.ui(ctx, &model, preview, now));
+            let jobs = self.egui.tessellate(out.shapes, out.pixels_per_point);
+            painter.paint(&gpu.device, &gpu.queue, &mut enc, &tex.texture.create_view(&Default::default()), size, out.pixels_per_point, &jobs, &out.textures_delta);
+            presents.push(tex);
+        } else {
+            self.events.clear();
+        }
+
+        gpu.queue.submit([enc.finish()]);
+        for tex in presents {
+            gpu.queue.present(tex);
+        }
+
+        for intent in intents {
+            match intent {
+                Intent::Focus(player) => stage.model.focus(player),
+                Intent::Fire(action) => stage.fire(action),
+            }
+        }
+        // ! The external display's refresh paces the loop when there is one; otherwise the show's own clock does.
+        let wait = stage.show.wait();
+        if !paced {
+            std::thread::sleep(wait);
+        }
+        Ok(())
+    }
+}
+
+fn run(app: &AndroidApp) -> anyhow::Result<()> {
+    app.set_window_flags(WindowManagerFlags::KEEP_SCREEN_ON | WindowManagerFlags::FULLSCREEN, WindowManagerFlags::empty());
+    let unpacker = app.clone();
+    let mut host = Host {
+        app: app.clone(),
+        display: None,
+        display_seen: 0,
+        egui: egui::Context::default(),
+        events: vec![],
+        finger: None,
+        instance: render::instance(),
+        screen: None,
+        stage: None,
+        start: Instant::now(),
+        unpacking: Some(std::thread::spawn(move || bundle::unpack(&unpacker))),
+        window: false,
+    };
+    loop {
+        let mut quit = false;
+        let wait = if host.stage.is_some() { Duration::ZERO } else { POLL_UNPACKING };
+        app.poll_events(Some(wait), |event| {
+            if let PollEvent::Main(event) = event {
+                match event {
+                    MainEvent::InitWindow { .. } => host.window = true,
+                    MainEvent::TerminateWindow { .. } => {
+                        host.window = false;
+                        host.screen = None;
+                    }
+                    MainEvent::Destroy => quit = true,
+                    _ => {}
+                }
+            }
+        });
+        if quit {
+            return Ok(());
+        }
+        host.build()?;
+        host.windows();
+        host.input();
+        host.frame()?;
+    }
 }
