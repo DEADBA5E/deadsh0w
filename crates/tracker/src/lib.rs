@@ -75,6 +75,12 @@ pub struct Model {
     /// The lane shows a live input, not a track: its tempo is set by hand
     /// (the host takes `live.slower`, `live.faster` and `live.tap`).
     pub live: bool,
+    /// The microphone's tape, when the lane is the live input: how many of
+    /// `detail`'s columns have been heard (the rest are silence), and the
+    /// tape's grid version, which changes when the tape starts over or its
+    /// grid is re-laid. Both stay 0 for a track read from a deck.
+    pub tape: u32,
+    pub tape_grid: u64,
     /// Current preset name, display only.
     pub preset: String,
     pub cut: String,

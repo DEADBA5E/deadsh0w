@@ -2,8 +2,8 @@
 //! compiled for a browser (crates/trackweb); these routes feed it the model
 //! this app draws from and take back what was touched there.
 
-use axum::extract::State;
-use axum::http::{StatusCode, header};
+use axum::extract::{Query, State};
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -22,6 +22,14 @@ const EVERY: Duration = Duration::from_millis(50);
 pub enum Msg {
     Intent(Intent),
     Sheet(Sheet),
+}
+
+/// A range of the tape's columns, as the browser asks for the ones it lacks.
+#[derive(serde::Deserialize)]
+struct Columns {
+    #[serde(default)]
+    from: usize,
+    to: Option<usize>,
 }
 
 #[derive(Default)]
@@ -77,6 +85,19 @@ impl Remote {
                 get(|State(r): State<Remote>| async move { json(r.read(|s| s.heavy.clone())) }),
             )
             .route(
+                "/api/tracker/columns",
+                get(|Query(q): Query<Columns>| async move {
+                    typed(
+                        "application/json",
+                        serde_json::to_string(&crate::mic::range(
+                            q.from,
+                            q.to.unwrap_or(usize::MAX),
+                        ))
+                        .unwrap_or_default(),
+                    )
+                }),
+            )
+            .route(
                 "/api/tracker/cues",
                 get(|State(r): State<Remote>| async move { json(r.read(|s| s.sheet.clone())) })
                     .post(
@@ -111,7 +132,7 @@ impl Publisher {
             let stamp = tracker.stamp();
             let live = Live::of(model, stamp);
             let text = serde_json::to_string(&live).unwrap_or_default();
-            let key = (model.track.clone(), live.shape);
+            let key = (model.track.clone(), live.shape, model.tape_grid);
             let heavy = (key != self.heavy).then(|| {
                 self.heavy = key;
                 serde_json::to_string(&Heavy::of(model)).unwrap_or_default()

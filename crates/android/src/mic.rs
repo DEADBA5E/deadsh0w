@@ -216,6 +216,16 @@ pub fn columns(have: usize, into: &mut [[u8; 3]]) -> usize {
     })
 }
 
+/// The tape's columns `[from, to)`, for a browser to fill only what it lacks.
+pub fn range(from: usize, to: usize) -> Vec<[u8; 3]> {
+    tape(|t| {
+        if from >= to || from >= t.columns.len() {
+            return Vec::new();
+        }
+        t.columns[from..to.min(t.columns.len())].to_vec()
+    })
+}
+
 /// The time of every beat on the tape, in ms.
 pub fn grid(live: &Live) -> Vec<u32> {
     let period = 60_000.0 / f64::from(live.bpm);

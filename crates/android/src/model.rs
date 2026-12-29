@@ -209,6 +209,8 @@ impl Builder {
             m.detail
                 .resize(crate::mic::TAPE_MS as usize * 150 / 1000, [0; 3]);
             self.taped.0 = crate::mic::columns(self.taped.0, &mut m.detail);
+            m.tape = self.taped.0 as u32;
+            m.tape_grid = live.grid;
             m.focus = crate::mic::PLAYER;
             m.position_ms = live.position_ms;
             m.beat = live.beat;
@@ -218,6 +220,8 @@ impl Builder {
             return self.finish(state, blackout);
         }
         m.focus = focus.into();
+        m.tape = 0;
+        m.tape_grid = 0;
         m.position_ms = deck.map_or(0, |d| d.position);
         m.beat = deck.map_or(0, |d| d.beat);
         m.playing = deck.is_some_and(|d| d.playing);

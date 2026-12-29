@@ -22,6 +22,10 @@ struct Inbox {
     live_out: bool,
     heavy_out: bool,
     sheet_out: bool,
+    /// The tape's columns fetched for a range, with the grid version they
+    /// were asked under and the index they start at.
+    columns: Option<(u64, u32, Vec<[u8; 3]>)>,
+    columns_out: bool,
 }
 
 struct App {
@@ -38,6 +42,10 @@ struct App {
     thumbs_for: usize,
     /// Scene pictures asked for, once each.
     pictures: std::collections::HashSet<String>,
+    /// The tape's waveform, as this tracker holds it: how many of the heavy
+    /// detail's columns are heard, and the grid version they belong to.
+    tape: u32,
+    tape_grid: u64,
 }
 
 fn get<T: serde::de::DeserializeOwned + Send + 'static>(
@@ -98,27 +106,50 @@ impl App {
             sent: f64::MIN,
             thumbs_for: 0,
             pictures: Default::default(),
+            tape: 0,
+            tape_grid: 0,
         }
     }
 
     fn take(&mut self, ctx: &egui::Context, now: f64) {
-        let (live, heavy, thumbs) = {
+        let (live, heavy, thumbs, columns) = {
             let mut inbox = self.inbox.lock().unwrap();
             (
                 inbox.live.take(),
                 inbox.heavy.take(),
                 std::mem::take(&mut inbox.thumbs),
+                inbox.columns.take(),
             )
         };
         let mut changed = !thumbs.is_empty();
         self.model.thumbs.extend(thumbs);
         if let Some(heavy) = heavy {
             self.heavy = heavy;
+            // the heavy half is the tape's base: where its waveform stood
+            // when the droid wrote it out
+            self.tape = self.heavy.tape;
+            self.tape_grid = self.heavy.tape_grid;
             changed = true;
         }
         if let Some(live) = live {
             self.live = live;
             changed = true;
+        }
+        if let Some((grid, from, cols)) = columns {
+            // splice them in, unless the tape moved on since they were asked
+            if grid == self.tape_grid {
+                let full = self.live.shape[1];
+                let detail = &mut self.heavy.detail;
+                if detail.len() < full {
+                    detail.resize(full, [0; 3]);
+                }
+                let end = ((from as usize) + cols.len()).min(detail.len());
+                if (from as usize) < end {
+                    detail[from as usize..end].copy_from_slice(&cols[..end - from as usize]);
+                }
+                self.tape = self.tape.max(end as u32);
+                changed = true;
+            }
         }
         if changed {
             let thumbs = std::mem::take(&mut self.model.thumbs);
@@ -155,6 +186,25 @@ impl App {
                 inbox.heavy_out = false;
                 if heavy.is_some() {
                     inbox.heavy = heavy;
+                }
+            });
+        }
+        if !inbox.columns_out
+            && self.live.model.live
+            && self.live.model.tape_grid == self.tape_grid
+            && self.live.model.tape > self.tape
+        {
+            inbox.columns_out = true;
+            let grid = self.tape_grid;
+            let from = self.tape;
+            let to = self.live.model.tape;
+            let url = format!("/api/tracker/columns?from={from}&to={to}");
+            let inbox = self.inbox.clone();
+            get::<Vec<[u8; 3]>>(ctx, &url, move |cols| {
+                let mut inbox = inbox.lock().unwrap();
+                inbox.columns_out = false;
+                if let Some(cols) = cols {
+                    inbox.columns = Some((grid, from, cols));
                 }
             });
         }

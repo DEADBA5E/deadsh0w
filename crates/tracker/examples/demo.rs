@@ -94,6 +94,8 @@ fn model(at_ms: f64) -> Model {
     };
     Model {
         live: false,
+        tape: 0,
+        tape_grid: 0,
         detail: Vec::new(),
         grid: Vec::new(),
         decks: vec![
