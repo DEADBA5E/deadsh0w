@@ -46,6 +46,12 @@ the activity, no sidecar processes.
   canvas. The phone's WebView runs V1Z's display page on a display nobody
   sees; each frame is laid over MilkDrop, so a cut is in everything the
   renderer puts out.
+- **the HUD** is V1Z's own (now playing, track IDs, meters), drawn natively
+  by the droid as a layer over the cuts: the WebView's frames come back
+  opaque, and brightness keying can't keep a HUD's dark plates and exact
+  colors, so the droid draws it from the hub state with true alpha. HUD mode
+  (full panel / compact strip / hidden), HUD opacity and ID (the track IDs)
+  are in the MIX drawer. The QR stays the droid's own, at the bottom right.
 - **the renderer never draws on the droid's screen.** V1Z's MilkDrop composes
   offscreen; the finished frame goes to the external display (HDMI, cast), to
   the stream, and into the tracker's small preview.

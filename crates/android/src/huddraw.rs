@@ -1,0 +1,118 @@
+//! V1Z's HUD as a layer of its own, drawn natively in Rust from the hub
+//! state. The WebView runs only the cuts (its page hides the HUD); the HUD is
+//! drawn here with true alpha — dark text plates and exact colors — which
+//! brightness keying on the WebView's opaque frames can't give.
+//!
+//! The drawing itself is the pure `hudlayer` crate, so it is unit-tested and
+//! rendered headless to PNGs without a phone.
+
+use hud::protocol::HudMode;
+use hudlayer::{Deck, Mode, Spec, Track};
+use render::LayerSlot;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The HUD is authored for the droid's 1080p output, like the native QR.
+const FRAME: (u32, u32) = (1920, 1080);
+/// The meters move every frame; redraw them at most this often.
+const METER_EVERY: Duration = Duration::from_millis(66);
+
+pub struct Hud {
+    pub slot: Arc<LayerSlot>,
+    last: Option<Spec>,
+    last_meters: [f32; 3],
+    drawn: Instant,
+}
+
+impl Hud {
+    pub fn new() -> Self {
+        Self {
+            slot: LayerSlot::new(),
+            last: None,
+            last_meters: [0.0; 3],
+            drawn: Instant::now(),
+        }
+    }
+
+    /// Put the HUD the hub describes on the layer, redrawing only when its
+    /// content changes (or the meters moved and a little time has passed).
+    pub fn tend(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        state: &hud::State,
+        meters: [f32; 3],
+    ) {
+        let spec = Spec {
+            mode: match state.mode {
+                HudMode::Full => Mode::Full,
+                HudMode::Compact => Mode::Compact,
+                HudMode::Hidden => Mode::Hidden,
+            },
+            opacity: state.hud_opacity,
+            show_ids: state.id,
+            now: Track {
+                artist: state.now.artist.clone(),
+                title: state.now.title.clone(),
+            },
+            playing: track_ids(state),
+            meters,
+        };
+        let content = self.last.as_ref().is_none_or(|l| !l.same_content(&spec));
+        let meters_moved = meters_changed(self.last_meters, meters);
+        if !content && !(meters_moved && self.drawn.elapsed() >= METER_EVERY) {
+            return;
+        }
+        let pixels = hudlayer::render(&spec, FRAME.0, FRAME.1);
+        let extent = wgpu::Extent3d {
+            width: FRAME.0,
+            height: FRAME.1,
+            depth_or_array_layers: 1,
+        };
+        let _ = self.slot.publish(
+            device,
+            queue,
+            extent,
+            wgpu::TextureFormat::Rgba8Unorm,
+            |_, texture| {
+                queue.write_texture(
+                    texture.as_image_copy(),
+                    &pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(FRAME.0 * 4),
+                        rows_per_image: None,
+                    },
+                    extent,
+                );
+            },
+        );
+        self.last = Some(spec);
+        self.last_meters = meters;
+        self.drawn = Instant::now();
+    }
+}
+
+/// The tracks the page shows as IDs, mirroring V1Z's `tracksOf`.
+fn track_ids(state: &hud::State) -> Vec<Track> {
+    let now = Track {
+        artist: state.now.artist.clone(),
+        title: state.now.title.clone(),
+    };
+    let decks: Vec<Deck> = state
+        .decks
+        .iter()
+        .map(|d| Deck {
+            player: d.player,
+            playing: d.playing,
+            on_air: d.on_air,
+            artist: d.artist.clone(),
+            title: d.title.clone(),
+        })
+        .collect();
+    hudlayer::tracks_of(&now, &decks, state.focus)
+}
+
+fn meters_changed(a: [f32; 3], b: [f32; 3]) -> bool {
+    (0..3).any(|i| (a[i] - b[i]).abs() >= 0.02)
+}

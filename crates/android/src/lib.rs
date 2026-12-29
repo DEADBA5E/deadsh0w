@@ -8,6 +8,7 @@
 mod bundle;
 mod controls;
 mod cuts;
+mod huddraw;
 mod input;
 mod lights;
 mod link;
@@ -158,6 +159,7 @@ struct Stage {
     blit: Blit,
     comp: Compositor,
     frame: wgpu::BindGroup,
+    hud: huddraw::Hud,
     model: model::Builder,
     painter: Option<Painter>,
     preview: Option<egui::TextureId>,
@@ -226,6 +228,9 @@ impl Stage {
         // V1Z's cuts: the page the WebView runs draws them, the hub deals them.
         let web = webcuts::WebCuts::new();
         comp.add_layer(web.slot.clone());
+        // V1Z's HUD, drawn natively over the cuts: real alpha, exact colors.
+        let hud = huddraw::Hud::new();
+        comp.add_layer(hud.slot.clone());
         let qr = qr::Qr::new();
         comp.add_layer(qr.slot.clone());
         let names = cuts::web_names(&files.root);
@@ -238,6 +243,7 @@ impl Stage {
             blit,
             comp,
             frame,
+            hud,
             model: model::Builder::new(presets, names),
             painter: None,
             preview: None,
@@ -408,6 +414,8 @@ impl Host {
             stage
                 .web
                 .tend(&gpu.device, &gpu.queue, stage.comp.palette());
+            let meters = stage.show.meters();
+            stage.hud.tend(&gpu.device, &gpu.queue, &state, meters);
             let code = state.qr.unwrap_or(false).then_some(state.url.as_str());
             stage.qr.tend(&gpu.device, &gpu.queue, code);
             stage.scenes.tend(

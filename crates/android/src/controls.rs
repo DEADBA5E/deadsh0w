@@ -3,7 +3,7 @@
 //! state, so the two always agree.
 
 use crate::show::Show;
-use hud::protocol::ArtEffect;
+use hud::protocol::{ArtEffect, HudMode};
 use tracker::{Control, Setting};
 
 const EFFECTS: [(&str, ArtEffect); 6] = [
@@ -14,6 +14,14 @@ const EFFECTS: [(&str, ArtEffect); 6] = [
     ("pixel", ArtEffect::Pixel),
     ("ascii", ArtEffect::Ascii),
 ];
+
+fn mode_name(m: HudMode) -> &'static str {
+    match m {
+        HudMode::Full => "full",
+        HudMode::Compact => "compact",
+        HudMode::Hidden => "hidden",
+    }
+}
 
 fn control(key: &str, label: &str, value: Setting) -> Control {
     Control {
@@ -73,6 +81,19 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
         control("auto", "AUTO", Setting::On(s.auto_switch)),
         control("autopilot", "AUTOPILOT", Setting::On(s.autopilot)),
         control("qr", "QR", Setting::On(s.qr.unwrap_or(false))),
+        control("hud.id", "ID", Setting::On(s.id)),
+        Control {
+            options: ["full", "compact", "hidden"]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            ..control(
+                "hud.mode",
+                "HUD MODE",
+                Setting::Pick(mode_name(s.mode).into()),
+            )
+        },
+        control("hud.opacity", "HUD", Setting::Level(s.hud_opacity)),
         control("viz.opacity", "V1Z", Setting::Level(s.viz_opacity)),
         control("art.opacity", "ART", Setting::Level(s.art_opacity)),
         control("cut.opacity", "CUT", Setting::Level(s.cut_opacity)),
@@ -128,7 +149,20 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
         }
         ("art.follow", Setting::On(on)) => hub.update(|s| s.art_follow = on),
         ("autopilot", Setting::On(on)) => hub.set_autopilot(on),
-        ("qr", Setting::On(on)) => hub.update(|s| s.qr = Some(on)),
+        ("qr", Setting::On(on)) => hub.update(|s| (s.qr, s.id) = (Some(on), s.id && !on)),
+        ("hud.id", Setting::On(on)) => {
+            hub.update(|s| (s.id, s.qr) = (on, s.qr.map(|qr| qr && !on)))
+        }
+        ("hud.mode", Setting::Pick(name)) => {
+            let mode = match name.as_str() {
+                "full" => HudMode::Full,
+                "compact" => HudMode::Compact,
+                "hidden" => HudMode::Hidden,
+                _ => return,
+            };
+            hub.update(|s| s.mode = mode);
+        }
+        ("hud.opacity", Setting::Level(v)) => hub.update(|s| s.hud_opacity = v.clamp(0.1, 1.0)),
         ("viz.opacity", Setting::Level(v)) => hub.update(|s| s.viz_opacity = v),
         ("art.opacity", Setting::Level(v)) => hub.update(|s| s.art_opacity = v),
         ("cut.opacity", Setting::Level(v)) => hub.update(|s| s.cut_opacity = v),

@@ -8,6 +8,7 @@ description = "DEADSH0W on Android: the tracker on the droid screen, the rendere
 # Built apart from the offline desktop workspace: run cargo from outside the
 # repo (android/build.sh does) so the vendored-sources config does not apply.
 [workspace]
+exclude = ["hudlayer"]
 
 [lib]
 name = "deadsh0w"
@@ -23,6 +24,7 @@ axum = "0.8"
 dmx = { path = "../../target/v1z/crates/dmx" }
 qrcode = { version = "0.14", default-features = false }
 hud = { path = "../../target/v1z/crates/hud" }
+hudlayer = { path = "hudlayer" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 jni-sys = "0.3"
 libc = "0.2"
