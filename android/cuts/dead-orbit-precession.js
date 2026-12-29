@@ -71,24 +71,27 @@ export default {
     const b = a * Math.sqrt(1 - E * E);
     const foc = a * E;
     const cap = Math.cos(ap), sap = Math.sin(ap);
+    // the sun sits at the shared focus, the rosette's ellipse centred on the
+    // frame: perihelion to the right, the focus a distance a·e toward it
+    const sux = cx + foc * cap, suy = cy + foc * sap;
 
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "lighter";
     ctx.lineJoin = ctx.lineCap = "round";
 
     // the sun at the focus
-    const sg = ctx.createRadialGradient(cx, cy, 0, cx, cy, 8 + 7 * beat);
+    const sg = ctx.createRadialGradient(sux, suy, 0, sux, suy, 8 + 7 * beat);
     sg.addColorStop(0, `rgba(255,255,248,${0.55 + 0.45 * beat})`);
     sg.addColorStop(1, "rgba(255,240,220,0)");
     ctx.fillStyle = sg;
-    ctx.beginPath(); ctx.arc(cx, cy, 8 + 7 * beat, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(sux, suy, 8 + 7 * beat, 0, TAU); ctx.fill();
 
     // the wheeling ellipse, several recent apsidal angles overlaid as the rosette
     const PETALS = 9;
     for (let p = 0; p < PETALS; p++) {
       const app = ap - p * dphi;          // older revolutions at earlier angles
       const cp = Math.cos(app), sp = Math.sin(app);
-      const ocx = cx - foc * cp, ocy = cy - foc * sp;
+      const ocx = cx, ocy = cy;
       const fade = (1 - p / PETALS);
       ctx.strokeStyle = `rgba(255,247,236,${(0.05 + 0.16 * fade) * (0.5 + 0.5 * c.mid)})`;
       ctx.lineWidth = 0.8 + 0.8 * fade * c.high;
@@ -100,8 +103,8 @@ export default {
     // the planet: mean anomaly uniform, eccentric anomaly from Kepler
     const Ec = keplerE(M, E);
     const x0 = a * (Math.cos(Ec) - E), y0 = b * Math.sin(Ec);
-    const px = cx + x0 * cap - y0 * sap;
-    const py = cy + x0 * sap + y0 * cap;
+    const px = sux + x0 * cap - y0 * sap;
+    const py = suy + x0 * sap + y0 * cap;
 
     // a short bright trace of the current revolution
     ctx.beginPath();
@@ -110,7 +113,7 @@ export default {
       const Mk = M - (k / TR) * TAU * 0.5;
       const Ek = keplerE(Mk, E);
       const tx = a * (Math.cos(Ek) - E), ty = b * Math.sin(Ek);
-      const qx = cx + tx * cap - ty * sap, qy = cy + tx * sap + ty * cap;
+      const qx = sux + tx * cap - ty * sap, qy = suy + tx * sap + ty * cap;
       k === TR ? ctx.moveTo(qx, qy) : ctx.lineTo(qx, qy);
     }
     ctx.strokeStyle = `rgba(255,250,242,${0.32 + 0.32 * c.high})`;

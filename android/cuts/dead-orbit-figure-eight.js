@@ -40,28 +40,31 @@ const SAMPLES = 720;                 // points per body per period
 let orbit = null;                    // Float32Array [SAMPLES][3][2], filled lazily
 
 function computeOrbit() {
-  let s = [
+  const s = new Float64Array([
     0.97000436, -0.24308753, -0.97000436, 0.24308753, 0, 0,            // positions
     0.4662036850, 0.4323657300, 0.4662036850, 0.4323657300, -0.93240737, -0.86473146, // velocities
-  ];
-  const acc = (p) => {
-    const a = [0, 0, 0, 0, 0, 0];
+  ]);
+  const ax = new Float64Array(6), k1 = new Float64Array(12), k2 = new Float64Array(12), k3 = new Float64Array(12), k4 = new Float64Array(12), w = new Float64Array(12);
+  const acc = (out, p) => {
+    out[0] = out[1] = out[2] = out[3] = out[4] = out[5] = 0;
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
       if (i === j) continue;
       const dx = p[2 * j] - p[2 * i], dy = p[2 * j + 1] - p[2 * i + 1];
       const r = Math.hypot(dx, dy), f = 1 / (r * r * r);
-      a[2 * i] += f * dx; a[2 * i + 1] += f * dy;
+      out[2 * i] += f * dx; out[2 * i + 1] += f * dy;
     }
-    return a;
   };
-  const deriv = (st) => st.slice(6).concat(acc(st));
-  const add = (a, b, k) => a.map((x, i) => x + b[i] * k);
+  const deriv = (out, st) => { for (let i = 0; i < 6; i++) out[i] = st[i + 6]; acc(ax, st); for (let i = 0; i < 6; i++) out[i + 6] = ax[i]; };
+  const scaleAdd = (out, base, kvec, k) => { for (let i = 0; i < 12; i++) out[i] = base[i] + kvec[i] * k; };
   const dt = PERIOD / SAMPLES;
   orbit = new Float32Array(SAMPLES * 6);
   for (let k = 0; k < SAMPLES; k++) {
     for (let i = 0; i < 6; i++) orbit[k * 6 + i] = s[i];
-    const k1 = deriv(s), k2 = deriv(add(s, k1, dt / 2)), k3 = deriv(add(s, k2, dt / 2)), k4 = deriv(add(s, k3, dt));
-    s = add(add(add(s, k1, dt / 6), k2, dt / 3), k3, dt / 6); s = add(s, k4, dt / 6);
+    deriv(k1, s);
+    scaleAdd(w, s, k1, dt / 2); deriv(k2, w);
+    scaleAdd(w, s, k2, dt / 2); deriv(k3, w);
+    scaleAdd(w, s, k3, dt);     deriv(k4, w);
+    for (let i = 0; i < 12; i++) s[i] += (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) * dt / 6;
   }
 }
 
@@ -92,7 +95,7 @@ export default {
       const k = d.age / (60 / r.bpm * 2);
       squeeze = 0.22 * (1 - k) * (1 - k);
     }
-    const sx = Math.min(w, h) * 0.46 * (1 - squeeze) * (0.92 + 0.2 * c.low);
+    const sx = Math.min(w, h) * 0.50 * (1 - squeeze) * (0.92 + 0.2 * c.low);
     const sy = sx * (0.34 + 0.06 * c.mid);   // the eight is three times wider than tall
     const beat = Math.pow(1 - c.phase, 2);
     const u = t / (PERIOD * 2.2) + c.bar * 0.0; // one lap every couple of periods of the music's choosing
@@ -104,8 +107,8 @@ export default {
     const P = (p) => [cx + p[0] * sx, cy + p[1] * sy];
 
     // the shared curve, faint: the path all three obey
-    ctx.strokeStyle = `rgba(255,246,232,${0.10 + 0.08 * c.mid})`;
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = `rgba(255,246,232,${0.16 + 0.10 * c.mid})`;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     for (let k = 0; k <= 240; k++) {
       const p = P(bodyAt(0, k / 240));
@@ -128,23 +131,25 @@ export default {
       ctx.stroke();
     }
 
-    // the three bodies, a third of a period apart, with smeared trails
+    // the three bodies, a third of a period apart, with smeared trails.
+    // All three trace the one shared curve (body 0's recorded orbit), so a
+    // body at phase u+b/3 sits at bodyAt(0, u+b/3).
     for (let b = 0; b < 3; b++) {
       const ub = u + b / 3;
       // trail: recent positions, fading
       ctx.beginPath();
       const TRAIL = 44;
       for (let k = TRAIL; k >= 0; k--) {
-        const p = P(bodyAt(b, ub - (k / TRAIL) * 0.16));
+        const p = P(bodyAt(0, ub - (k / TRAIL) * 0.16));
         k === TRAIL ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]);
       }
-      ctx.strokeStyle = `rgba(255,250,242,${0.30 + 0.30 * c.high})`;
-      ctx.lineWidth = 1.4 + 1.6 * c.high;
+      ctx.strokeStyle = `rgba(255,250,242,${0.34 + 0.34 * c.high})`;
+      ctx.lineWidth = 1.8 + 1.8 * c.high;
       ctx.stroke();
 
       // the bead
-      const p = P(bodyAt(b, ub));
-      const pr = (3.2 + 2.6 * c.full + 2.6 * beat) * (1 + 0.1 * b);
+      const p = P(bodyAt(0, ub));
+      const pr = (4.2 + 3.2 * c.full + 3.2 * beat) * (1 + 0.1 * b);
       const g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], pr * 3.2);
       g.addColorStop(0, `rgba(255,255,250,${0.55 + 0.4 * beat})`);
       g.addColorStop(0.35, `rgba(255,250,240,${0.28 + 0.2 * c.high})`);
