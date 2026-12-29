@@ -249,6 +249,9 @@ pub struct Tracker {
     beat_len: Option<f64>,
     // crossing detection
     last_pos: Option<f64>,
+    /// The wall clock (seconds) at the last `due_at` crossing check: a big
+    /// step in it says the render loop stalled, not that the deck sought.
+    last_now: Option<f64>,
     // view
     head: Playhead,
     live: bool,
@@ -294,6 +297,7 @@ impl Tracker {
             anchor: None,
             beat_len: None,
             last_pos: None,
+            last_now: None,
             head: Playhead::default(),
             live: true,
             view_ms: 0.0,
@@ -376,18 +380,25 @@ impl Tracker {
     /// re-arms; a jump forward of more than two beats fires nothing.
     pub fn due(&mut self, model: &Model) -> Vec<CueAction> {
         self.sync(model);
-        self.crossed(model, f64::from(model.position_ms))
+        // `due` has no wall clock: a later `due_at` starts its stall clock anew.
+        self.last_now = None;
+        self.crossed(model, f64::from(model.position_ms), false)
     }
 
     /// As [`Tracker::due`], on the playhead carried between the deck's
     /// reports to `now` (seconds on the caller's clock, the one `ui` gets):
-    /// a cue fires to the millisecond, not at the next report.
+    /// a cue fires to the millisecond, not at the next report. A forward jump
+    /// is read as a seek and fires nothing, unless the wall clock also jumped
+    /// (a stalled render loop): then the deck played through it and the cues
+    /// crossed inside fire late, once.
     pub fn due_at(&mut self, model: &Model, now: f64) -> Vec<CueAction> {
         self.sync(model);
         self.head
             .feed(model.position_ms, model.playing, model.tempo, now);
         let cur = self.head.at(now);
-        self.crossed(model, cur)
+        let stalled = self.last_now.is_some_and(|p| now - p >= logic::STALL_S);
+        self.last_now = Some(now);
+        self.crossed(model, cur, stalled)
     }
 
     /// Read the track's cues and delay from the store again: another tracker
@@ -412,10 +423,12 @@ impl Tracker {
         }
     }
 
-    fn crossed(&mut self, model: &Model, cur: f64) -> Vec<CueAction> {
+    fn crossed(&mut self, model: &Model, cur: f64, stalled: bool) -> Vec<CueAction> {
         let prev = self.last_pos.replace(cur);
-        match (prev, self.grid) {
-            (Some(prev), Some(grid)) if model.playing => due_cues(&self.cues, &grid, prev, cur),
+        match (prev, self.grid.as_ref()) {
+            (Some(prev), Some(grid)) if model.playing => {
+                due_cues(&self.cues, grid, prev, cur, stalled)
+            }
             _ => Vec::new(),
         }
     }
@@ -427,7 +440,7 @@ impl Tracker {
 
     /// The beat grid of the focused track, when its tempo is known.
     pub fn grid(&self) -> Option<Grid> {
-        self.grid
+        self.grid.clone()
     }
 
     pub fn selected(&self) -> Option<u64> {
@@ -488,7 +501,7 @@ impl Tracker {
         self.follow(model);
         // the delay moves the whole grid: lines, cues and all
         if let Some(grid) = &mut self.grid {
-            grid.anchor_ms += f64::from(self.delay_ms);
+            grid.shift(f64::from(self.delay_ms));
         }
     }
 
@@ -506,6 +519,7 @@ impl Tracker {
             self.anchor = None;
             self.beat_len = None;
             self.last_pos = None;
+            self.last_now = None;
             self.live = true;
             self.head.reset();
         }
@@ -527,16 +541,25 @@ impl Tracker {
                 }
             });
             self.anchor = Some(anchor_ms);
-            Grid { anchor_ms, beat_ms }
+            Grid::straight(anchor_ms, beat_ms)
         });
     }
 }
 
-/// The actions of the cues crossed going from `prev_ms` to `cur_ms`.
-pub fn due_cues(cues: &[Cue], grid: &Grid, prev_ms: f64, cur_ms: f64) -> Vec<CueAction> {
+/// The actions of the cues crossed going from `prev_ms` to `cur_ms`. A forward
+/// step of more than [`logic::JUMP_BEATS`] is a seek and fires nothing, unless
+/// `stalled`: the wall clock also jumped, so the deck played through and the
+/// cues inside fire late, once.
+pub fn due_cues(
+    cues: &[Cue],
+    grid: &Grid,
+    prev_ms: f64,
+    cur_ms: f64,
+    stalled: bool,
+) -> Vec<CueAction> {
     let jump = grid.beat_ms * logic::JUMP_BEATS;
     cues.iter()
-        .filter(|c| logic::crossed(prev_ms, cur_ms, grid.time_of(c.beat), jump))
+        .filter(|c| logic::crossed(prev_ms, cur_ms, grid.time_of(c.beat), jump, stalled))
         .flat_map(Cue::actions)
         .collect()
 }
@@ -638,6 +661,46 @@ mod tests {
     }
 
     #[test]
+    fn cues_fire_on_the_tracks_own_uneven_beats() {
+        // beats 1..=4 are 500 ms apart, then the track speeds up to 300 ms
+        let grid: Vec<u32> = (0..4)
+            .map(|i| 60 + i * 500)
+            .chain((4..8).map(|i| 2060 + (i - 4) * 300))
+            .collect();
+        let mut m = model(0, true);
+        m.grid = grid;
+        let mut t = Tracker::new(None);
+        t.due(&m);
+        t.add_cue(5, CueAction::PresetNext).unwrap();
+        // beat 5 sits at its real time, not on the mean spacing (~1717 ms)
+        assert!((t.grid().unwrap().time_of(5) - 2060.0).abs() < 1e-9);
+        m.position_ms = 2000;
+        t.due(&m);
+        m.position_ms = 2050;
+        assert!(t.due(&m).is_empty(), "not yet");
+        m.position_ms = 2060;
+        assert_eq!(t.due(&m), vec![CueAction::PresetNext]);
+    }
+
+    #[test]
+    fn a_stall_fires_the_cues_inside_but_a_seek_does_not() {
+        let mut t = tracker();
+        // settle the playhead just before beat 5 (2060 ms)
+        t.due_at(&model(2000, true), 0.0);
+        // a seek: the deck's position jumped to 6000 while the clock took one
+        // frame
+        assert!(t.due_at(&model(6000, true), 0.016).is_empty());
+        // re-arm, then a stall: position and the wall clock both jumped
+        t.due_at(&model(1900, true), 0.032);
+        assert_eq!(
+            t.due_at(&model(6000, true), 2.0),
+            vec![CueAction::PresetNext, CueAction::Blackout]
+        );
+        // once: the next step does not fire them again
+        assert!(t.due_at(&model(6016, true), 2.016).is_empty());
+    }
+
+    #[test]
     fn paused_does_not_fire() {
         let mut t = tracker();
         t.due(&model(2000, false));
@@ -661,10 +724,7 @@ mod tests {
 
     #[test]
     fn two_cues_in_one_step() {
-        let g = Grid {
-            anchor_ms: 60.0,
-            beat_ms: 500.0,
-        };
+        let g = Grid::straight(60.0, 500.0);
         let cues = vec![
             Cue {
                 id: 1,
@@ -685,8 +745,11 @@ mod tests {
                 cut: None,
             },
         ];
-        assert_eq!(due_cues(&cues, &g, 2000.0, 2600.0).len(), 3);
-        assert_eq!(due_cues(&cues, &g, 2000.0, 2100.0).len(), 2);
+        assert_eq!(due_cues(&cues, &g, 2000.0, 2600.0, false).len(), 3);
+        assert_eq!(due_cues(&cues, &g, 2000.0, 2100.0, false).len(), 2);
+        // a seek (a jump over them) fires nothing; a stall fires them late
+        assert!(due_cues(&cues, &g, 0.0, 6000.0, false).is_empty());
+        assert_eq!(due_cues(&cues, &g, 0.0, 6000.0, true).len(), 3);
     }
 
     #[test]

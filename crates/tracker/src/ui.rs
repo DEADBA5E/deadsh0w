@@ -452,7 +452,7 @@ fn body_ui(
     } else {
         t.head.at(now)
     };
-    let grid = t.grid;
+    let grid = t.grid.clone();
 
     // the zoom is ms per point; the default shows ~16 bars on the whole lane,
     // measured without the sheet so opening it does not rescale the lane
@@ -461,7 +461,7 @@ fn body_ui(
     } else {
         full.height()
     };
-    let default_mpp = logic::default_ms_per_pt(grid.map(|g| g.beat_ms), full_len);
+    let default_mpp = logic::default_ms_per_pt(grid.as_ref().map(|g| g.beat_ms), full_len);
     let mut mpp = t
         .zoom
         .unwrap_or(default_mpp)
@@ -516,7 +516,7 @@ fn body_ui(
     let to_t = |ms: f64| head_t + ((ms - view) / f64::from(mpp)) as f32;
     let to_ms = |pt: f32| view + f64::from((pt - head_t) * mpp);
 
-    if let Some(grid) = grid.filter(|_| !t.track.is_empty()) {
+    if let Some(grid) = grid.as_ref().filter(|_| !t.track.is_empty()) {
         let dropped = if lane.clicked() {
             lane.interact_pointer_pos()
         } else if wave.secondary_clicked() {
@@ -576,8 +576,8 @@ fn body_ui(
         );
     }
 
-    if let (Some(grid), true) = (grid, last_ms > first_ms) {
-        grid_lines(&p, ax, &grid, (first_ms, last_ms), (wc1, cross), mpp, &to_t);
+    if let (Some(grid), true) = (grid.as_ref(), last_ms > first_ms) {
+        grid_lines(&p, ax, grid, (first_ms, last_ms), (wc1, cross), mpp, &to_t);
     }
 
     // rekordbox cues: a line across the waveform and a flag with letter + name
@@ -611,7 +611,7 @@ fn body_ui(
     }
 
     // our cues
-    if let Some(grid) = grid {
+    if let Some(grid) = grid.as_ref() {
         // a cue on both lines runs across both lanes
         for (cuts, lane_c) in [
             (Scope::V1z, vc),
@@ -623,7 +623,7 @@ fn body_ui(
                 ui,
                 &p,
                 ax,
-                &grid,
+                grid,
                 model.duration_ms,
                 (cuts, lane_c),
                 &to_t,
@@ -660,7 +660,7 @@ fn body_ui(
             Color32::WHITE,
         );
         let mut label = logic::clock(pos);
-        if let Some(g) = grid {
+        if let Some(g) = grid.as_ref() {
             let (bar, beat) = Grid::bar_of(g.beat_at(pos).floor().max(1.0) as u32);
             label = format!("{label}  {bar}.{beat}");
         }

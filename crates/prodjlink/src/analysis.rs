@@ -83,12 +83,21 @@ pub fn nearest_beat(grid: &[GridBeat], ms: u32) -> u32 {
     i as u32 + 1
 }
 
-/// When `beat` starts, ms; 0 for no beat or one past the grid.
-pub fn grid_time(grid: &[u32], beat: u32) -> u32 {
-    if beat == 0 || beat as usize > grid.len() {
+/// When `beat` starts, ms: the grid's own time where it has one, else the
+/// beat number at the track's bpm (a straight grid), so a track with no grid
+/// still has a moving playhead. 0 for no beat, or no grid and no bpm.
+pub fn grid_time(grid: &[u32], beat: u32, bpm: f64) -> u32 {
+    if beat == 0 {
         return 0;
     }
-    grid[beat as usize - 1]
+    if let Some(&at) = grid.get(beat as usize - 1) {
+        return at;
+    }
+    let beat_ms = 60_000.0 / bpm;
+    if !beat_ms.is_finite() || beat_ms <= 0.0 {
+        return 0;
+    }
+    ((f64::from(beat) - 1.0) * beat_ms).round() as u32
 }
 
 /// Put each cue on its nearest beat and the list in time order.
@@ -443,9 +452,14 @@ mod tests {
             [(110, 1), (1590, 4)]
         );
         let times: Vec<u32> = g.iter().map(|b| b.at).collect();
-        assert_eq!(grid_time(&times, 0), 0);
-        assert_eq!(grid_time(&times, 2), 600);
-        assert_eq!(grid_time(&times, 5), 0);
+        assert_eq!(grid_time(&times, 0, 120.0), 0);
+        assert_eq!(grid_time(&times, 2, 120.0), 600);
+        assert_eq!(grid_time(&times, 5, 120.0), 2000);
+        // a track with no grid still moves: beat 1 at the track's bpm
+        assert_eq!(grid_time(&[], 1, 120.0), 0);
+        assert_eq!(grid_time(&[], 2, 120.0), 500);
+        assert_eq!(grid_time(&[], 0, 120.0), 0);
+        assert_eq!(grid_time(&[], 2, 0.0), 0);
     }
 
     #[test]

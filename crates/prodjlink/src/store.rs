@@ -371,6 +371,7 @@ impl Store {
         if let Some(d) = self.decks.get_mut(&player) {
             d.deck.precise = Some(position_ms);
             d.precise_at = Some(now);
+            self.publish(now);
         }
     }
 
@@ -498,11 +499,15 @@ impl Store {
         self.infer();
         self.resolve(now);
         for d in self.decks.values_mut() {
-            d.deck.position = d
-                .deck
-                .track
-                .as_ref()
-                .map_or(0, |t| grid_time(&t.grid, d.deck.beat));
+            // The CDJ-3000's precise position wins when it is fresh; else the
+            // beat's start on the grid (or, with no grid, the beat at the
+            // track's bpm, so an unanalysed track still moves).
+            d.deck.position = d.deck.precise.unwrap_or_else(|| {
+                d.deck
+                    .track
+                    .as_ref()
+                    .map_or(0, |t| grid_time(&t.grid, d.deck.beat, t.bpm))
+            });
         }
         self.focus = self.rank();
     }
@@ -867,18 +872,49 @@ mod tests {
     }
 
     #[test]
-    fn precise_position_goes_stale() {
+    fn precise_position_drives_the_position_until_it_goes_stale() {
         let t0 = Instant::now();
         let mut s = Store::default();
         s.precise(4, 100, t0); // no deck yet: dropped
         s.status(&parse_status(&status(4, 665, PLAY, 2)).unwrap(), t0);
+        s.resolved(
+            Key {
+                slot: 2,
+                source: 3,
+                track: 665,
+            },
+            Some(found(2, false)),
+            t0,
+        );
+        // before any precise packet: the beat's start on the grid
+        assert_eq!(s.snapshot().decks[0].position, 494);
         s.precise(4, 118_823, t0);
         assert_eq!(s.snapshot().decks[0].precise, Some(118_823));
+        assert_eq!(s.snapshot().decks[0].position, 118_823);
         s.status(
             &parse_status(&status(4, 665, PLAY, 2)).unwrap(),
             t0 + Duration::from_secs(2),
         );
         s.expire(t0 + Duration::from_secs(2));
         assert_eq!(s.snapshot().decks[0].precise, None);
+        assert_eq!(s.snapshot().decks[0].position, 494);
+    }
+
+    #[test]
+    fn a_track_with_no_grid_moves_by_bpm() {
+        let t0 = Instant::now();
+        let mut s = Store::default();
+        let k = Key {
+            slot: 2,
+            source: 3,
+            track: 665,
+        };
+        s.status(&parse_status(&status(4, 665, PLAY, 2)).unwrap(), t0);
+        let mut plain = found(1, false);
+        plain.track.grid = Vec::new();
+        plain.track.bpm = 120.0;
+        s.resolved(k, Some(plain), t0);
+        // no grid: beat 2 at 120 bpm starts 500 ms in, so the playhead moves
+        assert_eq!(s.snapshot().decks[0].position, 500);
     }
 }

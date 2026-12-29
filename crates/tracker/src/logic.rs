@@ -7,27 +7,80 @@ use crate::HotCue;
 pub const COAST_S: f64 = 1.0;
 /// A forward step longer than this many beats is a jump: nothing in it fires.
 pub const JUMP_BEATS: f64 = 2.0;
+/// A wall-clock step at least this long is a stall (the render loop was
+/// blocked), not a normal frame: the deck played through it, so the cues
+/// crossed inside it fire late, once.
+pub const STALL_S: f64 = 0.2;
 /// The grid anchor only moves when a new reading disagrees by more than this.
 pub const ANCHOR_TOL_MS: f64 = 4.0;
 
 /// The beat grid of one track, in track time.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
     /// Time of beat 1, in track ms (can be slightly negative).
     pub anchor_ms: f64,
-    /// Length of one beat, in track ms.
+    /// Length of one beat, in track ms: exact for a straight grid, the mean
+    /// for a per-beat one. Used for the jump threshold, the default zoom and
+    /// the spacing past the ends of a per-beat grid.
     pub beat_ms: f64,
+    /// The time of each beat in ms, beat 1 first, when the deck sent a real
+    /// grid (uneven: a tempo change or a multi-segment rekordbox grid).
+    /// Empty: a straight grid from `anchor_ms` and `beat_ms`.
+    pub beats: Vec<f64>,
 }
 
 impl Grid {
+    /// A straight grid: every beat `beat_ms` long, beat 1 at `anchor_ms`.
+    pub fn straight(anchor_ms: f64, beat_ms: f64) -> Self {
+        Self {
+            anchor_ms,
+            beat_ms,
+            beats: Vec::new(),
+        }
+    }
+
+    /// Move the whole grid by `ms`: the anchor and every per-beat time, so
+    /// the track's delay shifts the lines, the snapping and the cues alike.
+    pub fn shift(&mut self, ms: f64) {
+        self.anchor_ms += ms;
+        for b in &mut self.beats {
+            *b += ms;
+        }
+    }
+
     /// Track time of a 1-based beat.
     pub fn time_of(&self, beat: u32) -> f64 {
+        if beat > 0 {
+            if let Some(&t) = self.beats.get(beat as usize - 1) {
+                return t;
+            }
+        }
         self.anchor_ms + (f64::from(beat) - 1.0) * self.beat_ms
     }
 
     /// Fractional 1-based beat at a track time (beat 1 starts at 1.0).
     pub fn beat_at(&self, ms: f64) -> f64 {
-        (ms - self.anchor_ms) / self.beat_ms + 1.0
+        if self.beats.is_empty() {
+            return (ms - self.anchor_ms) / self.beat_ms + 1.0;
+        }
+        // The last beat that starts at or before `ms`.
+        let idx = self.beats.partition_point(|&t| t <= ms);
+        if idx == 0 {
+            // before beat 1: back off from it at the mean spacing
+            return 1.0 + (ms - self.beats[0]) / self.beat_ms;
+        }
+        if idx >= self.beats.len() {
+            // past the last beat: carry on at the mean spacing
+            let last = self.beats[self.beats.len() - 1];
+            return self.beats.len() as f64 + (ms - last) / self.beat_ms;
+        }
+        let (prev, next) = (self.beats[idx - 1], self.beats[idx]);
+        let frac = if next > prev {
+            (ms - prev) / (next - prev)
+        } else {
+            0.0
+        };
+        idx as f64 + frac
     }
 
     /// The nearest beat to a track time, never below beat 1 and never past the
@@ -103,9 +156,14 @@ pub fn hold_anchor(held: Option<f64>, seen: f64, beat_ms: f64) -> f64 {
 }
 
 /// Did the playhead cross `cue_ms` going from `prev` to `cur`? Backwards never
-/// fires (and so re-arms); a forward step over `max_jump_ms` is a seek.
-pub fn crossed(prev_ms: f64, cur_ms: f64, cue_ms: f64, max_jump_ms: f64) -> bool {
-    cur_ms > prev_ms && cur_ms - prev_ms <= max_jump_ms && prev_ms < cue_ms && cue_ms <= cur_ms
+/// fires (and so re-arms); a forward step over `max_jump_ms` is a seek, so
+/// nothing in it fires — unless `stalled` (the wall clock also jumped): then
+/// the deck played through, and the cues inside fire late, once.
+pub fn crossed(prev_ms: f64, cur_ms: f64, cue_ms: f64, max_jump_ms: f64, stalled: bool) -> bool {
+    if cur_ms <= prev_ms || prev_ms >= cue_ms || cue_ms > cur_ms {
+        return false;
+    }
+    stalled || cur_ms - prev_ms <= max_jump_ms
 }
 
 /// The playhead between the deck's reports. It runs at the deck's tempo on
@@ -180,13 +238,16 @@ impl Playhead {
     }
 }
 
-/// The grid a track's own beat times give: beat 1 where the first beat is,
-/// beats as long as they average over the track. `None` under two beats.
+/// The grid a track's own beat times give: each beat at its real time, so a
+/// tempo change or a multi-segment rekordbox grid keeps its beats where they
+/// are. `anchor_ms` and `beat_ms` carry the mean for the fallback; `None`
+/// under two beats.
 pub fn grid_from_beats(beats: &[u32]) -> Option<Grid> {
     let (first, last) = (*beats.first()?, *beats.last()?);
     (beats.len() > 1 && last > first).then(|| Grid {
         anchor_ms: f64::from(first),
         beat_ms: f64::from(last - first) / (beats.len() - 1) as f64,
+        beats: beats.iter().map(|&b| f64::from(b)).collect(),
     })
 }
 
@@ -242,6 +303,26 @@ mod tests {
         assert!(grid_from_beats(&[60]).is_none());
     }
 
+    #[test]
+    fn uneven_beats_keep_their_own_times() {
+        // a tempo change: four beats of 500 ms, then four of 300 ms
+        let beats: Vec<u32> = (0..4)
+            .map(|i| 60 + i * 500)
+            .chain((4..8).map(|i| 2060 + (i - 4) * 300))
+            .collect();
+        let g = grid_from_beats(&beats).unwrap();
+        assert_eq!(g.time_of(1), 60.0);
+        assert_eq!(g.time_of(4), 1560.0);
+        assert_eq!(g.time_of(5), 2060.0);
+        assert_eq!(g.time_of(8), 2960.0);
+        // the mean is only the fallback, not the cue times
+        assert!((g.beat_ms - (2960.0 - 60.0) / 7.0).abs() < 1e-9);
+        // beat_at lands on the real beats, not the straight line
+        assert!((g.beat_at(2060.0) - 5.0).abs() < 1e-9);
+        assert!((g.beat_at(2210.0) - 5.5).abs() < 1e-9);
+        assert_eq!(g.snap(2060.0, 0), 5);
+    }
+
     fn hot(time_ms: u32, beat: u32) -> HotCue {
         HotCue {
             time_ms,
@@ -259,10 +340,7 @@ mod tests {
         assert!((b - 500.0).abs() < 0.01, "{b}");
         let anchor = anchor_from_hot(&[hot(32060, 65)], b).unwrap();
         assert!((anchor - 60.0).abs() < 1.0, "{anchor}");
-        let g = Grid {
-            anchor_ms: 60.0,
-            beat_ms: 500.0,
-        };
+        let g = Grid::straight(60.0, 500.0);
         assert_eq!(g.time_of(1), 60.0);
         assert_eq!(g.time_of(65), 32060.0);
         assert!((g.beat_at(32060.0) - 65.0).abs() < 1e-9);
@@ -290,10 +368,7 @@ mod tests {
 
     #[test]
     fn snap_to_nearest_beat_in_range() {
-        let g = Grid {
-            anchor_ms: 60.0,
-            beat_ms: 500.0,
-        };
+        let g = Grid::straight(60.0, 500.0);
         assert_eq!(g.snap(60.0, 0), 1);
         assert_eq!(g.snap(300.0, 0), 1);
         assert_eq!(g.snap(320.0, 0), 2);
@@ -333,16 +408,22 @@ mod tests {
     #[test]
     fn crossing() {
         let jump = 1000.0;
-        assert!(crossed(900.0, 1010.0, 1000.0, jump));
-        assert!(crossed(900.0, 1000.0, 1000.0, jump));
+        assert!(crossed(900.0, 1010.0, 1000.0, jump, false));
+        assert!(crossed(900.0, 1000.0, 1000.0, jump, false));
         // already on it: fired by the step that arrived there
-        assert!(!crossed(1000.0, 1050.0, 1000.0, jump));
+        assert!(!crossed(1000.0, 1050.0, 1000.0, jump, false));
         // not reached
-        assert!(!crossed(900.0, 990.0, 1000.0, jump));
+        assert!(!crossed(900.0, 990.0, 1000.0, jump, false));
         // backwards
-        assert!(!crossed(1100.0, 900.0, 1000.0, jump));
+        assert!(!crossed(1100.0, 900.0, 1000.0, jump, false));
         // a jump over it
-        assert!(!crossed(0.0, 5000.0, 1000.0, jump));
+        assert!(!crossed(0.0, 5000.0, 1000.0, jump, false));
+        // a stall (the wall clock jumped too) fires what a seek would not
+        assert!(crossed(0.0, 5000.0, 1000.0, jump, true));
+        assert!(crossed(0.0, 5000.0, 900.0, jump, true));
+        // but a stall still never fires backwards or one not reached
+        assert!(!crossed(5000.0, 0.0, 1000.0, jump, true));
+        assert!(!crossed(0.0, 5000.0, 6000.0, jump, true));
     }
 
     #[test]
