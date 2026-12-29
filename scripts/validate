@@ -12,14 +12,25 @@ trap 'rm -rf "$(dirname "$out")"' EXIT
 
 # A one-frame 1:1 cut keeps the validate quick while exercising the full
 # render → encode → mux path.
+#
+# On the live host (a Mac) the app is already deployed: DEADSH0W.app's binary,
+# linked into ~/.local/bin. Use it, so the validate checks the shipped app, not
+# a fresh build. On a build host there is no deployed binary, so fall back to
+# the toolchain (cargo, or nix where cargo comes from nix).
 render() {
-  if command -v cargo >/dev/null 2>&1; then
-    cargo run --quiet -- render "$out" --shape 1:1 --fps 24 --start 0 --end 0.042
+  if command -v deadsh0w >/dev/null 2>&1; then
+    deadsh0w render "$out" --shape 1:1 --fps 24 --start 0 --end 0.042
+  elif [ -x "/Applications/DEADSH0W.app/Contents/MacOS/deadsh0w" ]; then
+    "/Applications/DEADSH0W.app/Contents/MacOS/deadsh0w" render "$out" --shape 1:1 --fps 24 --start 0 --end 0.042
+  elif [ -x "$HOME/.local/bin/deadsh0w" ]; then
+    "$HOME/.local/bin/deadsh0w" render "$out" --shape 1:1 --fps 24 --start 0 --end 0.042
+  elif command -v cargo >/dev/null 2>&1; then
+    cargo run --quiet --bin deadsh0w -- render "$out" --shape 1:1 --fps 24 --start 0 --end 0.042
   elif command -v nix >/dev/null 2>&1; then
     nix shell nixpkgs#cargo nixpkgs#rustc -c \
-      cargo run --quiet -- render "$out" --shape 1:1 --fps 24 --start 0 --end 0.042
+      cargo run --quiet --bin deadsh0w -- render "$out" --shape 1:1 --fps 24 --start 0 --end 0.042
   else
-    echo "no cargo and no nix to build the binary" >&2
+    echo "no deadsh0w, no cargo and no nix to build the binary" >&2
     return 1
   fi
 }
