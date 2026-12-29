@@ -56,17 +56,19 @@ export default {
       const rowPhase = hash(ry * 3 + 1) * Math.PI * 2;
       let drift = Math.sin(t * 0.5 + rowPhase) * 0.5 + Math.sin(t * 1.3 + rowPhase * 2.7) * 0.3;
       drift *= 1 + 4 * strike + 6 * dropK;
-      const smear = cw * (0.3 + 2.6 * Math.abs(drift)) * (1 + 4 * dropK);
+      const smear = cw * (0.4 + 2.0 * Math.abs(drift)) * (1 + 4 * dropK);
 
       for (let cx = 0; cx < COLS; cx++) {
-        // each block corrupts and heals on its own slow cycle, desynchronised
+        // each block corrupts and heals on its own slow cycle, desynchronised;
+        // sparse at rest so the scene shows between the melting blocks, a drop
+        // corrupting nearly all of them at once
         const cp = hash(ry * 97 + cx * 13 + 1) * Math.PI * 2;
-        const corr = 0.5 + 0.5 * Math.sin(t * 0.55 + cp) * Math.sin(t * 0.23 + cp * 1.7);
-        const on = corr > 0.26 + 0.2 * dropK + 0.1 * strike;
-        if (!on) continue;
-        const k = (corr - 0.26) / 0.74;
-        const alpha = 0.05 + 0.13 * k + 0.08 * dropK;
-        const x0 = cx * cw + drift * cw * 1.6;
+        const corr = Math.sin(t * 0.5 + cp);
+        const threshold = 0.44 - 0.75 * dropK + 0.04 * strike;
+        if (corr <= threshold) continue;
+        const k = Math.min(1, (corr - threshold) / (1 - threshold));
+        const alpha = 0.10 + 0.26 * k + 0.20 * dropK;
+        const x0 = cx * cw + drift * cw * 1.4;
         ctx.fillStyle = `rgba(255,250,244,${alpha.toFixed(3)})`;
         ctx.fillRect(x0 - smear, ry * rh, cw + smear * 2, rh - 1);
       }
