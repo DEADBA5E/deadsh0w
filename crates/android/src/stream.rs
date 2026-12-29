@@ -139,6 +139,10 @@ impl Encoder {
 
         let surface = surface(&window)?;
         let caps = surface.get_capabilities(adapter);
+        anyhow::ensure!(
+            !caps.formats.is_empty(),
+            "the encoder's surface can't present any format"
+        );
         let texture_format = caps
             .formats
             .iter()

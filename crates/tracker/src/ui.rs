@@ -5,11 +5,13 @@
 use crate::logic::{self, Grid};
 use crate::{
     look_name, preset_name, Control, Cue, CueAction, Deck, Intent, Model, Scope, Setting, Tracker,
+    SCENE_THUMBS,
 };
 use egui::{
     pos2, vec2, Align2, Color32, FontId, Id, Mesh, Order, Painter, Pos2, Rect, Sense, Shape,
     Stroke, StrokeKind, TextureId, Ui, UiBuilder, Vec2,
 };
+use std::collections::HashSet;
 
 const BG: Color32 = Color32::from_rgb(0x07, 0x09, 0x0c);
 const PANEL: Color32 = Color32::from_rgb(0x0d, 0x11, 0x17);
@@ -112,7 +114,26 @@ pub(crate) fn draw(
             let short = screen.width().min(screen.height());
             let header_h = (short * 0.28).clamp(96.0, 150.0);
             let (header, rest) = screen.split_top_bottom_at_y(screen.top() + header_h);
-            header_ui(t, ui, header, model, preview, &mut out);
+            // the newest warning or error, one line, at the header's foot
+            let status_h = if model.status.is_empty() { 0.0 } else { 16.0 };
+            let (head, status) = header.split_top_bottom_at_y(header.bottom() - status_h);
+            header_ui(t, ui, head, model, preview, &mut out);
+            if !model.status.is_empty() {
+                let p = ui.painter_at(status);
+                p.rect_filled(status, 0.0, Color32::from_black_alpha(215));
+                p.text(
+                    status.left_center() + vec2(8.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    fit(
+                        &p,
+                        &model.status,
+                        &FontId::monospace(11.0),
+                        status.width() - 16.0,
+                    ),
+                    FontId::monospace(11.0),
+                    ORANGE,
+                );
+            }
 
             // a cue picked while the drawer is open takes its place
             if t.selected.is_some() && t.drawer_seen_selected != t.selected {
@@ -1087,9 +1108,6 @@ fn scene_dir(name: &str) -> &str {
     name.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-/// How many pictures of scenes are kept before the ones off screen are let go.
-const SCENE_THUMBS: usize = 240;
-
 /// The renderer's controls: switches first, then levels and choices.
 fn drawer_ui(
     t: &mut Tracker,
@@ -1100,8 +1118,7 @@ fn drawer_ui(
     out: &mut Vec<Intent>,
 ) {
     const PER: usize = 3;
-    load_thumbs(t, ui, model);
-    let thumbs = t.thumbs.clone();
+    let mut visible: HashSet<String> = HashSet::new();
     ui.interact(
         rect,
         Id::unique("tracker-drawer-bg"),
@@ -1267,7 +1284,7 @@ fn drawer_ui(
                                 let names: Vec<&String> = c.options.iter().collect();
                                 let on = |o: &str| o == now;
                                 if let Some(o) =
-                                    tiles(ui, w, PER, &names, &on, &thumbs, None, "cut")
+                                    tiles(t, ui, w, PER, &names, &on, model, None, None, "cut")
                                 {
                                     set(out, c, Setting::Pick(o));
                                 }
@@ -1296,20 +1313,26 @@ fn drawer_ui(
                 }
                 if tab == Tab::Scenes {
                     let on = model.preset.clone();
-                    if let Some(name) =
-                        scenes_browser(ui, w, PER, model, &mut nav, &on, &thumbs, &mut wanted)
-                    {
+                    if let Some(name) = scenes_browser(
+                        t,
+                        ui,
+                        w,
+                        PER,
+                        model,
+                        &mut nav,
+                        &on,
+                        &mut wanted,
+                        &mut visible,
+                    ) {
                         out.push(Intent::Fire(CueAction::Preset(name)));
                     }
                 }
             });
     });
-    scene_done(t, nav, wanted, out);
+    scene_done(t, model, nav, wanted, visible, out);
 }
 
 // ----------------------------------------------------------------- sheet
-
-type Thumbs = std::collections::HashMap<String, egui::TextureHandle>;
 
 /// Where the scenes browser is: every folder, the one chosen, whether it is open.
 struct SceneNav {
@@ -1341,29 +1364,73 @@ fn scene_nav(t: &mut Tracker, model: &Model) -> SceneNav {
 }
 
 /// Keep where the browser stands, and ask for the pictures it lacked.
-fn scene_done(t: &mut Tracker, nav: SceneNav, wanted: Vec<String>, out: &mut Vec<Intent>) {
+fn scene_done(
+    t: &mut Tracker,
+    model: &Model,
+    nav: SceneNav,
+    wanted: Vec<String>,
+    visible: HashSet<String>,
+    out: &mut Vec<Intent>,
+) {
     t.scene_dir = nav.dir;
     t.scene_open = nav.open;
-    if !wanted.is_empty() {
-        // room for the pictures coming: let go of scenes' pictures off screen
-        if t.thumbs.len() > SCENE_THUMBS {
-            t.thumbs.retain(|name, _| !name.contains('/'));
+    // One coherent, bounded cache of scene textures: let go of scenes off
+    // screen only (and never a cut), so what is on screen stays up and is
+    // never re-uploaded. An evicted name is asked for again when it returns.
+    let held = t
+        .thumbs
+        .keys()
+        .filter(|n| !model.cuts.iter().any(|c| c == *n))
+        .count();
+    if held > SCENE_THUMBS {
+        let off: Vec<String> = t
+            .thumbs
+            .keys()
+            .filter(|n| !model.cuts.iter().any(|c| c == *n) && !visible.contains(*n))
+            .cloned()
+            .collect();
+        for n in off.into_iter().take(held - SCENE_THUMBS) {
+            t.thumbs.remove(&n);
         }
+        // more scenes on screen than the bound (it does not happen, but be
+        // sure the cache stays bounded)
+        let still = t
+            .thumbs
+            .keys()
+            .filter(|n| !model.cuts.iter().any(|c| c == *n))
+            .count();
+        if still > SCENE_THUMBS {
+            let extra: Vec<String> = t
+                .thumbs
+                .keys()
+                .filter(|n| !model.cuts.iter().any(|c| c == *n))
+                .take(still - SCENE_THUMBS)
+                .cloned()
+                .collect();
+            for n in extra {
+                t.thumbs.remove(&n);
+            }
+        }
+    }
+    if !wanted.is_empty() {
         out.push(Intent::Thumbs(wanted));
     }
 }
 
 /// Picture tiles, `per` a row: returns the name tapped. A name with no
-/// picture goes on `wanted`, when someone can send it.
+/// picture goes on `wanted`, when someone can send it; every name drawn goes
+/// on `visible`, when the caller bounds a cache by what is on screen.
 #[allow(clippy::too_many_arguments)]
 fn tiles(
+    t: &mut Tracker,
     ui: &mut Ui,
     w: f32,
     per: usize,
     names: &[&String],
     on: &dyn Fn(&str) -> bool,
-    thumbs: &Thumbs,
+    model: &Model,
     mut wanted: Option<&mut Vec<String>>,
+    mut visible: Option<&mut HashSet<String>>,
     salt: &'static str,
 ) -> Option<String> {
     let mut picked = None;
@@ -1390,13 +1457,21 @@ fn tiles(
             let p = ui.painter();
             p.rect_filled(at, 2.0, Color32::from_rgb(2, 3, 4));
             let pic = Rect::from_min_size(at.min, vec2(tile, tile * 9.0 / 16.0));
-            match (thumbs.get(*name), &mut wanted) {
-                (Some(tex), _) => {
+            if let Some(visible) = visible.as_deref_mut() {
+                visible.insert((*name).clone());
+            }
+            match thumb_texture(t, ui, model, name) {
+                Some(tex) => {
                     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    p.image(tex.id(), pic, uv, Color32::WHITE);
+                    p.image(tex, pic, uv, Color32::WHITE);
                 }
-                (None, Some(wanted)) if !name.is_empty() => wanted.push((*name).clone()),
-                _ => {}
+                None => {
+                    if let Some(wanted) = wanted.as_deref_mut() {
+                        if !name.is_empty() {
+                            wanted.push((*name).clone());
+                        }
+                    }
+                }
             }
             let font = FontId::proportional(10.0);
             let label = match name.rsplit('/').next() {
@@ -1425,14 +1500,15 @@ fn tiles(
 /// Returns the scene tapped.
 #[allow(clippy::too_many_arguments)]
 fn scenes_browser(
+    t: &mut Tracker,
     ui: &mut Ui,
     w: f32,
     per: usize,
     model: &Model,
     nav: &mut SceneNav,
     on: &str,
-    thumbs: &Thumbs,
     wanted: &mut Vec<String>,
+    visible: &mut HashSet<String>,
 ) -> Option<String> {
     let chips = |ui: &mut Ui, names: &[(String, String)], on: &str, per: usize| {
         let mut picked = None;
@@ -1502,7 +1578,18 @@ fn scenes_browser(
         .filter(|n| nav.open && scene_dir(n) == nav.dir)
         .collect();
     let lit = |name: &str| name == on;
-    tiles(ui, w, per, &here, &lit, thumbs, Some(wanted), "scene")
+    tiles(
+        t,
+        ui,
+        w,
+        per,
+        &here,
+        &lit,
+        model,
+        Some(wanted),
+        Some(visible),
+        "scene",
+    )
 }
 
 /// The drawer's frame, drawn over it and what is beside it: a grip on its
@@ -1552,19 +1639,23 @@ fn drawer_frame(t: &mut Tracker, ui: &Ui, rect: Rect, rest: Rect, landscape: boo
     button(ui, x, "tracker-drawer-x", "X", Look::Glass, 18.0)
 }
 
-/// A cut's preview that has arrived becomes a texture, once.
-fn load_thumbs(t: &mut Tracker, ui: &Ui, model: &Model) {
-    for th in &model.thumbs {
-        if !t.thumbs.contains_key(&th.name) && th.rgba.len() == th.size[0] * th.size[1] * 4 {
-            let image = egui::ColorImage::from_rgba_unmultiplied(th.size, &th.rgba);
-            let handle = ui.ctx().load_texture(
-                format!("cut-{}", th.name),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
-            t.thumbs.insert(th.name.clone(), handle);
-        }
+/// Upload a picture the model holds, once: the tracker keeps the texture and
+/// never re-uploads what it holds. `None` when the model has no picture.
+fn thumb_texture(t: &mut Tracker, ui: &Ui, model: &Model, name: &str) -> Option<TextureId> {
+    if let Some(tex) = t.thumbs.get(name) {
+        return Some(tex.id());
     }
+    let th = model.thumbs.iter().find(|t| t.name == name)?;
+    if th.rgba.len() != th.size[0] * th.size[1] * 4 {
+        return None;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied(th.size, &th.rgba);
+    let handle = ui
+        .ctx()
+        .load_texture(format!("cut-{name}"), image, egui::TextureOptions::LINEAR);
+    let id = handle.id();
+    t.thumbs.insert(name.to_owned(), handle);
+    Some(id)
 }
 
 #[derive(Clone)]
@@ -1590,8 +1681,7 @@ fn sheet_ui(
     const LINE_H: f32 = 40.0;
     // swallow touches so nothing under the sheet reacts
     ui.interact(rect, Id::unique("tracker-sheet"), Sense::click_and_drag());
-    load_thumbs(t, ui, model);
-    let thumbs = t.thumbs.clone();
+    let mut visible: HashSet<String> = HashSet::new();
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, PANEL);
     let (color, scope) = (cue_color(cue), cue.scope());
@@ -1707,7 +1797,8 @@ fn sheet_ui(
                             matches!(&cue.action, CueAction::Cut(c) if c == name)
                                 || cue.cut.as_deref() == Some(name)
                         };
-                        if let Some(name) = tiles(ui, w, PER, &names, &on, &thumbs, None, "cue-cut")
+                        if let Some(name) =
+                            tiles(t, ui, w, PER, &names, &on, model, None, None, "cue-cut")
                         {
                             hit = Some(Act::Set(CueAction::Cut(name)));
                         }
@@ -1717,15 +1808,23 @@ fn sheet_ui(
                             CueAction::Preset(name) => name.clone(),
                             _ => String::new(),
                         };
-                        if let Some(name) =
-                            scenes_browser(ui, w, PER, model, &mut nav, &on, &thumbs, &mut wanted)
-                        {
+                        if let Some(name) = scenes_browser(
+                            t,
+                            ui,
+                            w,
+                            PER,
+                            model,
+                            &mut nav,
+                            &on,
+                            &mut wanted,
+                            &mut visible,
+                        ) {
                             hit = Some(Act::Set(CueAction::Preset(name)));
                         }
                     }
                 });
         });
-        scene_done(t, nav, wanted, out);
+        scene_done(t, model, nav, wanted, visible, out);
     }
 
     match hit {

@@ -203,6 +203,10 @@ pub struct Show {
     rotation: Rotation,
     scene: (u32, u32),
     skipped: PathBuf,
+    /// How many scenes are in `skipped.txt`.
+    skipped_count: usize,
+    /// The tag-based skips (strobe, broken, ...), to restore when the list clears.
+    tag_avoided: HashSet<PathBuf>,
     stage: Stage,
     /// The rotation's order: every scene, shuffled.
     order: Vec<SceneId>,
@@ -221,6 +225,7 @@ impl Show {
         let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
         let tags = tags(files)?;
         let (library, mut avoided) = library(files, &tags, seed)?;
+        let tag_avoided = avoided.clone();
         let native = native::Scenes::scan(&files.root);
         let mut avoided_native: HashSet<String> = HashSet::new();
         for name in std::fs::read_to_string(&files.skipped)
@@ -234,9 +239,9 @@ impl Show {
             }
         }
         let hidden = tags
-            .into_iter()
+            .iter()
             .filter(|(_, t)| t.iter().any(|t| SKIP.contains(&t.as_str())))
-            .map(|(name, _)| name)
+            .map(|(name, _)| name.clone())
             .collect();
         let link = Link::start(files, hidden)?;
         let hub = link.hub.clone();
@@ -307,6 +312,11 @@ impl Show {
             rotation: Rotation::new(SWITCH_SECONDS, Instant::now()),
             scene: (width, height),
             skipped: files.skipped.clone(),
+            skipped_count: std::fs::read_to_string(&files.skipped)
+                .unwrap_or_default()
+                .lines()
+                .count(),
+            tag_avoided,
             stage: Stage {
                 hub,
                 md,
@@ -586,6 +596,7 @@ impl Show {
                 self.avoided_native.insert(n.clone());
             }
         }
+        self.skipped_count += 1;
         let saved = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -683,6 +694,25 @@ impl Show {
         self.blackout = on;
     }
 
+    /// How many scenes are skipped for good (the ones in `skipped.txt`).
+    pub fn skipped(&self) -> usize {
+        self.skipped_count
+    }
+
+    /// Clear the skipped list: those scenes play again. The tag-based skips
+    /// (strobe, broken, ...) stay.
+    pub fn clear_skipped(&mut self) {
+        if self.skipped_count == 0 {
+            return;
+        }
+        let _ = std::fs::write(&self.skipped, "");
+        self.avoided = self.tag_avoided.clone();
+        self.avoided_native.clear();
+        self.skipped_count = 0;
+        self.hub()
+            .log("deadsh0w", Level::Info, "cleared the skipped scenes");
+    }
+
     pub fn act(&mut self, action: Action) {
         match action {
             Action::LightsAccess => crate::lights::ask(),
@@ -751,6 +781,7 @@ impl Show {
     }
 
     pub fn frame(&mut self, comp: &mut Compositor) -> anyhow::Result<()> {
+        self.link.refresh_ip();
         self.plug.check(&self.link.hub);
         while let Ok(action) = self.link.actions.try_recv() {
             self.act(action);

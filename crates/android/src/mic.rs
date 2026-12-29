@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::ffi::{c_int, c_void};
 use std::sync::{Condvar, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const RATE: u32 = 48_000;
 /// The tracker's detailed waveform has about 150 columns a second.
@@ -35,8 +35,6 @@ struct Tape {
     recent: VecDeque<i16>,
     /// One column per 1/150 s since the tape began: low, mid and high.
     columns: Vec<[u8; 3]>,
-    /// Samples heard since the tape began, and when the first one was.
-    heard: u64,
     began: Option<Instant>,
     /// Where the tape stood when listening stopped.
     stopped: Option<f64>,
@@ -45,7 +43,7 @@ struct Tape {
     filled: usize,
     /// The band filters' memory.
     low: f32,
-    high: (f32, f32),
+    high: f32,
     bpm: f32,
     /// Where beat 1 is on the tape, in ms.
     anchor: f64,
@@ -58,17 +56,43 @@ static WANTED: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Con
 static TAPE: Mutex<Option<Tape>> = Mutex::new(None);
 /// The gain's setting, 0 to 1, in thousandths: a half is as heard.
 static GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(500);
+/// A gain that changed and has not yet been written down: (since, thousandths).
+static GAIN_CHANGED: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+/// Write the gain only once it has held still this long (a drag's end).
+const GAIN_SETTLE: Duration = Duration::from_millis(400);
 
 pub fn gain() -> f32 {
     GAIN.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0
 }
 
 pub fn set_gain(v: f32) {
-    GAIN.store(
-        (v.clamp(0.0, 1.0) * 1000.0) as u32,
-        std::sync::atomic::Ordering::Relaxed,
+    let g = (v.clamp(0.0, 1.0) * 1000.0) as u32;
+    GAIN.store(g, std::sync::atomic::Ordering::Relaxed);
+    let mut changed = GAIN_CHANGED.lock().unwrap();
+    if changed.as_ref().is_none_or(|(_, last)| *last != g) {
+        *changed = Some((Instant::now(), g));
+    }
+}
+
+/// Called once a frame from the render loop: write the gain only once it has
+/// held still, so a GAIN drag writes once, when it settles.
+pub fn tend() {
+    let Some(file) = KEPT.get() else { return };
+    let mut changed = GAIN_CHANGED.lock().unwrap();
+    let Some((since, g)) = *changed else { return };
+    if since.elapsed() < GAIN_SETTLE {
+        return;
+    }
+    *changed = None;
+    let (on, bpm) = tape(|t| (t.status != Status::Off, t.bpm));
+    let _ = std::fs::write(
+        file,
+        format!(
+            "{} {bpm} {}\n",
+            if on { "on" } else { "off" },
+            g as f32 / 1000.0
+        ),
     );
-    keep();
 }
 
 /// What the setting multiplies by: a sixteenth at the bottom, sixteen at the top.
@@ -81,13 +105,12 @@ fn tape<T>(f: impl FnOnce(&mut Tape) -> T) -> T {
         status: Status::Off,
         recent: VecDeque::with_capacity(RECENT),
         columns: Vec::new(),
-        heard: 0,
         began: None,
         stopped: None,
         peak: [0.0; 3],
         filled: 0,
         low: 0.0,
-        high: (0.0, 0.0),
+        high: 0.0,
         bpm: 120.0,
         anchor: 0.0,
         taps: Vec::new(),
@@ -137,7 +160,6 @@ pub fn want(on: bool) {
         if on {
             // a new tape
             t.columns.clear();
-            t.heard = 0;
             t.began = None;
             t.stopped = None;
             t.grid += 1;
@@ -294,7 +316,6 @@ impl Tape {
             self.anchor = (self.anchor - self.position()).rem_euclid(period);
             self.began = Some(Instant::now());
             self.columns.clear();
-            self.heard = 0;
             self.grid += 1;
         }
         let boost = boost();
@@ -306,10 +327,9 @@ impl Tape {
             // three bands by two one-pole filters: under ~200 Hz, over ~4 kHz, between
             let x = f32::from(s) / 32768.0 * boost;
             self.low += 0.026 * (x - self.low);
-            self.high.0 += 0.41 * (x - self.high.0);
-            let high = x - self.high.0;
-            self.high.1 = high;
-            let mid = self.high.0 - self.low;
+            self.high += 0.41 * (x - self.high);
+            let high = x - self.high;
+            let mid = self.high - self.low;
             for (peak, v) in self.peak.iter_mut().zip([self.low, mid, high]) {
                 *peak = peak.max(v.abs());
             }
@@ -326,7 +346,6 @@ impl Tape {
                 self.filled = 0;
             }
         }
-        self.heard += samples.len() as u64;
     }
 }
 

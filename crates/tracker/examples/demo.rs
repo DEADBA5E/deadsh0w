@@ -141,6 +141,7 @@ fn model(at_ms: f64) -> Model {
         bpm: 125.004,
         preset: "Geiss/Geiss - Reaction Diffusion 2.milk".into(),
         cut: String::new(),
+        status: String::new(),
         cuts: vec!["strobe".into(), "logo".into(), "tunnel".into()],
         thumbs: vec![],
         controls: vec![

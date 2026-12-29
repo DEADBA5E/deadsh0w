@@ -60,6 +60,7 @@ impl Live {
                 preset: model.preset.clone(),
                 cut: model.cut.clone(),
                 controls: model.controls.clone(),
+                status: model.status.clone(),
                 ..Model::default()
             },
         }

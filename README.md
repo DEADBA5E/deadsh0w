@@ -23,8 +23,9 @@ works with nothing prepared.
 
 ## the droid app
 
-`crates/android` is DEADSH0W on an Android phone: one native lib, no Java beyond
-the activity, no sidecar processes.
+`crates/android` is DEADSH0W on an Android phone: one native lib and a few Java
+classes (the activity, the microphone, the DMX adapter, the keep-alive service),
+no sidecar processes.
 
 - **the droid's screen is the tracker** (`crates/tracker`, egui): a header with
   the live output preview and the decks, then four timelines filling the rest,
@@ -45,7 +46,7 @@ the activity, no sidecar processes.
   keep and the two stay in step. Its preview is the stream.
 - **no accounts**: like V1Z's own, this is a LAN controller by design, and
   anyone on the wifi can drive it.
-- **the cuts** are V1Z's own (45: gaskets, plates, polychora), JavaScript on a
+- **the cuts** are V1Z's own (70: gaskets, plates, polychora), JavaScript on a
   canvas. The phone's WebView runs V1Z's display page on a display nobody
   sees; each frame is laid over MilkDrop, so a cut is in everything the
   renderer puts out.
@@ -123,7 +124,7 @@ sh android/run.sh        # build, install on the connected droid, start
 sh android/build.sh      # just target/android/DEADSH0W.apk
 ```
 
-These crates (`android`, `tracker`, `whep`) sit outside the offline workspace:
+These crates (`android`, `tracker`, `trackweb`, `whep`) sit outside the offline workspace:
 they take crates from the network, so `android/cargo.sh` runs cargo from
 outside the repo, where the vendored-sources config does not apply.
 V1Z is built as it is upstream: the offscreen target this app draws to is in

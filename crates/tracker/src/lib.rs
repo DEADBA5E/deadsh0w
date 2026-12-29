@@ -6,7 +6,7 @@
 //! painter, the touch input and all data; this crate owns the egui code and
 //! the cue logic. There is no keyboard: everything is taps, drags and lists.
 //!
-//! Per frame the host calls [`Tracker::due`] then [`Tracker::ui`].
+//! Per frame the host calls [`Tracker::due_at`] then [`Tracker::ui`].
 
 pub mod logic;
 pub mod store;
@@ -17,6 +17,10 @@ pub mod wire;
 use logic::{Grid, Playhead};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// How many scene pictures the tracker's texture cache keeps before the ones
+/// off screen are let go. Cuts are never evicted: there are few.
+pub const SCENE_THUMBS: usize = 240;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,14 +94,16 @@ pub struct Model {
     pub cuts: Vec<String>,
     /// The preset library names (can be hundreds).
     pub presets: Vec<String>,
-    /// A small picture of each cut, by name, for the cue sheet.
+    /// The newest warning or error, one line, for the header.
+    pub status: String,
+    /// A small picture of each cut and scene, by name, for the drawer.
     #[serde(skip)]
     pub thumbs: Vec<Thumb>,
     /// The renderer's switches, levels and choices, for the drawer.
     pub controls: Vec<Control>,
 }
 
-/// A cut's preview: RGBA8, row-major.
+/// A cut's or scene's picture: RGBA8, row-major.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thumb {
     pub name: String,

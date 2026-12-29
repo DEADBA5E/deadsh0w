@@ -9,22 +9,66 @@ use hud::{Action, Hub, HudMode, Level, Mdns, State};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 8790;
 const POLL: Duration = Duration::from_millis(33);
+const IP_REFRESH: Duration = Duration::from_secs(1);
 
 pub struct Link {
     pub actions: mpsc::Receiver<Action>,
     pub decks: Option<Arc<prodjlink::Link>>,
     pub hub: Arc<Hub>,
     pub remote: crate::remote::Remote,
+    /// The tracker's address as last published.
+    ip: String,
+    checked: Option<Instant>,
+}
+
+/// The wifi interface's IPv4 address, without asking the default route: on a
+/// decks-only network there is no gateway, and `hud::lan_ip` would fall back
+/// to localhost. `getifaddrs` lists every interface the phone has.
+fn wifi_ip() -> Option<Ipv4Addr> {
+    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+    if unsafe { libc::getifaddrs(&mut head) } != 0 {
+        return None;
+    }
+    let mut any = None;
+    let mut cur = head;
+    while !cur.is_null() {
+        let ifa = unsafe { &*cur };
+        let name = if ifa.ifa_name.is_null() {
+            String::new()
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        if !ifa.ifa_addr.is_null() {
+            let addr = unsafe { &*ifa.ifa_addr };
+            if addr.sa_family as libc::c_int == libc::AF_INET {
+                let sin = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
+                let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                if !ip.is_loopback() && !ip.is_unspecified() {
+                    // prefer the wifi interface, but take any real address
+                    if name.starts_with("wlan") {
+                        any = Some(ip);
+                        break;
+                    }
+                    any.get_or_insert(ip);
+                }
+            }
+        }
+        cur = ifa.ifa_next;
+    }
+    unsafe { libc::freeifaddrs(head) };
+    any
 }
 
 impl Link {
     pub fn start(files: &Files, hidden: Vec<String>) -> anyhow::Result<Self> {
         let name = std::env::var("DEADSH0W_NAME").unwrap_or_else(|_| "DEADSH0W".into());
-        let ip = hud::lan_ip().map_or_else(|| "localhost".into(), |ip| ip.to_string());
+        let ip = wifi_ip().map_or_else(|| "localhost".into(), |ip| ip.to_string());
         let url = format!("http://{ip}:{PORT}/tracker");
         let (hub, actions) = Hub::new(State {
             mode: HudMode::Compact,
@@ -96,7 +140,25 @@ impl Link {
             decks,
             hub,
             remote,
+            ip,
+            checked: Some(Instant::now()),
         })
+    }
+
+    /// Re-find the wifi interface's address and, when it has moved (the phone
+    /// joined another network), republish the tracker's URL: the QR is drawn
+    /// from it, so it follows the phone.
+    pub fn refresh_ip(&mut self) {
+        if self.checked.is_some_and(|t| t.elapsed() < IP_REFRESH) {
+            return;
+        }
+        self.checked = Some(Instant::now());
+        let ip = wifi_ip().map_or_else(|| "localhost".into(), |ip| ip.to_string());
+        if ip != self.ip {
+            self.ip.clone_from(&ip);
+            let url = format!("http://{ip}:{PORT}/tracker");
+            self.hub.update(|s| s.url = url);
+        }
     }
 }
 

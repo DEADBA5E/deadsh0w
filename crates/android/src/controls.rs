@@ -3,7 +3,7 @@
 //! state, so the two always agree.
 
 use crate::show::Show;
-use hud::protocol::{ArtEffect, HudMode};
+use hud::protocol::{ArtEffect, HudMode, LightsStatus};
 use tracker::{Control, Setting};
 
 const EFFECTS: [(&str, ArtEffect); 6] = [
@@ -32,7 +32,7 @@ fn control(key: &str, label: &str, value: Setting) -> Control {
     }
 }
 
-pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
+pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> Vec<Control> {
     let effect = EFFECTS
         .iter()
         .find(|(_, e)| *e == s.art_effect)
@@ -70,7 +70,16 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
                 Setting::Pick(crate::source::source().id().to_string()),
             )
         },
-        control("lights", "LIGHTS", Setting::On(s.lights_on)),
+        control(
+            "lights",
+            match s.lights {
+                LightsStatus::Blocked => "LIGHTS: NOT ALLOWED",
+                LightsStatus::Unplugged => "LIGHTS: UNPLUGGED",
+                LightsStatus::Connected => "LIGHTS: CONNECTED",
+                LightsStatus::None => "LIGHTS",
+            },
+            Setting::On(s.lights_on),
+        ),
         control("lights.strobe", "STROBE", Setting::On(s.lights_strobe)),
         control(
             "lights.artnet",
@@ -85,6 +94,11 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
         control("art.follow", "COVER", Setting::On(s.art_follow)),
         control("auto", "AUTO", Setting::On(s.auto_switch)),
         control("autopilot", "AUTOPILOT", Setting::On(s.autopilot)),
+        control(
+            "skipped.clear",
+            &format!("SKIPPED {skipped} · CLEAR"),
+            Setting::Press,
+        ),
         control("qr", "QR", Setting::On(s.qr.unwrap_or(false))),
         control("hud.id", "ID", Setting::On(s.id)),
         Control {
@@ -118,6 +132,10 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
             )
         },
     ];
+    // a refusal (or an adapter that came unplugged) can be asked again
+    if matches!(s.lights, LightsStatus::Blocked | LightsStatus::Unplugged) {
+        list.push(control("lights.ask", "LIGHTS ASK AGAIN", Setting::Press));
+    }
     // the microphone's own page, opened from its deck
     list.extend([
         control(
@@ -136,6 +154,13 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool) -> Vec<Control> {
 pub fn apply(show: &mut Show, key: &str, value: Setting) {
     if let ("auto", Setting::On(on)) = (key, &value) {
         return show.act(hud::Action::PresetAuto(*on));
+    }
+    // these need `&mut show`, so they leave before the hub borrow below
+    if key == "lights.ask" {
+        return show.act(hud::Action::LightsAccess);
+    }
+    if key == "skipped.clear" {
+        return show.clear_skipped();
     }
     let hub = show.hub();
     match (key, value) {

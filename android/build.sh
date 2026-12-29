@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build DEADSH0W.apk for an arm64 droid: the native lib (cargo, outside the
-# offline workspace), the web admin (esbuild, no npm), the one Java class, and
+# offline workspace), the web admin (esbuild, no npm), the Java classes, and
 # the bundle of presets and textures. PRESETS and TEXTURES pick other folders.
 set -eu
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,9 +10,10 @@ textures="${TEXTURES:-$v1z/web/site/public/milkdrop/textures}"
 out="$repo/target/android"
 abi=arm64-v8a
 
-# V1Z is pinned: one commit of the public repo, fetched once into target/v1z,
-# unpatched. No sibling checkout, no npm, no rustup.
-v1z_commit=c9be285bb4ceff2b8b0121831b09927d9d743052
+# V1Z is pinned (android/v1z-commit is the one place): one commit of the
+# public repo, fetched once into target/v1z, unpatched. No sibling checkout,
+# no npm, no rustup.
+v1z_commit="$(cat "$repo/android/v1z-commit")"
 if [ -z "${V1Z_DIR:-}" ]; then
 	[ -d "$v1z/.git" ] || git clone -q https://github.com/DEADBA5E/V1Z.git "$v1z"
 	if [ "$(git -C "$v1z" rev-parse HEAD)" != "$v1z_commit" ]; then

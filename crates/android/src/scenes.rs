@@ -59,8 +59,11 @@ pub struct Scenes {
     on_air: (String, Instant),
     /// The scene whose frame is on its way back from the GPU.
     pending: Option<(String, Arc<AtomicBool>)>,
-    /// Scenes looked at this run: taken, or found to have a picture already.
+    /// Scenes with a good picture this run.
     seen: HashSet<String>,
+    /// The scene whose last frame this play was black or failed: leave it for
+    /// another play, then take it again.
+    black_seen: Option<String>,
     asked: HashSet<String>,
     /// The names that may be asked for: the presets the rotation can play.
     presets: HashSet<String>,
@@ -126,6 +129,7 @@ impl Scenes {
             on_air: (String::new(), Instant::now()),
             pending: None,
             seen: HashSet::new(),
+            black_seen: None,
             asked: HashSet::new(),
             presets: presets.iter().cloned().collect(),
             work,
@@ -174,20 +178,29 @@ impl Scenes {
             self.buffer.unmap();
             let (name, file, to) = (name.clone(), self.file(name), self.to.clone());
             self.pending = None;
-            if let Ok(pixels) = pixels {
-                let _ = std::thread::Builder::new()
-                    .name("scene-picture".into())
-                    .spawn(move || keep(&name, &file, &pixels, &to));
+            match pixels {
+                Ok(pixels) if !black(&pixels) => {
+                    self.seen.insert(name.clone());
+                    let _ = std::thread::Builder::new()
+                        .name("scene-picture".into())
+                        .spawn(move || keep(&name, &file, &pixels, &to));
+                }
+                // a frame caught black says nothing about the scene, and a
+                // failed read must not hold the capture open: leave both for
+                // another play, then take the picture again.
+                _ => self.black_seen = Some(name.clone()),
             }
         }
         if preset != self.on_air.0 {
             self.on_air = (preset.to_owned(), Instant::now());
+            self.black_seen = None;
         }
         let due = !preset.is_empty()
             && !dark
             && self.pending.is_none()
             && self.on_air.1.elapsed() >= SETTLE
-            && self.seen.insert(preset.to_owned());
+            && !self.seen.contains(preset)
+            && self.black_seen.as_deref() != Some(preset);
         if !due || self.file(preset).exists() {
             return;
         }
@@ -217,13 +230,21 @@ impl Scenes {
         let done = ready.clone();
         self.buffer
             .slice(..)
-            .map_async(wgpu::MapMode::Read, move |res| {
-                if res.is_ok() {
-                    done.store(true, Ordering::Release);
-                }
+            .map_async(wgpu::MapMode::Read, move |_| {
+                done.store(true, Ordering::Release);
             });
         self.pending = Some((preset.to_owned(), ready));
     }
+}
+
+/// A frame this dark says nothing about the scene.
+fn black(taken: &[u8]) -> bool {
+    let mut lit = 0u64;
+    for px in taken.chunks_exact(4) {
+        lit += u64::from(px[0]) + u64::from(px[1]) + u64::from(px[2]);
+    }
+    let n = (taken.len() / 4) as u64;
+    n > 0 && lit / (n * 3) <= 2
 }
 
 /// Halve the frame, show it, and write it down.
@@ -231,7 +252,6 @@ fn keep(name: &str, file: &std::path::Path, taken: &[u8], to: &Sender<Picture>) 
     let (w, h) = (KEPT.0 as usize, KEPT.1 as usize);
     let row = TAKEN.0 as usize * 4;
     let mut small = vec![255u8; w * h * 4];
-    let mut lit = 0u64;
     for y in 0..h {
         for x in 0..w {
             for c in 0..3 {
@@ -240,13 +260,8 @@ fn keep(name: &str, file: &std::path::Path, taken: &[u8], to: &Sender<Picture>) 
                 };
                 let v = (at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4;
                 small[(y * w + x) * 4 + c] = v as u8;
-                lit += u64::from(v);
             }
         }
-    }
-    // a frame caught black says nothing about the scene: leave it for another play
-    if lit / (w * h * 3) as u64 <= 2 {
-        return;
     }
     let rgb: Vec<u8> = small
         .as_chunks::<4>()

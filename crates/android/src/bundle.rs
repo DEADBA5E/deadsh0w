@@ -44,7 +44,7 @@ pub fn unpack(app: &AndroidApp) -> anyhow::Result<Files> {
     let pushed = app
         .external_data_path()
         .map(|p| p.join("presets"))
-        .filter(|p| p.is_dir());
+        .filter(|p| has_presets(p));
     let external = app.external_data_path().unwrap_or_else(|| base.clone());
     Ok(Files {
         pictures: external.join("pictures"),
@@ -53,4 +53,26 @@ pub fn unpack(app: &AndroidApp) -> anyhow::Result<Files> {
         root: dir,
         skipped: base.join("skipped.txt"),
     })
+}
+
+/// A pushed presets folder with no preset in it (an empty push) is not a
+/// library: the droid falls back to the bundled ones instead of failing.
+fn has_presets(dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if has_presets(&p) {
+                return true;
+            }
+        } else if p
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("milk"))
+        {
+            return true;
+        }
+    }
+    false
 }

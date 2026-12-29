@@ -35,6 +35,7 @@ use raw_window_handle::{
 };
 use render::{Compositor, Options, Target};
 use show::Show;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracker::{CueAction, Intent, Tracker};
@@ -56,6 +57,15 @@ fn android_main(app: AndroidApp) {
     };
     // ! MilkDrop allows one instance per process, and Android would start the next activity in this one.
     std::process::exit(code);
+}
+
+/// The newest warning or error from the hub, one line: what the tracker's
+/// header shows, so a fault reaches the operator at the phone.
+fn newest_warning(logs: &[hud::protocol::LogLine]) -> Option<String> {
+    logs.iter()
+        .rev()
+        .find(|l| l.level != hud::Level::Info)
+        .map(|l| format!("{}: {}", l.source, l.text))
 }
 
 pub(crate) fn property(name: &str) -> Option<String> {
@@ -428,6 +438,7 @@ impl Host {
         stage.perf.start();
         stage.show.frame(&mut stage.comp)?;
         stage.perf.mark("show");
+        crate::mic::tend();
 
         let state = stage.show.hub().state();
         while let Ok((name, size, pixels)) = stage.previews.try_recv() {
@@ -441,7 +452,9 @@ impl Host {
             let meters = stage.show.meters();
             stage.hud.tend(&gpu.device, &gpu.queue, &state, meters);
             let code = state.qr.unwrap_or(false).then_some(state.url.as_str());
-            stage.qr.tend(&gpu.device, &gpu.queue, code);
+            stage
+                .qr
+                .tend(&gpu.device, &gpu.queue, code, stage.comp.size());
             stage.scenes.tend(
                 &gpu.device,
                 &gpu.queue,
@@ -452,10 +465,15 @@ impl Host {
             );
         }
         stage.perf.mark("layers");
-        let model = stage
-            .model
-            .build(&state, stage.show.decks(), stage.show.blackout());
+        let skipped = stage.show.skipped();
+        let mut model =
+            stage
+                .model
+                .build(&state, stage.show.decks(), stage.show.blackout(), skipped);
         stage.perf.mark("model");
+        if let Some(status) = newest_warning(&stage.show.hub().logs()) {
+            Arc::make_mut(&mut model).status = status;
+        }
         // Only the deck on air fires cues. When it is the one in the lane the
         // lane's tracker fires them; when the lane shows another deck (cues
         // being laid for what comes next) a second tracker follows the air.

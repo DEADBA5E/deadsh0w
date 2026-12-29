@@ -1,7 +1,7 @@
 //! What the tracker draws, built each frame from the decks `prodjlink` reads.
 
 use std::sync::Arc;
-use tracker::{Deck, HotCue, Model};
+use tracker::{Deck, HotCue, Model, SCENE_THUMBS};
 
 pub struct Builder {
     /// The deck on air, for the cuts: its track, position (ms), playing, tempo.
@@ -36,18 +36,24 @@ impl Builder {
         }
     }
 
-    /// Show this player in the lane, whatever the mixer says is on air.
-    /// A cut's preview has been drawn.
+    /// A cut's or scene's picture has arrived: keep it for the tracker to
+    /// show. Every cut is kept; the scenes are bounded to [`tracker::SCENE_THUMBS`],
+    /// dropping the oldest, so an evicted scene is asked for again when wanted.
     pub fn thumb(&mut self, name: String, size: [usize; 2], rgba: Vec<u8>) {
+        let cuts = self.model.cuts.clone();
         let thumbs = &mut Arc::make_mut(&mut self.model).thumbs;
-        // the tracker holds what it shows: here, only the newest scenes and every cut
-        if thumbs.len() > 300 {
-            let old = thumbs.len() - 200;
-            let mut n = 0;
-            thumbs.retain(|t| {
-                n += 1;
-                n > old || !t.name.contains('/')
-            });
+        if !cuts.iter().any(|c| c == &name) {
+            let scenes = thumbs
+                .iter()
+                .filter(|t| !cuts.iter().any(|c| c == &t.name))
+                .count();
+            if scenes >= SCENE_THUMBS
+                && let Some(i) = thumbs
+                    .iter()
+                    .position(|t| !cuts.iter().any(|c| c == &t.name))
+            {
+                thumbs.remove(i);
+            }
         }
         thumbs.push(tracker::Thumb {
             name,
@@ -71,6 +77,7 @@ impl Builder {
         state: &hud::State,
         decks: Option<&Arc<prodjlink::Link>>,
         blackout: bool,
+        skipped: usize,
     ) -> Arc<Model> {
         let mut snap = decks.map(|d| d.snapshot()).unwrap_or_default();
         // ! Players are numbered 1-6; anything above is a mixer or a laptop, never a deck to cue from.
@@ -219,7 +226,7 @@ impl Builder {
             m.playing = live.on;
             m.bpm = live.bpm;
             m.tempo = 1.0;
-            return self.finish(state, blackout);
+            return self.finish(state, blackout, skipped);
         }
         m.focus = focus.into();
         m.tape = 0;
@@ -231,11 +238,11 @@ impl Builder {
         m.tempo = deck
             .filter(|d| d.bpm > 0.0 && d.track_bpm > 0.0)
             .map_or(1.0, |d| (d.bpm / d.track_bpm) as f32);
-        self.finish(state, blackout)
+        self.finish(state, blackout, skipped)
     }
 
     /// The part of the model that is the show's, whatever deck is in the lane.
-    fn finish(&mut self, state: &hud::State, blackout: bool) -> Arc<Model> {
+    fn finish(&mut self, state: &hud::State, blackout: bool, skipped: usize) -> Arc<Model> {
         let m = Arc::make_mut(&mut self.model);
         if m.preset != state.preset {
             m.preset.clone_from(&state.preset);
@@ -243,7 +250,7 @@ impl Builder {
         if m.cut != state.cut {
             m.cut.clone_from(&state.cut);
         }
-        let controls = crate::controls::list(state, &m.cuts, blackout);
+        let controls = crate::controls::list(state, &m.cuts, blackout, skipped);
         if m.controls != controls {
             m.controls = controls;
         }
