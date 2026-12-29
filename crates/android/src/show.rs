@@ -1,7 +1,6 @@
 //! The renderer's show: V1Z's MilkDrop stage, its preset rotation and pacing,
 //! ported from V1Z's Android app (MIT) and driven by the hub's actions.
 
-use crate::shim as prodjlink;
 use crate::bundle::Files;
 use crate::link::Link;
 use hud::{Action, Hub, Level, Meter, Pace, Rotation, Sound};

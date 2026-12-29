@@ -1,6 +1,5 @@
 //! What the tracker draws, built each frame from the decks `prodjlink` reads.
 
-use crate::shim as prodjlink;
 use std::sync::Arc;
 use tracker::{Deck, HotCue, Model};
 
@@ -21,7 +20,9 @@ impl Builder {
     }
 
     pub fn build(&mut self, state: &hud::State, decks: Option<&Arc<prodjlink::Link>>) -> Arc<Model> {
-        let snap = decks.map(|d| d.snapshot()).unwrap_or_default();
+        let mut snap = decks.map(|d| d.snapshot()).unwrap_or_default();
+        // ! Players are numbered 1-6; anything above is a mixer or a laptop, never a deck to cue from.
+        snap.decks.retain(|d| (1..=6).contains(&d.player));
         let focus = self.focus.filter(|p| snap.decks.iter().any(|d| d.player == *p)).unwrap_or(snap.focus);
         let deck = snap.decks.iter().find(|d| d.player == focus);
         let track = deck.and_then(|d| d.track.as_ref());

@@ -36,5 +36,9 @@ whep = { path = "../whep" }
 [patch.crates-io]
 wgpu-hal = { path = "../../../V1Z/third_party/wgpu-hal" }
 
+# Tiny and fast: one stripped, link-time optimised lib. Panics still unwind,
+# so one bad web request can never take the show down.
 [profile.release]
-debug = 1
+codegen-units = 1
+lto = "thin"
+strip = true

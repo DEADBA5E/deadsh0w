@@ -1,7 +1,6 @@
 //! The decks, read natively by `prodjlink`, published into the hub that the
 //! web admin and the tracker both read. No sidecar.
 
-use crate::shim as prodjlink;
 use crate::bundle::Files;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;

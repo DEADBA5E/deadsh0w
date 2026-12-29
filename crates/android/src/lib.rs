@@ -11,7 +11,6 @@ mod link;
 mod model;
 mod output;
 mod paint;
-mod shim;
 mod show;
 mod stream;
 

@@ -21,6 +21,45 @@ works with nothing prepared.
   reads a deck's state from the wire or a recorded capture).
 - **the iOS hand** — built (see below): the phone remote for the show service.
 
+## the droid app
+
+`crates/android` is DEADSH0W on an Android phone: one native lib, no Java beyond
+the activity, no sidecar processes.
+
+- **the droid's screen is the tracker** (`crates/tracker`, egui): a header with
+  the live output preview and the decks, then the waveform and beat grid
+  filling the rest, top-to-bottom in portrait and left-to-right in landscape.
+  Tap the cue lane to drop a renderer cue on the grid, drag to move it, tap it
+  to pick what it does (next/random/named preset, blackout) or delete it. Cues
+  are saved per track and fire when the deck crosses them. No keyboard anywhere.
+- **the renderer never draws on the droid's screen.** V1Z's MilkDrop composes
+  offscreen; the finished frame goes to the external display (HDMI, cast), to
+  the stream, and into the tracker's small preview.
+- **the stream** is the phone's H.264 encoder (1080p30, 7 Mbps CBR, 1 s
+  keyframes, no B-frames) served as WebRTC over WHEP by `crates/whep`, at the
+  URL shape MediaMTX uses: `http://DROID:8889/live/?controls=false&muted=true&autoplay=true`.
+  The encoder only runs while someone is watching.
+- **the web admin** is V1Z's HUD at `http://DROID:8790/admin`, built by
+  `android/hud.sh` with esbuild alone (no npm, no node_modules).
+- **the decks** are read in-process by `prodjlink` (read only: nothing is ever
+  sent that controls a deck).
+
+Build and run it (arm64; needs the Android SDK/NDK, esbuild, and a V1Z checkout
+beside this repo, or `V1Z_DIR`):
+
+```
+sh android/run.sh        # build, install on the connected droid, start
+sh android/build.sh      # just target/android/DEADSH0W.apk
+```
+
+These crates (`android`, `tracker`, `whep`) sit outside the offline workspace:
+they take crates from the network, so `android/cargo.sh` runs cargo from
+outside the repo, where the vendored-sources config does not apply.
+`android/v1z-render.patch` is the one change V1Z's `render` crate needs (an
+offscreen target on a shared GPU instance); `build.sh` applies it if missing.
+With no external display attached, `adb shell settings put global
+overlay_display_devices 1920x1080/320` gives a simulated one.
+
 ## v0 — the Rust app
 
 v0 is a Cargo workspace with two crates:

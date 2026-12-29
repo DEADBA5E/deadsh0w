@@ -34,7 +34,7 @@ COPYFILE_DISABLE=1 tar -C "$out/bundle" --format pax -cf "$out/apk/assets/bundle
 
 "$tools/aapt2" compile --dir "$repo/android/res" -o "$out/res.zip"
 "$tools/aapt2" link -o "$out/base.apk" -I "$platform" --manifest "$repo/android/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 34 --version-code "$(date +%s)" ${DEBUG:+--debug-mode} "$out/res.zip"
-(cd "$out/apk" && zip -qr "$out/base.apk" assets classes.dex && zip -qr0 "$out/base.apk" lib)
+(cd "$out/apk" && zip -qr9 "$out/base.apk" assets classes.dex lib)
 "$tools/zipalign" -f -p 4 "$out/base.apk" "$out/aligned.apk"
 
 keystore="${KEYSTORE:-$HOME/.android/debug.keystore}"
