@@ -152,6 +152,12 @@ pub fn low() -> f32 {
     tape(|t| t.columns.last().map_or(0.0, |c| f32::from(c[0]) / 255.0))
 }
 
+/// The scene's spectrum: the microphone's recent samples through the FFT, in
+/// log-spaced bins 0..1, zero while the mic is not recording.
+pub fn spectrum() -> [f32; scene::spectrum::BINS] {
+    tape(|t| t.spectrum())
+}
+
 /// The tape's columns `[from, to)`, for a browser to fill only what it lacks.
 pub fn range(from: usize, to: usize) -> Vec<[u8; 3]> {
     tape(|t| {

@@ -5,6 +5,7 @@
 //! rendered headless for the report by `crates/scene-render`.
 
 mod names;
+pub mod spectrum;
 mod uniform;
 mod zoom;
 

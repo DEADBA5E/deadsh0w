@@ -3,6 +3,7 @@
 //! one global tape, the gain, the clock and the JNI surface; this is the part a
 //! host can test, with the clock passed in.
 
+use crate::spectrum::Analyzer;
 use std::collections::VecDeque;
 
 pub const RATE: u32 = 48_000;
@@ -118,6 +119,8 @@ pub fn columns(have: usize, source: &[[u8; 3]], into: &mut [[u8; 3]]) -> usize {
 pub struct Tape {
     pub status: Status,
     pub recent: VecDeque<i16>,
+    /// The FFT plan the scene's spectrum is computed with.
+    pub analyzer: Analyzer,
     /// One column per 1/150 s since the tape began: low, mid and high.
     pub columns: Vec<[u8; 3]>,
     /// Where the tape began, on the caller's clock, in ms.
@@ -142,6 +145,7 @@ impl Default for Tape {
         Self {
             status: Status::Off,
             recent: VecDeque::with_capacity(RECENT),
+            analyzer: Analyzer::new(),
             columns: Vec::new(),
             began: None,
             peak: [0.0; 3],
@@ -207,6 +211,13 @@ impl Tape {
             self.columns.clear();
             self.grid += 1;
         }
+    }
+
+    /// The scene's spectrum: the recent samples through the FFT, in log-spaced
+    /// bins 0..1. Zero when nothing has been heard yet.
+    pub fn spectrum(&mut self) -> [f32; scene::spectrum::BINS] {
+        let recent: Vec<i16> = self.recent.iter().copied().collect();
+        self.analyzer.bins(&recent)
     }
 
     /// Set the tempo, keeping the beat under the playhead.

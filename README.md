@@ -173,7 +173,16 @@ no sidecar processes.
     as instanced quads, stretched over the whole frame. `native/bz` is the
     Belousov–Zhabotinsky reaction run on the GPU (two small float textures,
     a step reading one and writing the other), its three species in the
-    palette's accents; the bass speeds it.
+    palette's accents; the bass speeds it. `native/spectr3-*` is csquared's
+    spectr3 3D spectrum: the constant-Q spectrum (C1 up nine octaves, one
+    bin a semitone) scrolling back four seconds in time as a lit surface,
+    one scene per camera — flyover, cliff, topdown, orbit, pushin, canyon
+    — six ways of seeing the same surface, each moved by the music (a nudge
+    on the kick, a drift with the mids) and coloured by the palette's
+    accents. Every scene is handed the spectrum in `Frame::spectrum`; the
+    droid computes it from the microphone's recent samples (a small FFT in
+    `droid::spectrum`), or, when a deck plays and the mic is off, from the
+    deck's three bands spread across the bins.
 - **the scene and cut harness**: `sh android/harness.sh` renders every native
   scene and every `dead-*` cut with no phone and writes
   `target/harness/index.html` (pictures and a verdict for each, a

@@ -46,6 +46,10 @@ pub struct Frame<'a> {
     pub beat: f32,
     /// Bass, mid, treble, as MilkDrop hears them (near 1 on a steady track).
     pub levels: [f32; 3],
+    /// The spectrum, in [`scene::spectrum::BINS`] log-spaced bins (C1 up nine
+    /// octaves), each 0..1: the newest moment's column. The three bands are
+    /// its coarse stand-in when a deck plays and the mic is off.
+    pub spectrum: [f32; scene::spectrum::BINS],
     /// The palette's three accent colors.
     pub accents: [[f32; 3]; 3],
 }

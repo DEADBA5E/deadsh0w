@@ -215,7 +215,14 @@ fn wait(gpu: &Gpu) {
 }
 
 /// One frame of the scene at `since` seconds after it loaded.
-fn frame(gpu: &Gpu, target: &Target, scene: &mut dyn Native, since: f64, levels: [f32; 3]) -> f64 {
+fn frame(
+    gpu: &Gpu,
+    target: &Target,
+    scene: &mut dyn Native,
+    since: f64,
+    levels: [f32; 3],
+    spectrum: [f32; scene::spectrum::BINS],
+) -> f64 {
     let t = START + since;
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     let began = Instant::now();
@@ -231,6 +238,7 @@ fn frame(gpu: &Gpu, target: &Target, scene: &mut dyn Native, since: f64, levels:
         },
         beat: track::beat(t),
         levels,
+        spectrum,
         accents: ACCENTS,
     });
     let cpu = began.elapsed().as_secs_f64();
@@ -264,7 +272,14 @@ fn burst(gpu: &Gpu, target: &Target, scene: &mut dyn Native, since: f64) -> f64 
     let mut cpu = 0.0;
     for i in 0..BURST {
         let at = since + i as f64 / FPS;
-        cpu += frame(gpu, target, scene, at, track::levels(START + at));
+        cpu += frame(
+            gpu,
+            target,
+            scene,
+            at,
+            track::levels(START + at),
+            track::spectrum(START + at),
+        );
     }
     wait(gpu);
     ((began.elapsed().as_secs_f64() - cpu) * 1000.0 / BURST as f64).max(0.0)
@@ -284,7 +299,12 @@ fn play(gpu: &Gpu, target: &Target, scene: &mut dyn Native, music: bool) -> (Vec
         } else {
             track::silence()
         };
-        spent += frame(gpu, target, scene, since, levels);
+        let spectrum = if music {
+            track::spectrum(START + since)
+        } else {
+            scene::spectrum::silence()
+        };
+        spent += frame(gpu, target, scene, since, levels, spectrum);
         if i % 30 == 0 {
             wait(gpu);
         }
@@ -494,6 +514,7 @@ fn run(
                 scene.as_mut(),
                 i as f64 / FPS,
                 track::levels(START),
+                track::spectrum(START),
             );
         }
         wait(gpu);
@@ -576,15 +597,36 @@ fn run(
             zoom.pin(depth);
             target.backdrop(gpu);
             // two frames a blend apart, so the second is fully in
-            frame(gpu, &target, &mut zoom, 0.0, track::silence());
-            frame(gpu, &target, &mut zoom, 0.0, track::silence());
+            frame(
+                gpu,
+                &target,
+                &mut zoom,
+                0.0,
+                track::silence(),
+                scene::spectrum::silence(),
+            );
+            frame(
+                gpu,
+                &target,
+                &mut zoom,
+                0.0,
+                track::silence(),
+                scene::spectrum::silence(),
+            );
             ends.push(target.pixels(gpu));
         }
         // the first pair was drawn mid-fade; draw them again fully in
         let mut again = Vec::new();
         for depth in [0.0, period] {
             zoom.pin(depth);
-            frame(gpu, &target, &mut zoom, 30.0, track::silence());
+            frame(
+                gpu,
+                &target,
+                &mut zoom,
+                30.0,
+                track::silence(),
+                scene::spectrum::silence(),
+            );
             again.push(target.pixels(gpu));
         }
         let off = changed_blocks(&again[0], &again[1], 16.0);

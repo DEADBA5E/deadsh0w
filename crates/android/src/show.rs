@@ -97,6 +97,16 @@ impl Scene for Stage {
                 .hub
                 .lead()
                 .map_or(info.time as f32 * 2.0, |lead| lead.beats(now) as f32);
+            // The spectrum: the mic's recent samples when it is what is
+            // heard, else the deck's three bands spread across the bins
+            // (honest about being coarse), else silence.
+            let spectrum = if self.audio == mix::Heard::Microphone.label() {
+                crate::mic::spectrum()
+            } else if self.audio == mix::Heard::Deck.label() {
+                scene::spectrum::spread(self.md.levels())
+            } else {
+                scene::spectrum::silence()
+            };
             scene.frame(&mut native::Frame {
                 device: &self.device,
                 queue: &self.queue,
@@ -109,6 +119,7 @@ impl Scene for Stage {
                 },
                 beat,
                 levels: self.md.levels(),
+                spectrum,
                 accents: accents(&state),
             });
         } else {

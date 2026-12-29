@@ -10,6 +10,7 @@
 
 mod bz;
 mod sandplate;
+mod spectr3;
 
 use crate::Native;
 
@@ -17,7 +18,16 @@ use crate::Native;
 pub type Make = fn(&wgpu::Device, wgpu::TextureFormat) -> anyhow::Result<Box<dyn Native>>;
 
 /// Every kernel scene, by the name after `native/`.
-pub const SCENES: &[(&str, Make)] = &[("bz", bz::make), ("sandplate", sandplate::make)];
+pub const SCENES: &[(&str, Make)] = &[
+    ("bz", bz::make),
+    ("sandplate", sandplate::make),
+    ("spectr3-flyover", spectr3::flyover),
+    ("spectr3-cliff", spectr3::cliff),
+    ("spectr3-topdown", spectr3::topdown),
+    ("spectr3-orbit", spectr3::orbit),
+    ("spectr3-pushin", spectr3::pushin),
+    ("spectr3-canyon", spectr3::canyon),
+];
 
 pub fn find(name: &str) -> Option<Make> {
     let short = name.strip_prefix("native/")?;
