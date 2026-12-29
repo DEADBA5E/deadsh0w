@@ -14,6 +14,8 @@ pub struct Files {
     pub pushed_pictures: PathBuf,
     pub root: PathBuf,
     pub skipped: PathBuf,
+    /// The pilot's taste file: what csquared does, learned on the phone.
+    pub pilot: PathBuf,
 }
 
 pub fn unpack(app: &AndroidApp) -> anyhow::Result<Files> {
@@ -52,6 +54,7 @@ pub fn unpack(app: &AndroidApp) -> anyhow::Result<Files> {
         presets: pushed.unwrap_or_else(|| dir.join("presets")),
         root: dir,
         skipped: base.join("skipped.txt"),
+        pilot: base.join("pilot.txt"),
     })
 }
 

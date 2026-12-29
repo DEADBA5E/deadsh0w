@@ -100,6 +100,7 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
         control("art.follow", "COVER", Setting::On(s.art_follow)),
         control("auto", "AUTO", Setting::On(s.auto_switch)),
         control("autopilot", "AUTOPILOT", Setting::On(s.autopilot)),
+        control("pilot.forget", "PILOT FORGET", Setting::Press),
         control(
             "skipped.clear",
             &format!("SKIPPED {skipped} · CLEAR"),
@@ -221,6 +222,12 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
     if key == "skipped.clear" {
         return show.clear_skipped();
     }
+    if key == "pilot.forget" {
+        return show.forget_pilot();
+    }
+    if let ("autopilot", Setting::On(on)) = (key, &value) {
+        return show.set_autopilot(*on);
+    }
     let hub = show.hub();
     match (key, value) {
         ("art", Setting::On(on)) => hub.update(|s| s.art = on),
@@ -243,7 +250,6 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
             crate::webcuts::TINT.store(on, std::sync::atomic::Ordering::Relaxed);
         }
         ("art.follow", Setting::On(on)) => hub.update(|s| s.art_follow = on),
-        ("autopilot", Setting::On(on)) => hub.set_autopilot(on),
         ("qr", Setting::On(on)) => hub.update(|s| (s.qr, s.id) = (Some(on), s.id && !on)),
         ("hud.id", Setting::On(on)) => {
             hub.update(|s| (s.id, s.qr) = (on, s.qr.map(|qr| qr && !on)))

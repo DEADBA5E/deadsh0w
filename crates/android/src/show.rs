@@ -22,6 +22,8 @@ const MESH: u32 = 32;
 const REDUCED: f32 = 2.0 / 3.0;
 const SKIP: [&str; 5] = ["strobe", "empty", "broken", "transition", "slow"];
 const SWITCH_SECONDS: f32 = 30.0;
+/// A NEXT/RANDOM within this long of the scene loading is a skip (a no).
+const SKIP_SECONDS: Duration = Duration::from_secs(3);
 
 /// One thing the rotation can play: a MilkDrop preset, or a native WGSL scene.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,6 +215,10 @@ pub struct Show {
     avoided: HashSet<PathBuf>,
     /// Native scenes removed from the rotation (a shader that won't compile).
     avoided_native: HashSet<String>,
+    /// The droid's own pilot, used instead of V1Z's autopilot when AUTOPILOT is on.
+    pilot: droid::pilot::Pilot,
+    /// The taste file, in the app's files dir beside `skipped.txt`.
+    pilot_file: PathBuf,
 }
 
 impl Show {
@@ -272,6 +278,12 @@ impl Show {
             let j = (rng % (i as u64 + 1)) as usize;
             order.swap(i, j);
         }
+        // The pilot's world: every scene by full name, the cuts by name, and
+        // the taste file in the app's own storage.
+        let scene_names: Vec<String> = order.iter().map(|s| s.name(&library)).collect();
+        let cut_names = crate::cuts::web_names(&files.root);
+        let pilot_file = files.pilot.clone();
+        let pilot = droid::pilot::Pilot::from_file(&pilot_file, &scene_names, &cut_names, seed);
         let total = library.presets.len() + native.names().len();
         hub.log(
             "deadsh0w",
@@ -330,7 +342,16 @@ impl Show {
             rng,
             avoided,
             avoided_native,
+            pilot,
+            pilot_file,
         };
+        // The scenes csquared put in the skipped list are never played again.
+        for name in std::fs::read_to_string(&files.skipped)
+            .unwrap_or_default()
+            .lines()
+        {
+            show.pilot.skip_forever(name);
+        }
         show.advance(false, 0.0);
         Ok(show)
     }
@@ -590,6 +611,8 @@ impl Show {
             }
         }
         self.skipped_count += 1;
+        self.pilot.skip_forever(&name);
+        let _ = self.pilot.save(&self.pilot_file);
         let saved = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -649,6 +672,57 @@ impl Show {
         self.hub().update(|s| s.auto_switch = on);
     }
 
+    /// AUTOPILOT is the one switch: it turns the droid's own pilot on and off.
+    pub fn set_autopilot(&mut self, on: bool) {
+        self.hub().update(|s| s.autopilot = on);
+        self.hub().log(
+            "pilot",
+            Level::Info,
+            if on { "autopilot on" } else { "autopilot off" },
+        );
+    }
+
+    /// PILOT FORGET: clear everything the pilot has learned.
+    pub fn forget_pilot(&mut self) {
+        self.pilot.forget();
+        let _ = self.pilot.save(&self.pilot_file);
+        self.hub()
+            .log("pilot", Level::Info, "forgot what it had learned");
+    }
+
+    /// The pilot's view of the music this frame.
+    fn pilot_clock(&self, state: &hud::State) -> droid::pilot::Clock {
+        droid::pilot::Clock {
+            track: hud::track_key(&state.now).unwrap_or_default(),
+            beat: state.playhead.beat,
+            playing: state.playhead.playing,
+            context: self.context_now(),
+            scene: state.preset.clone(),
+            cut: state.cut.clone(),
+        }
+    }
+
+    /// Do what the pilot chose and log its one line.
+    fn pilot_act(&mut self, action: droid::pilot::Action) {
+        let droid::pilot::Action { scene, cut, why } = action;
+        if let Some(cut) = cut {
+            if cut.is_empty() {
+                self.hub().update(|s| s.cut.clear());
+            } else {
+                self.hub().load_cut(cut);
+            }
+        }
+        if let Some(scene) = scene {
+            let name = scene.trim_end_matches(".milk").trim_end_matches(".wgsl");
+            if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
+                self.play(SceneId::Milkdrop(path), BLEND);
+            } else if scene::is_native(name) && self.native.has(name) {
+                self.play(SceneId::Native(name.to_owned()), BLEND);
+            }
+        }
+        self.hub().log("pilot", Level::Info, why);
+    }
+
     /// The time to sleep before the next frame, to hold the output's rate.
     pub fn wait(&mut self) -> Duration {
         self.pace.wait(Instant::now())
@@ -702,31 +776,97 @@ impl Show {
         self.avoided = self.tag_avoided.clone();
         self.avoided_native.clear();
         self.skipped_count = 0;
+        self.pilot.unskip_all();
+        let _ = self.pilot.save(&self.pilot_file);
         self.hub()
             .log("deadsh0w", Level::Info, "cleared the skipped scenes");
+    }
+
+    /// The musical context right now, read from the three bands MilkDrop
+    /// hears: the same bands V1Z's moments are found from, so a deck and the
+    /// microphone both read it.
+    fn context_now(&self) -> droid::pilot::Context {
+        droid::pilot::Context::from_bands(self.meters)
+    }
+
+    /// Load a named scene and remember what csquared did: a hand pick is a
+    /// strong yes, a cue firing is a yes, and a hand pick also records the
+    /// folder transition.
+    pub(crate) fn load_scene_named(&mut self, name: String, cue: bool) {
+        let name = name.trim_end_matches(".milk").trim_end_matches(".wgsl");
+        let from = self.history.last().map(|s| s.name(&self.library));
+        let loaded = if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
+            self.play(SceneId::Milkdrop(path), BLEND)
+        } else if scene::is_native(name) && self.native.has(name) {
+            self.play(SceneId::Native(name.to_owned()), BLEND)
+        } else {
+            self.hub().log(
+                "milkdrop",
+                Level::Warn,
+                format!("no preset named {name:?} in the library"),
+            );
+            false
+        };
+        if loaded {
+            let ctx = self.context_now();
+            if cue {
+                self.pilot.cued_scene(name, ctx);
+            } else {
+                self.pilot.picked_scene(name, ctx);
+                if let Some(from) = from {
+                    self.pilot.scene_followed(&from, name);
+                }
+            }
+            let _ = self.pilot.save(&self.pilot_file);
+        }
+    }
+
+    /// Load a named cut and remember it: a hand pick is a strong yes, a cue
+    /// firing a yes.
+    pub(crate) fn load_cut_named(&mut self, name: String, cue: bool) {
+        self.hub().load_cut(name.clone());
+        let ctx = self.context_now();
+        if cue {
+            self.pilot.cued_cut(&name, ctx);
+        } else {
+            self.pilot.picked_cut(&name, ctx);
+        }
+        let _ = self.pilot.save(&self.pilot_file);
+    }
+
+    /// The scene on air was skipped quickly: a no for it.
+    fn note_current_scene_skip(&mut self) {
+        if self.loaded.elapsed() >= SKIP_SECONDS {
+            return;
+        }
+        if let Some(prev) = self.history.last().map(|s| s.name(&self.library)) {
+            let ctx = self.context_now();
+            self.pilot.skipped_scene(&prev, ctx);
+            let _ = self.pilot.save(&self.pilot_file);
+        }
     }
 
     pub fn act(&mut self, action: Action) {
         match action {
             Action::LightsAccess => crate::lights::ask(),
-            Action::PresetNext => self.next(),
-            Action::PresetPrev => self.back(),
-            Action::PresetRandom => self.advance(true, BLEND),
-            Action::PresetAuto(on) => self.set_auto(on),
-            Action::PresetLoad(name) => {
-                let name = name.trim_end_matches(".milk").trim_end_matches(".wgsl");
-                if let Some(path) = self.library.find(name).map(Path::to_path_buf) {
-                    self.play(SceneId::Milkdrop(path), BLEND);
-                } else if scene::is_native(name) && self.native.has(name) {
-                    self.play(SceneId::Native(name.to_owned()), BLEND);
-                } else {
-                    self.hub().log(
-                        "milkdrop",
-                        Level::Warn,
-                        format!("no preset named {name:?} in the library"),
-                    );
+            Action::PresetNext => {
+                self.note_current_scene_skip();
+                self.next();
+            }
+            Action::PresetPrev => {
+                self.back();
+                if let Some(now) = self.history.last().map(|s| s.name(&self.library)) {
+                    let ctx = self.context_now();
+                    self.pilot.picked_scene(&now, ctx);
+                    let _ = self.pilot.save(&self.pilot_file);
                 }
             }
+            Action::PresetRandom => {
+                self.note_current_scene_skip();
+                self.advance(true, BLEND);
+            }
+            Action::PresetAuto(on) => self.set_auto(on),
+            Action::PresetLoad(name) => self.load_scene_named(name, false),
             other => self.hub().log(
                 "deadsh0w",
                 Level::Warn,
@@ -743,7 +883,20 @@ impl Show {
             self.hub().update(|s| s.switch_on_track = on_track);
         }
         if due {
+            // the scene played to its natural end: a weak yes, and the next
+            // scene follows it in the transition table
+            let prev = self.history.last().map(|s| s.name(&self.library));
+            if let Some(prev) = &prev {
+                let ctx = self.context_now();
+                self.pilot.ended_scene(prev, ctx);
+            }
             self.next();
+            if let (Some(prev), Some(now)) =
+                (prev, self.history.last().map(|s| s.name(&self.library)))
+            {
+                self.pilot.scene_followed(&prev, &now);
+            }
+            let _ = self.pilot.save(&self.pilot_file);
         } else if self.pace.too_slow(Instant::now()) {
             self.too_slow();
         }
@@ -790,9 +943,21 @@ impl Show {
         let telemetry = self.meter.sample(&stats, sound);
         self.hub().publish(telemetry);
         self.froze();
-        self.switch(hud::track_key(&state.now).as_deref());
-        if cue && self.rotation.auto {
-            self.advance(false, hud::CUE_BLEND);
+        if state.autopilot {
+            // the droid's own pilot drives scenes and cuts on the music's
+            // phrases; V1Z's rotation and cue-tied advance rest beside it
+            let clock = self.pilot_clock(&state);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64);
+            for action in self.pilot.step(&clock, now) {
+                self.pilot_act(action);
+            }
+        } else {
+            self.switch(hud::track_key(&state.now).as_deref());
+            if cue && self.rotation.auto {
+                self.advance(false, hud::CUE_BLEND);
+            }
         }
         Ok(())
     }

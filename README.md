@@ -127,6 +127,22 @@ no sidecar processes.
   app's storage. Android asks once to allow it.
 - **only the deck on air fires cues.** The lane can show another deck, to lay
   cues for what comes next; the deck on air keeps firing its own.
+- **autopilot**: the MIX drawer's AUTOPILOT switch drives the droid's own
+  pilot (`crates/droid/src/pilot.rs`, host-testable), built beside V1Z's and
+  used instead of it. It learns a tiny model of csquared's taste — a
+  `Beta(yes, no)` count per scene folder, per individual scene and cut with
+  any evidence, per musical context (quiet/build/drop/steady, read from
+  MilkDrop's three bands), and a small folder-transition table — kept in a
+  bounded, human-readable `pilot.txt` in the app's files dir. It picks scenes
+  by Thompson sampling (folder first, then the preset in it), never repeats a
+  preset until its folder's bag is spent, never plays two folders in a row,
+  and walks the unknown folders by a golden-ratio low-discrepancy sequence so
+  an hour covers the library. It changes scene on an 8-bar phrase boundary,
+  never sooner than 16 bars nor later than 64, puts a cut on at a drop and
+  takes it off at the next break, and logs each choice as one line
+  (`pilot: ...`). The seed is the clock mixed with the track on air, so no
+  two nights and no two tracks start alike. PILOT FORGET clears what it
+  learned; the skipped list is "never".
 - **Back does nothing**, and the show keeps running behind another app: a
   foreground service (`Keep.java`) holds the process, so the output, the
   stream, the web tracker and the lights carry on.

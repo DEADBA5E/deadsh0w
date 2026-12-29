@@ -290,7 +290,10 @@ impl Stage {
         })
     }
 
-    fn fire(&mut self, action: CueAction) {
+    /// Fire a cue or a direct action. `from_cue` is true when it came from a
+    /// cue laid on the grid (a yes for the pilot), false for a hand pick now
+    /// (a strong yes).
+    fn fire(&mut self, action: CueAction, from_cue: bool) {
         use hud::Action;
         self.show.hub().log("cue", hud::Level::Info, action.label());
         // ! Blackout is V1Z's: it leaves the cut on air, and only a V1Z cue lifts it.
@@ -304,9 +307,9 @@ impl Stage {
         match action {
             CueAction::PresetNext => self.show.act(Action::PresetNext),
             CueAction::PresetRandom => self.show.act(Action::PresetRandom),
-            CueAction::Preset(name) => self.show.act(Action::PresetLoad(name)),
+            CueAction::Preset(name) => self.show.load_scene_named(name, from_cue),
             CueAction::Cut(name) => {
-                self.show.hub().load_cut(name);
+                self.show.load_cut_named(name, from_cue);
                 lights::advance(hud::CUE_BLEND);
             }
             CueAction::Blackout => {
@@ -491,7 +494,7 @@ impl Host {
             .air
             .fire(&mut stage.tracker, &model, stage.model.on_air(), now);
         for action in aired {
-            stage.fire(action);
+            stage.fire(action, true);
         }
 
         let instance = &self.instance;
@@ -613,14 +616,14 @@ impl Host {
         for intent in intents {
             match intent {
                 Intent::Focus(player) => stage.model.focus(player),
-                Intent::Fire(action) => stage.fire(action),
+                Intent::Fire(action) => stage.fire(action, false),
                 Intent::Thumbs(names) => stage.scenes.want(names),
                 Intent::Set(key, value) => match (key.as_str(), value) {
-                    ("v1z.next", _) => stage.fire(CueAction::PresetNext),
-                    ("v1z.random", _) => stage.fire(CueAction::PresetRandom),
+                    ("v1z.next", _) => stage.fire(CueAction::PresetNext, false),
+                    ("v1z.random", _) => stage.fire(CueAction::PresetRandom, false),
                     ("v1z.prev", _) => stage.show.act(hud::Action::PresetPrev),
-                    ("v1z.blackout", _) => stage.fire(CueAction::Blackout),
-                    ("cut", tracker::Setting::Pick(name)) => stage.fire(CueAction::Cut(name)),
+                    ("v1z.blackout", _) => stage.fire(CueAction::Blackout, false),
+                    ("cut", tracker::Setting::Pick(name)) => stage.fire(CueAction::Cut(name), false),
                     (key, value) => controls::apply(&mut stage.show, key, value),
                 },
             }
