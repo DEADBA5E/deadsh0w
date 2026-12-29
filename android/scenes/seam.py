@@ -190,7 +190,7 @@ def carpet_scene():
 
     def color(m, through):
         if m is None:
-            return tuple(f32(c * 0.14) for c in ACCENTS[0])
+            return tuple(f32(c * 0.2) for c in ACCENTS[0])
         shifted = f32(m - 2.0 * through)
         rgb = gradient(shifted / 4.0)
         edge = 1.0 - abs((shifted - math.floor(shifted)) - 0.5) * 2.0
@@ -213,7 +213,7 @@ def droste_scene():
         h = (f32(uu - 0.3), f32(vv - 0.5))
         head = math.exp(-55.0 * (h[0] * h[0] + h[1] * h[1]))
         tail = math.exp(-1.8 * max(uu - 0.3, 0.0) * 12.0) * math.exp(-40.0 * (vv - 0.5) * (vv - 0.5))
-        body = 0.22 + 1.6 * head + 0.7 * tail
+        body = 0.3 + 1.6 * head + 0.7 * tail
         rgb = gradient(uu * 2.0 + vv * 0.5)
         return tuple(f32(rgb[c] * body + ACCENTS[1][c] * (0.9 * head + 0.25 * tail))
                      for c in range(3))
