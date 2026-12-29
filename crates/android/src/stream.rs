@@ -28,7 +28,7 @@ unsafe impl Sync for Codec {}
 pub struct Encoder {
     codec: Arc<Codec>,
     stop: Arc<AtomicBool>,
-    pub window: NativeWindow,
+    _window: NativeWindow,
     pub surface: Option<wgpu::Surface<'static>>,
     pub format: wgpu::TextureFormat,
     drawn: Option<Instant>,
@@ -43,20 +43,28 @@ pub struct Stream {
 impl Stream {
     pub fn start() -> anyhow::Result<Self> {
         let feed = whep::spawn(SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)))?;
-        Ok(Self { feed, encoder: None, failed: false })
-    }
-
-    pub fn viewers(&self) -> usize {
-        self.feed.viewers()
+        Ok(Self {
+            feed,
+            encoder: None,
+            failed: false,
+        })
     }
 
     /// Start the encoder when the first viewer arrives, stop it when the last
     /// one leaves. `surface` makes a wgpu surface on the encoder's input.
-    pub fn tend(&mut self, device: &wgpu::Device, adapter: &wgpu::Adapter, surface: impl Fn(&NativeWindow) -> anyhow::Result<wgpu::Surface<'static>>) -> Option<String> {
+    pub fn tend(
+        &mut self,
+        device: &wgpu::Device,
+        adapter: &wgpu::Adapter,
+        surface: impl Fn(&NativeWindow) -> anyhow::Result<wgpu::Surface<'static>>,
+    ) -> Option<String> {
         let watching = self.feed.viewers() > 0;
         if !watching {
             self.failed = false;
-            return self.encoder.take().map(|_| "stream: encoder stopped, nobody is watching".into());
+            return self
+                .encoder
+                .take()
+                .map(|_| "stream: encoder stopped, nobody is watching".into());
         }
         if self.encoder.is_some() || self.failed {
             if let Some(e) = &self.encoder
@@ -70,7 +78,12 @@ impl Stream {
             Ok(e) => {
                 let name = e.codec.0.name().unwrap_or_default();
                 self.encoder = Some(e);
-                Some(format!("stream: encoding {}x{} at {FPS} fps, {} Mbps, with {name}", SIZE.0, SIZE.1, BITRATE / 1_000_000))
+                Some(format!(
+                    "stream: encoding {}x{} at {FPS} fps, {} Mbps, with {name}",
+                    SIZE.0,
+                    SIZE.1,
+                    BITRATE / 1_000_000
+                ))
             }
             Err(e) => {
                 self.failed = true;
@@ -81,8 +94,14 @@ impl Stream {
 }
 
 impl Encoder {
-    fn start(feed: whep::Feed, device: &wgpu::Device, adapter: &wgpu::Adapter, surface: impl Fn(&NativeWindow) -> anyhow::Result<wgpu::Surface<'static>>) -> anyhow::Result<Self> {
-        let codec = MediaCodec::from_encoder_type("video/avc").ok_or_else(|| anyhow::anyhow!("no H.264 encoder"))?;
+    fn start(
+        feed: whep::Feed,
+        device: &wgpu::Device,
+        adapter: &wgpu::Adapter,
+        surface: impl Fn(&NativeWindow) -> anyhow::Result<wgpu::Surface<'static>>,
+    ) -> anyhow::Result<Self> {
+        let codec = MediaCodec::from_encoder_type("video/avc")
+            .ok_or_else(|| anyhow::anyhow!("no H.264 encoder"))?;
         let mut format = MediaFormat::new();
         format.set_str("mime", "video/avc");
         format.set_i32("width", SIZE.0 as i32);
@@ -95,13 +114,22 @@ impl Encoder {
         format.set_i32("max-bframes", 0);
         format.set_i32("profile", PROFILE_BASELINE);
         format.set_i32("prepend-sps-pps-to-idr-frames", 1);
-        codec.configure(&format, None, MediaCodecDirection::Encoder).map_err(|e| anyhow::anyhow!("configure: {e}"))?;
-        let window = codec.create_input_surface().map_err(|e| anyhow::anyhow!("input surface: {e}"))?;
+        codec
+            .configure(&format, None, MediaCodecDirection::Encoder)
+            .map_err(|e| anyhow::anyhow!("configure: {e}"))?;
+        let window = codec
+            .create_input_surface()
+            .map_err(|e| anyhow::anyhow!("input surface: {e}"))?;
         codec.start().map_err(|e| anyhow::anyhow!("start: {e}"))?;
 
         let surface = surface(&window)?;
         let caps = surface.get_capabilities(adapter);
-        let texture_format = caps.formats.iter().copied().find(|f| f.remove_srgb_suffix() == *f).unwrap_or(caps.formats[0]);
+        let texture_format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.remove_srgb_suffix() == *f)
+            .unwrap_or(caps.formats[0]);
         surface.configure(
             device,
             &wgpu::SurfaceConfiguration {
@@ -120,26 +148,39 @@ impl Encoder {
         let codec = Arc::new(Codec(codec));
         let stop = Arc::new(AtomicBool::new(false));
         let (drain, stopped) = (codec.clone(), stop.clone());
-        std::thread::Builder::new().name("encoder".into()).spawn(move || {
-            while !stopped.load(Ordering::Relaxed) {
-                match drain.0.dequeue_output_buffer(Duration::from_millis(20)) {
-                    Ok(DequeuedOutputBufferInfoResult::Buffer(out)) => {
-                        let (info, flags) = (*out.info(), out.info().flags());
-                        if flags & FLAG_CODEC_CONFIG == 0 && info.size() > 0 {
-                            let (from, len) = (info.offset() as usize, info.size() as usize);
-                            if let Some(data) = out.buffer().get(from..from + len) {
-                                feed.push(whep::Unit { data: data.to_vec(), keyframe: flags & FLAG_KEY_FRAME != 0, duration: FRAME });
+        std::thread::Builder::new()
+            .name("encoder".into())
+            .spawn(move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    match drain.0.dequeue_output_buffer(Duration::from_millis(20)) {
+                        Ok(DequeuedOutputBufferInfoResult::Buffer(out)) => {
+                            let (info, flags) = (*out.info(), out.info().flags());
+                            if flags & FLAG_CODEC_CONFIG == 0 && info.size() > 0 {
+                                let (from, len) = (info.offset() as usize, info.size() as usize);
+                                if let Some(data) = out.buffer().get(from..from + len) {
+                                    feed.push(whep::Unit {
+                                        data: data.to_vec(),
+                                        keyframe: flags & FLAG_KEY_FRAME != 0,
+                                        duration: FRAME,
+                                    });
+                                }
                             }
+                            let _ = drain.0.release_output_buffer(out, false);
                         }
-                        let _ = drain.0.release_output_buffer(out, false);
+                        Ok(_) => {}
+                        Err(_) => std::thread::sleep(Duration::from_millis(20)),
                     }
-                    Ok(_) => {}
-                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
                 }
-            }
-            let _ = drain.0.stop();
-        })?;
-        Ok(Self { codec, stop, window, surface: Some(surface), format: texture_format, drawn: None })
+                let _ = drain.0.stop();
+            })?;
+        Ok(Self {
+            codec,
+            stop,
+            _window: window,
+            surface: Some(surface),
+            format: texture_format,
+            drawn: None,
+        })
     }
 
     fn keyframe(&self) {
@@ -150,7 +191,9 @@ impl Encoder {
 
     /// Whether the encoder wants a frame now, to hold its 30 a second.
     pub fn due(&mut self, now: Instant) -> bool {
-        let due = self.drawn.is_none_or(|t| now.duration_since(t) + Duration::from_millis(4) >= FRAME);
+        let due = self
+            .drawn
+            .is_none_or(|t| now.duration_since(t) + Duration::from_millis(4) >= FRAME);
         if due {
             self.drawn = Some(now);
         }

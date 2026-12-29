@@ -646,7 +646,13 @@ fn waveform(
     mpp: f32,
     to_t: &dyn Fn(f64) -> f32,
 ) {
-    let n = model.columns.len();
+    // the detailed waveform once the deck has sent it, the preview until then
+    let columns = if model.detail.is_empty() {
+        &model.columns
+    } else {
+        &model.detail
+    };
+    let n = columns.len();
     if n == 0 {
         return;
     }
@@ -656,12 +662,12 @@ fn waveform(
     let bucket_ms = col_ms * per as f64;
     let k0 = (first_ms / bucket_ms).floor() as usize;
     let k1 = ((last_ms / bucket_ms).ceil() as usize).min(n.div_ceil(per));
-    let loud = logic::loudest(&model.columns);
+    let loud = logic::loudest(columns);
     let mid = (c0 + c1) / 2.0;
     let half = (c1 - c0) / 2.0 - 3.0;
     let mut mesh = Mesh::default();
     for k in k0..k1 {
-        let cols = &model.columns[k * per..((k + 1) * per).min(n)];
+        let cols = &columns[k * per..((k + 1) * per).min(n)];
         let Some(col) = cols.iter().max_by_key(|c| c[0].max(c[1]).max(c[2])) else {
             continue;
         };

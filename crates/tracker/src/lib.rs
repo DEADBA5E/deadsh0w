@@ -52,6 +52,12 @@ pub struct Model {
     pub track: String,
     /// Whole-track waveform, evenly spaced over the duration.
     pub columns: Vec<[u8; 3]>,
+    /// The detailed waveform over the same duration (about 150 columns a
+    /// second), empty until the deck has sent it; drawn in place of `columns`.
+    pub detail: Vec<[u8; 3]>,
+    /// The track's beat grid: the time of each beat in ms, beat 1 first.
+    /// Empty when unknown; then the grid is derived from the cues and playhead.
+    pub grid: Vec<u32>,
     pub duration_ms: u32,
     pub hot: Vec<HotCue>,
     pub position_ms: u32,
@@ -270,6 +276,12 @@ impl Tracker {
             self.last_pos = None;
             self.live = true;
             self.head.reset();
+        }
+        if let Some(grid) = logic::grid_from_beats(&model.grid) {
+            self.beat_len = Some(grid.beat_ms);
+            self.anchor = Some(grid.anchor_ms);
+            self.grid = Some(grid);
+            return;
         }
         let seen = logic::beat_ms_from_hot(&model.hot).or_else(|| {
             logic::beat_ms(model.bpm, model.tempo).map(|b| logic::hold_beat_ms(self.beat_len, b))

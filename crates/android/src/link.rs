@@ -40,12 +40,28 @@ impl Link {
             art_follow: true,
             hud_opacity: 1.0,
             qr: Some(true),
-            palettes: render::art::PALETTES.iter().map(|(name, stops)| hud::protocol::Palette { name: (*name).into(), colors: stops.iter().map(|c| format!("#{c:06x}")).collect() }).collect(),
+            palettes: render::art::PALETTES
+                .iter()
+                .map(|(name, stops)| hud::protocol::Palette {
+                    name: (*name).into(),
+                    colors: stops.iter().map(|c| format!("#{c:06x}")).collect(),
+                })
+                .collect(),
             ..Default::default()
         });
         hub.art().set_dir(files.root.with_file_name("art"));
-        let served = hud::Files { milkdrop_data: files.root.join("data"), milkdrop_textures: files.root.join("textures"), presets: files.presets.clone(), hidden: hidden.into_iter().collect(), art: vec![] };
-        hud::spawn(hub.clone(), SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)), served)?;
+        let served = hud::Files {
+            milkdrop_data: files.root.join("data"),
+            milkdrop_textures: files.root.join("textures"),
+            presets: files.presets.clone(),
+            hidden: hidden.into_iter().collect(),
+            art: vec![],
+        };
+        hud::spawn(
+            hub.clone(),
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)),
+            served,
+        )?;
         match Mdns::new().and_then(|m| m.announce(&name, "projector", PORT, &url).map(|()| m)) {
             Ok(mdns) => std::mem::forget(mdns),
             Err(e) => hub.log("mdns", Level::Warn, format!("{e:#}")),
@@ -54,17 +70,27 @@ impl Link {
             Ok(link) => {
                 let link = Arc::new(link);
                 let (follow, to) = (link.clone(), hub.clone());
-                std::thread::Builder::new().name("decks".into()).spawn(move || publish(&follow, &to))?;
+                std::thread::Builder::new()
+                    .name("decks".into())
+                    .spawn(move || publish(&follow, &to))?;
                 hub.log("link", Level::Info, "reading the decks with prodjlink");
                 hub.update(|s| s.link = "prodjlink".into());
                 Some(link)
             }
             Err(e) => {
-                hub.log("link", Level::Warn, format!("can't join the decks' network: {e}"));
+                hub.log(
+                    "link",
+                    Level::Warn,
+                    format!("can't join the decks' network: {e}"),
+                );
                 None
             }
         };
-        Ok(Self { actions, decks, hub })
+        Ok(Self {
+            actions,
+            decks,
+            hub,
+        })
     }
 }
 
@@ -94,12 +120,27 @@ fn feed(snap: &prodjlink::Snapshot) -> Feed {
             key: t.key.clone(),
             bpm: t.bpm,
             duration: t.duration,
-            cues: t.cues.iter().map(|c| hud::link::Cue { beat: c.beat, color: c.color.clone(), end: c.end, hot: c.hot.clone(), name: c.name.clone(), time: c.time }).collect(),
+            cues: t
+                .cues
+                .iter()
+                .map(|c| hud::link::Cue {
+                    beat: c.beat,
+                    color: c.color.clone(),
+                    end: c.end,
+                    hot: c.hot.clone(),
+                    name: c.name.clone(),
+                    time: c.time,
+                })
+                .collect(),
             waveform: String::new(),
         }),
         ..Default::default()
     };
-    Feed { name: "prodjlink".into(), decks: snap.decks.iter().map(|d| (d.player, deck(d))).collect(), focus: snap.focus }
+    Feed {
+        name: "prodjlink".into(),
+        decks: snap.decks.iter().map(|d| (d.player, deck(d))).collect(),
+        focus: snap.focus,
+    }
 }
 
 /// Mirror the decks into the hub until the process ends.
@@ -126,10 +167,19 @@ fn publish(link: &prodjlink::Link, hub: &Hub) {
         let track = focused.and_then(|d| d.track.as_ref());
         let key = track.map_or(0, |t| Arc::as_ptr(t) as usize);
         if key != wave.0 {
-            wave = (key, track.map(|t| BASE64_STANDARD.encode(&t.waveform)).unwrap_or_default());
+            wave = (
+                key,
+                track
+                    .map(|t| BASE64_STANDARD.encode(&t.waveform))
+                    .unwrap_or_default(),
+            );
         }
 
-        let shown = if hub.followed().is_some() { art.as_str() } else { "" };
+        let shown = if hub.followed().is_some() {
+            art.as_str()
+        } else {
+            ""
+        };
         let (decks, focus, now) = (feed.decks(), feed.focus.into(), feed.now(shown));
         let (waveform, playhead) = (feed.waveform(&wave.1), feed.playhead());
         hub.update(|s| {
@@ -144,7 +194,11 @@ fn publish(link: &prodjlink::Link, hub: &Hub) {
 
 /// The focused deck's cover, decoded for the renderer: `None` while the bytes
 /// are still on their way from the deck.
-fn cover(link: &prodjlink::Link, hub: &Hub, key: &str) -> Option<anyhow::Result<render::art::Image>> {
+fn cover(
+    link: &prodjlink::Link,
+    hub: &Hub,
+    key: &str,
+) -> Option<anyhow::Result<render::art::Image>> {
     if key.is_empty() {
         return None;
     }

@@ -1,15 +1,26 @@
-//! The Pro DJ Link wire, the listening side: the packets a deck sends on the
-//! link's three UDP ports, read and never written. A dependency-free crate,
-//! embedded wherever a deck source reads the players directly — one binary, no
-//! external process at runtime.
+//! The Pro DJ Link wire: the packets a deck sends on the link's three UDP
+//! ports, and a live client that joins the link to read them. A
+//! dependency-free crate (std only), embedded wherever a deck source reads the
+//! players directly — one binary, no external process at runtime.
 //!
-//! The reference is two implementations that have each been run against real
-//! CDJ-3000s and hold each other to the wire:
+//! Two layers:
 //!
-//! - **L1NK** (Noah Zoschke's Go, DEADBA5E/L1NK at commit 857b76a): the
-//!   status packet's [`PlayerStatus`] and the keep-alive's device kind
-//!   ([`Kind`]). The differential test in `deck` holds these to L1NK's own
-//!   output on the recorded captures.
+//! - **The parsers** in this file: status, beat, precise position and
+//!   keep-alive, read and never written.
+//! - **[`Link`]**, the live client: a native port of L1NK's `watch -link`
+//!   (Noah Zoschke's Go, DEADBA5E/L1NK at d1c65a388544). It claims a device
+//!   number ([`announce`]), assembles each deck from what it hears
+//!   ([`store`]), and asks the players what their tracks are: metadata, beat
+//!   grid, cues and waveform over [`dbserver`], cover art out of the audio
+//!   file's tags over [`nfs`] and [`tags`]. It announces and reads; nothing
+//!   it sends controls a deck.
+//!
+//! The reference for the parsers is two implementations that have each been
+//! run against real CDJ-3000s and hold each other to the wire:
+//!
+//! - **L1NK**: the status packet's [`PlayerStatus`] and the keep-alive's
+//!   device kind ([`Kind`]). The differential test in `deck` holds these to
+//!   L1NK's own output on the recorded captures.
 //! - **cdj10k** (`Listen/LinkPackets.swift`): the beat, precise position and
 //!   the CDJ-3000's full status, checked byte for byte against the recorded
 //!   captures in `tests/fixtures`.
@@ -17,6 +28,22 @@
 //! The recorded captures (`.session`, the `prodjlink-session/1` format) are
 //! the wire reference: firmware running under cdj3k-emu and a real
 //! XDJ-1000MK2, so a deck's state can be read with no decks on the network.
+
+pub mod analysis;
+pub mod announce;
+pub mod dbserver;
+mod json;
+pub mod link;
+pub mod nfs;
+pub mod resolve;
+pub mod sha256;
+pub mod store;
+pub mod tags;
+
+pub use analysis::Cue;
+pub use link::{Config, Joined, Link};
+pub use resolve::{lookup, Lookup};
+pub use store::{Deck, Snapshot, Track};
 
 /// The 10-byte magic that begins every Pro DJ Link packet: "Qspt1WmJOL".
 pub const MAGIC: &[u8; 10] = b"Qspt1WmJOL";

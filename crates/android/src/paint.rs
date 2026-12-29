@@ -60,30 +60,69 @@ fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
                 count: None,
             },
-            wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
         ],
     })
 }
 
-fn texture_bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+fn texture_bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) }],
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
     })
 }
 
 fn linear(device: &wgpu::Device) -> wgpu::Sampler {
-    device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() })
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    })
 }
 
-fn pass<'a>(enc: &'a mut wgpu::CommandEncoder, view: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+fn pass<'a>(
+    enc: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
     enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: None,
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
         depth_stencil_attachment: None,
         timestamp_writes: None,
         occlusion_query_set: None,
@@ -103,28 +142,61 @@ impl Blit {
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
             layout: texture_layout(device),
-            module: device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("blit"), source: wgpu::ShaderSource::Wgsl(BLIT_SHADER.into()) }),
+            module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("blit"),
+                source: wgpu::ShaderSource::Wgsl(BLIT_SHADER.into()),
+            }),
             sampler: linear(device),
             pipelines: HashMap::new(),
         }
     }
 
     pub fn bind(&self, device: &wgpu::Device, source: &wgpu::Texture) -> wgpu::BindGroup {
-        texture_bind(device, &self.layout, &source.create_view(&Default::default()), &self.sampler)
+        texture_bind(
+            device,
+            &self.layout,
+            &source.create_view(&Default::default()),
+            &self.sampler,
+        )
     }
 
-    pub fn draw(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, source: &wgpu::BindGroup, target: &wgpu::TextureView, format: wgpu::TextureFormat) {
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        enc: &mut wgpu::CommandEncoder,
+        source: &wgpu::BindGroup,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
         let (layout, module) = (&self.layout, &self.module);
         let pipeline = self.pipelines.entry(format).or_insert_with(|| {
-            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("blit"),
                 layout: Some(&pl),
-                vertex: wgpu::VertexState { module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
                 primitive: Default::default(),
                 depth_stencil: None,
                 multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState { module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
                 multiview_mask: None,
                 cache: None,
             })
@@ -159,25 +231,48 @@ pub struct Painter {
 }
 
 fn buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 impl Painter {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ui"), source: wgpu::ShaderSource::Wgsl(UI_SHADER.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ui"),
+            source: wgpu::ShaderSource::Wgsl(UI_SHADER.into()),
+        });
         let screen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("screen"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
                 count: None,
             }],
         });
         let layout = texture_layout(device);
         let screen = buffer(device, wgpu::BufferUsages::UNIFORM, 16);
-        let screen_bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &screen_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: screen.as_entire_binding() }] });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&screen_layout), Some(&layout)], immediate_size: 0 });
+        let screen_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &screen_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: screen.as_entire_binding(),
+            }],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&screen_layout), Some(&layout)],
+            immediate_size: 0,
+        });
         let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ui"),
@@ -186,7 +281,11 @@ impl Painter {
                 module: &module,
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: size_of::<Vertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attributes,
+                })],
             },
             primitive: Default::default(),
             depth_stencil: None,
@@ -195,7 +294,11 @@ impl Painter {
                 module: &module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -222,14 +325,35 @@ impl Painter {
     pub fn register(&mut self, device: &wgpu::Device, texture: &wgpu::Texture) -> TextureId {
         let id = TextureId::User(self.next_user);
         self.next_user += 1;
-        self.textures.insert(id, (None, texture_bind(device, &self.layout, &texture.create_view(&Default::default()), &self.sampler)));
+        self.textures.insert(
+            id,
+            (
+                None,
+                texture_bind(
+                    device,
+                    &self.layout,
+                    &texture.create_view(&Default::default()),
+                    &self.sampler,
+                ),
+            ),
+        );
         id
     }
 
-    fn set(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, id: TextureId, delta: &ImageDelta) {
+    fn set(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: TextureId,
+        delta: &ImageDelta,
+    ) {
         let egui::ImageData::Color(image) = &delta.image;
-        let [w, h] = image.size().map(|n| n as u32);
-        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let [w, h] = image.resolution().map(|n| n as u32);
+        let size = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        };
         let whole = delta.pos.is_none();
         if whole || !self.textures.contains_key(&id) {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -243,30 +367,59 @@ impl Painter {
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
-            let bind = texture_bind(device, &self.layout, &texture.create_view(&Default::default()), &self.sampler);
+            let bind = texture_bind(
+                device,
+                &self.layout,
+                &texture.create_view(&Default::default()),
+                &self.sampler,
+            );
             self.textures.insert(id, (Some(texture), bind));
         }
-        let Some((Some(texture), _)) = self.textures.get(&id) else { return };
+        let Some((Some(texture), _)) = self.textures.get(&id) else {
+            return;
+        };
         let [x, y] = delta.pos.unwrap_or([0, 0]).map(|n| n as u32);
         queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
             image.as_raw(),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: None,
+            },
             size,
         );
     }
 
     /// Draw one egui frame over `target`, which is `size` pixels.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, size: [u32; 2], scale: f32, jobs: &[ClippedPrimitive], textures: &TexturesDelta) {
+    pub fn paint(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        size: [u32; 2],
+        scale: f32,
+        jobs: &[ClippedPrimitive],
+        textures: &TexturesDelta,
+    ) {
         for (id, deltas) in &textures.set {
             for delta in deltas {
                 self.set(device, queue, *id, delta);
             }
         }
-        let (mut verts, mut idx, mut draws): (Vec<Vertex>, Vec<u32>, Vec<Draw>) = (vec![], vec![], vec![]);
+        let (mut verts, mut idx, mut draws): (Vec<Vertex>, Vec<u32>, Vec<Draw>) =
+            (vec![], vec![], vec![]);
         for job in jobs {
-            let Primitive::Mesh(mesh) = &job.primitive else { continue };
+            let Primitive::Mesh(mesh) = &job.primitive else {
+                continue;
+            };
             let c = job.clip_rect;
             let x0 = ((c.min.x * scale).round().max(0.0) as u32).min(size[0]);
             let y0 = ((c.min.y * scale).round().max(0.0) as u32).min(size[1]);
@@ -276,28 +429,57 @@ impl Painter {
                 continue;
             }
             let start = idx.len() as u32;
-            draws.push(Draw { clip: [x0, y0, x1 - x0, y1 - y0], texture: mesh.texture_id, indices: start..start + mesh.indices.len() as u32, base: verts.len() as i32 });
+            draws.push(Draw {
+                clip: [x0, y0, x1 - x0, y1 - y0],
+                texture: mesh.texture_id,
+                indices: start..start + mesh.indices.len() as u32,
+                base: verts.len() as i32,
+            });
             verts.extend_from_slice(&mesh.vertices);
             idx.extend_from_slice(&mesh.indices);
         }
-        let (vbytes, ibytes): (&[u8], &[u8]) = (bytemuck::cast_slice(&verts), bytemuck::cast_slice(&idx));
+        let (vbytes, ibytes): (&[u8], &[u8]) =
+            (bytemuck::cast_slice(&verts), bytemuck::cast_slice(&idx));
         if self.vertices.size() < vbytes.len() as u64 {
-            self.vertices = buffer(device, wgpu::BufferUsages::VERTEX, (vbytes.len() as u64).next_power_of_two());
+            self.vertices = buffer(
+                device,
+                wgpu::BufferUsages::VERTEX,
+                (vbytes.len() as u64).next_power_of_two(),
+            );
         }
         if self.indices.size() < ibytes.len() as u64 {
-            self.indices = buffer(device, wgpu::BufferUsages::INDEX, (ibytes.len() as u64).next_power_of_two());
+            self.indices = buffer(
+                device,
+                wgpu::BufferUsages::INDEX,
+                (ibytes.len() as u64).next_power_of_two(),
+            );
         }
         queue.write_buffer(&self.vertices, 0, vbytes);
         queue.write_buffer(&self.indices, 0, ibytes);
-        queue.write_buffer(&self.screen, 0, bytemuck::cast_slice(&[size[0] as f32 / scale, size[1] as f32 / scale, 0.0, 0.0]));
+        queue.write_buffer(
+            &self.screen,
+            0,
+            bytemuck::cast_slice(&[size[0] as f32 / scale, size[1] as f32 / scale, 0.0, 0.0]),
+        );
         {
-            let mut pass = pass(enc, target, wgpu::LoadOp::Clear(wgpu::Color { r: 0.027, g: 0.035, b: 0.047, a: 1.0 }));
+            let mut pass = pass(
+                enc,
+                target,
+                wgpu::LoadOp::Clear(wgpu::Color {
+                    r: 0.027,
+                    g: 0.035,
+                    b: 0.047,
+                    a: 1.0,
+                }),
+            );
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.screen_bind, &[]);
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             for d in &draws {
-                let Some((_, bind)) = self.textures.get(&d.texture) else { continue };
+                let Some((_, bind)) = self.textures.get(&d.texture) else {
+                    continue;
+                };
                 pass.set_scissor_rect(d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
                 pass.set_bind_group(1, bind, &[]);
                 pass.draw_indexed(d.indices.clone(), d.base, 0..1);

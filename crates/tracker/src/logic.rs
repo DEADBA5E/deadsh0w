@@ -154,6 +154,16 @@ impl Playhead {
     }
 }
 
+/// The grid a track's own beat times give: beat 1 where the first beat is,
+/// beats as long as they average over the track. `None` under two beats.
+pub fn grid_from_beats(beats: &[u32]) -> Option<Grid> {
+    let (first, last) = (*beats.first()?, *beats.last()?);
+    (beats.len() > 1 && last > first).then(|| Grid {
+        anchor_ms: f64::from(first),
+        beat_ms: f64::from(last - first) / (beats.len() - 1) as f64,
+    })
+}
+
 /// The loudest channel value in a waveform (at least 1), the height scale.
 pub fn loudest(columns: &[[u8; 3]]) -> u8 {
     columns
@@ -194,6 +204,17 @@ pub fn clock(ms: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_comes_from_the_tracks_own_beats() {
+        let beats: Vec<u32> = (0..64).map(|i| 60 + i * 500).collect();
+        let g = grid_from_beats(&beats).unwrap();
+        assert_eq!(g.anchor_ms, 60.0);
+        assert_eq!(g.beat_ms, 500.0);
+        assert_eq!(g.time_of(65), 32060.0);
+        assert!(grid_from_beats(&[]).is_none());
+        assert!(grid_from_beats(&[60]).is_none());
+    }
 
     fn hot(time_ms: u32, beat: u32) -> HotCue {
         HotCue {

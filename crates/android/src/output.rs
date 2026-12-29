@@ -25,15 +25,27 @@ const RELEASE: Duration = Duration::from_millis(500);
 /// surface means the display is gone. Returns once the loop has dropped the
 /// old surface, so Java can destroy it.
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_deadguild_deadsh0w_MainActivity_output(env: *mut c_void, _this: *mut c_void, surface: *mut c_void, width: i32, height: i32) {
-    let window = if surface.is_null() { None } else { unsafe { NativeWindow::from_surface(env.cast(), surface.cast()) } };
+extern "system" fn Java_com_deadguild_deadsh0w_MainActivity_output(
+    env: *mut c_void,
+    _this: *mut c_void,
+    surface: *mut c_void,
+    width: i32,
+    height: i32,
+) {
+    let window = if surface.is_null() {
+        None
+    } else {
+        unsafe { NativeWindow::from_surface(env.cast(), surface.cast()) }
+    };
     let mut guard = SLOT.lock().unwrap();
     let slot = guard.get_or_insert_with(Slot::default);
     slot.window = window.map(|w| (w, width.max(1) as u32, height.max(1) as u32));
     slot.generation += 1;
     let want = slot.generation;
     if slot.window.is_none() {
-        let _ = TAKEN.wait_timeout_while(guard, RELEASE, |s| s.as_ref().is_some_and(|s| s.taken < want));
+        let _ = TAKEN.wait_timeout_while(guard, RELEASE, |s| {
+            s.as_ref().is_some_and(|s| s.taken < want)
+        });
     }
 }
 

@@ -27,12 +27,22 @@ struct Stage {
 }
 
 impl Scene for Stage {
-    fn render(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, info: &FrameInfo) {
+    fn render(
+        &mut self,
+        gpu: &Gpu,
+        enc: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        info: &FrameInfo,
+    ) {
         if let Err(e) = self.md.frame(info.time, None) {
             self.hub.log("milkdrop", Level::Error, format!("{e:#}"));
         }
         for (fatal, m) in self.md.messages() {
-            self.hub.log("milkdrop", if fatal { Level::Error } else { Level::Warn }, m);
+            self.hub.log(
+                "milkdrop",
+                if fatal { Level::Error } else { Level::Warn },
+                m,
+            );
         }
         self.md.blit(&gpu.device, enc, target, info.format);
     }
@@ -52,11 +62,22 @@ fn tags(files: &Files) -> anyhow::Result<HashMap<String, Vec<String>>> {
     Ok(survey.presets)
 }
 
-fn library(files: &Files, tags: &HashMap<String, Vec<String>>, seed: u64) -> anyhow::Result<Library> {
+fn library(
+    files: &Files,
+    tags: &HashMap<String, Vec<String>>,
+    seed: u64,
+) -> anyhow::Result<Library> {
     let mut library = Library::scan(&files.presets, seed);
-    anyhow::ensure!(!library.presets.is_empty(), "no presets in {}", files.presets.display());
+    anyhow::ensure!(
+        !library.presets.is_empty(),
+        "no presets in {}",
+        files.presets.display()
+    );
     library.tag(tags, &SKIP.map(String::from));
-    for name in std::fs::read_to_string(&files.skipped).unwrap_or_default().lines() {
+    for name in std::fs::read_to_string(&files.skipped)
+        .unwrap_or_default()
+        .lines()
+    {
         if let Some(path) = library.find(name).map(Path::to_path_buf) {
             library.avoid(&path);
         }
@@ -89,14 +110,36 @@ impl Show {
         let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
         let tags = tags(files)?;
         let library = library(files, &tags, seed)?;
-        let hidden = tags.into_iter().filter(|(_, t)| t.iter().any(|t| SKIP.contains(&t.as_str()))).map(|(name, _)| name).collect();
+        let hidden = tags
+            .into_iter()
+            .filter(|(_, t)| t.iter().any(|t| SKIP.contains(&t.as_str())))
+            .map(|(name, _)| name)
+            .collect();
         let link = Link::start(files, hidden)?;
         let hub = link.hub.clone();
-        let cfg = Config { root: files.root.clone(), preset_dir: Some(files.presets.clone()), width, height, seed: 1, mesh: crate::property("debug.v1z.mesh").and_then(|m| m.parse().ok()).unwrap_or(MESH), ..Config::default() };
+        let cfg = Config {
+            root: files.root.clone(),
+            preset_dir: Some(files.presets.clone()),
+            width,
+            height,
+            seed: 1,
+            mesh: crate::property("debug.v1z.mesh")
+                .and_then(|m| m.parse().ok())
+                .unwrap_or(MESH),
+            ..Config::default()
+        };
         let mut md = Milkdrop::new(&gpu.device, &gpu.queue, &cfg)?;
         let log = hub.clone();
         md.set_log(move |m| log.log("milkdrop", Level::Warn, m));
-        hub.log("deadsh0w", Level::Info, format!("{} presets, skipping {}", library.presets.len(), library.avoided()));
+        hub.log(
+            "deadsh0w",
+            Level::Info,
+            format!(
+                "{} presets, skipping {}",
+                library.presets.len(),
+                library.avoided()
+            ),
+        );
         let presets = library.presets.len() as u32;
         hub.update(|s| {
             s.presets = presets;
@@ -113,12 +156,19 @@ impl Show {
             link,
             loaded: Instant::now(),
             meter: Meter::default(),
-            pace: Pace::new(Duration::from_secs_f64(comp.period_ms() / 1000.0), Instant::now()),
+            pace: Pace::new(
+                Duration::from_secs_f64(comp.period_ms() / 1000.0),
+                Instant::now(),
+            ),
             output: comp.size(),
             palette: String::new(),
             rotation: Rotation::new(SWITCH_SECONDS, Instant::now()),
             skipped: files.skipped.clone(),
-            stage: Stage { hub, md, warp: vec![] },
+            stage: Stage {
+                hub,
+                md,
+                warp: vec![],
+            },
         };
         show.advance(false, 0.0);
         Ok(show)
@@ -138,12 +188,17 @@ impl Show {
             Ok(()) => {
                 self.loaded = Instant::now();
                 self.set_reduced(self.heavy.contains(path));
-                self.hub().log("milkdrop", Level::Info, format!("{name} ({:.0} ms)", start.elapsed().as_secs_f32() * 1000.0));
+                self.hub().log(
+                    "milkdrop",
+                    Level::Info,
+                    format!("{name} ({:.0} ms)", start.elapsed().as_secs_f32() * 1000.0),
+                );
                 self.hub().update(|s| s.preset = name.clone());
                 true
             }
             Err(e) => {
-                self.hub().log("milkdrop", Level::Warn, format!("skipping {name}: {e:#}"));
+                self.hub()
+                    .log("milkdrop", Level::Warn, format!("skipping {name}: {e:#}"));
                 if self.gave_up() {
                     self.avoid_slow_compile(path);
                 }
@@ -165,7 +220,14 @@ impl Show {
 
     fn advance(&mut self, random: bool, blend: f32) {
         for _ in 0..8 {
-            let Some(path) = (if random { self.library.random() } else { self.library.next() }).map(Path::to_path_buf) else { return };
+            let Some(path) = (if random {
+                self.library.random()
+            } else {
+                self.library.next()
+            })
+            .map(Path::to_path_buf) else {
+                return;
+            };
             if self.play(path, blend) {
                 return;
             }
@@ -190,14 +252,22 @@ impl Show {
         let (w, h) = self.stage.md.size();
         let side = |n: u32| (n as f32 * scale).round() as u32;
         let output = self.output;
-        self.hub().update(|s| s.output = format!("{}x{} · scene {}x{}", output.0, output.1, side(w), side(h)));
+        self.hub().update(|s| {
+            s.output = format!("{}x{} · scene {}x{}", output.0, output.1, side(w), side(h))
+        });
     }
 
     fn too_slow(&mut self) {
-        let Some(path) = self.history.last().cloned() else { return };
+        let Some(path) = self.history.last().cloned() else {
+            return;
+        };
         let name = self.library.name(&path);
         if self.heavy.insert(path.clone()) {
-            self.hub().log("deadsh0w", Level::Info, format!("drawing at a lower resolution: {name}"));
+            self.hub().log(
+                "deadsh0w",
+                Level::Info,
+                format!("drawing at a lower resolution: {name}"),
+            );
             self.set_reduced(true);
             self.pace.restart(Instant::now());
             return;
@@ -206,7 +276,11 @@ impl Show {
             return;
         }
         self.history.pop();
-        self.hub().log("deadsh0w", Level::Info, format!("too slow here, won't play again: {name}"));
+        self.hub().log(
+            "deadsh0w",
+            Level::Info,
+            format!("too slow here, won't play again: {name}"),
+        );
         self.avoid(&path);
         self.next();
     }
@@ -214,9 +288,17 @@ impl Show {
     fn avoid(&mut self, path: &Path) {
         let name = self.library.name(path);
         self.library.avoid(path);
-        let saved = std::fs::OpenOptions::new().create(true).append(true).open(&self.skipped).and_then(|mut f| writeln!(f, "{name}"));
+        let saved = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.skipped)
+            .and_then(|mut f| writeln!(f, "{name}"));
         if let Err(e) = saved {
-            self.hub().log("deadsh0w", Level::Warn, format!("can't remember {name}: {e}"));
+            self.hub().log(
+                "deadsh0w",
+                Level::Warn,
+                format!("can't remember {name}: {e}"),
+            );
         }
     }
 
@@ -226,7 +308,14 @@ impl Show {
     }
 
     fn avoid_slow_compile(&mut self, path: &Path) {
-        self.hub().log("deadsh0w", Level::Warn, format!("takes too long to compile, won't play again: {}", self.library.name(path)));
+        self.hub().log(
+            "deadsh0w",
+            Level::Warn,
+            format!(
+                "takes too long to compile, won't play again: {}",
+                self.library.name(path)
+            ),
+        );
         self.avoid(path);
     }
 
@@ -242,16 +331,28 @@ impl Show {
             self.avoid_slow_compile(&path);
             self.next();
         }
-        let Some(stall) = self.drawn.replace(now).and_then(|drawn| hud::froze(self.loaded, drawn, now)) else { return };
-        let Some(path) = self.history.last().cloned() else { return };
-        self.hub().log("deadsh0w", Level::Info, format!("froze for {:.1} s, won't play again: {}", stall.as_secs_f32(), self.library.name(&path)));
+        let Some(stall) = self
+            .drawn
+            .replace(now)
+            .and_then(|drawn| hud::froze(self.loaded, drawn, now))
+        else {
+            return;
+        };
+        let Some(path) = self.history.last().cloned() else {
+            return;
+        };
+        self.hub().log(
+            "deadsh0w",
+            Level::Info,
+            format!(
+                "froze for {:.1} s, won't play again: {}",
+                stall.as_secs_f32(),
+                self.library.name(&path)
+            ),
+        );
         self.avoid(&path);
     }
 
-    pub fn resume(&mut self) {
-        self.drawn = None;
-        self.pace.restart(Instant::now());
-    }
 
     fn set_auto(&mut self, on: bool) {
         self.rotation.auto = on;
@@ -259,9 +360,6 @@ impl Show {
         self.hub().update(|s| s.auto_switch = on);
     }
 
-    pub fn toggle_auto(&mut self) {
-        self.set_auto(!self.rotation.auto);
-    }
 
     /// The time to sleep before the next frame, to hold the output's rate.
     pub fn wait(&mut self) -> Duration {
@@ -274,12 +372,17 @@ impl Show {
 
     /// Every preset the rotation can play, by name.
     pub fn presets(&self) -> Vec<String> {
-        self.library.presets.iter().map(|p| self.library.name(p)).collect()
+        self.library
+            .presets
+            .iter()
+            .map(|p| self.library.name(p))
+            .collect()
     }
 
     /// Blackout: the visuals fade to nothing, or come back.
     pub fn blackout(&mut self, on: bool) {
-        self.hub().update(|s| s.viz_opacity = if on { 0.0 } else { 1.0 });
+        self.hub()
+            .update(|s| s.viz_opacity = if on { 0.0 } else { 1.0 });
     }
 
     pub fn act(&mut self, action: Action) {
@@ -288,11 +391,23 @@ impl Show {
             Action::PresetPrev => self.back(),
             Action::PresetRandom => self.advance(true, BLEND),
             Action::PresetAuto(on) => self.set_auto(on),
-            Action::PresetLoad(name) => match self.library.find(name.trim_end_matches(".milk")).map(Path::to_path_buf) {
+            Action::PresetLoad(name) => match self
+                .library
+                .find(name.trim_end_matches(".milk"))
+                .map(Path::to_path_buf)
+            {
                 Some(path) => _ = self.play(path, BLEND),
-                None => self.hub().log("milkdrop", Level::Warn, format!("no preset named {name:?} in the library")),
+                None => self.hub().log(
+                    "milkdrop",
+                    Level::Warn,
+                    format!("no preset named {name:?} in the library"),
+                ),
             },
-            other => self.hub().log("deadsh0w", Level::Warn, format!("{other:?} isn't available on the droid yet")),
+            other => self.hub().log(
+                "deadsh0w",
+                Level::Warn,
+                format!("{other:?} isn't available on the droid yet"),
+            ),
         }
     }
 
@@ -318,7 +433,11 @@ impl Show {
                 None => comp.release_artwork(),
             }
             self.followed = want.map(|i| i.path.clone());
-            let name = self.followed.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = self
+                .followed
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
             self.hub().update(|s| s.art_image = name);
         }
         if state.art_palette != self.palette {
