@@ -15,14 +15,14 @@
 // The bass rocks the whole lattice (a slow tilt of the world), the mids
 // thicken the walls, the kick is the usual warmth, the treble a wet glint.
 //
-// |grad L| stays under 2.4, so |L|/2.6 bounds the true distance and the
-// march is a safe sphere trace.
+// |grad L| stays under 3 sqrt(3)/2 = 2.6, so |L|/3.0 bounds the true
+// distance and the march is a safe sphere trace.
 
 const TAU: f32 = 6.283185307179586;
 const K: f32 = 2.1;
 const FAR: f32 = 7.5;
 const STEPS: i32 = 46;
-const LIPS: f32 = 2.6;
+const LIPS: f32 = 3.0;
 const FOG: f32 = 0.38;
 
 fn lidi(q: vec3<f32>) -> f32 {

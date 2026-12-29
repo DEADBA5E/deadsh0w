@@ -4,7 +4,7 @@
 //
 // The gyroid and the lidinoid share a symmetry, so their potentials can be
 // blended continuously:
-//     F(p, s) = (1 - s) G(p) / sqrt(3)  +  s L(p) / 2.35,
+//     F(p, s) = (1 - s) G(p) / sqrt(3)  +  s L(p) / 2.6,
 // and every intermediate level set F = 0 is a real triply periodic surface
 // of the same family — the handles let go and rejoin in the lidinoid's
 // tighter knot as s crosses the middle, the pinch-offs a copolymer melt
@@ -32,7 +32,7 @@ fn lidi(q: vec3<f32>) -> f32 {
     let c2 = vec3<f32>(cos(2.0 * q.x), cos(2.0 * q.y), cos(2.0 * q.z));
     return (0.5 * (s2.x * cos(q.y) * sin(q.z) + s2.y * cos(q.z) * sin(q.x)
                  + s2.z * cos(q.x) * sin(q.y))
-          - 0.5 * (c2.x * c2.y + c2.y * c2.z + c2.z * c2.x)) / 2.35;
+          - 0.5 * (c2.x * c2.y + c2.y * c2.z + c2.z * c2.x)) / 2.6;
 }
 
 fn field(p: vec3<f32>, s: f32, fl: vec3<f32>) -> f32 {
