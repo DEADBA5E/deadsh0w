@@ -18,13 +18,14 @@ pub struct Link {
     pub actions: mpsc::Receiver<Action>,
     pub decks: Option<Arc<prodjlink::Link>>,
     pub hub: Arc<Hub>,
+    pub remote: crate::remote::Remote,
 }
 
 impl Link {
     pub fn start(files: &Files, hidden: Vec<String>) -> anyhow::Result<Self> {
         let name = std::env::var("DEADSH0W_NAME").unwrap_or_else(|_| "DEADSH0W".into());
         let ip = hud::lan_ip().map_or_else(|| "localhost".into(), |ip| ip.to_string());
-        let url = format!("http://{ip}:{PORT}/play");
+        let url = format!("http://{ip}:{PORT}/tracker");
         let (hub, actions) = Hub::new(State {
             mode: HudMode::Compact,
             url: url.clone(),
@@ -57,10 +58,12 @@ impl Link {
             hidden: hidden.into_iter().collect(),
             art: vec![],
         };
-        hud::spawn(
+        let remote = crate::remote::Remote::default();
+        crate::remote::spawn(
             hub.clone(),
             SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)),
             served,
+            &remote,
         )?;
         match Mdns::new().and_then(|m| m.announce(&name, "projector", PORT, &url).map(|()| m)) {
             Ok(mdns) => std::mem::forget(mdns),
@@ -90,6 +93,7 @@ impl Link {
             actions,
             decks,
             hub,
+            remote,
         })
     }
 }

@@ -19,6 +19,7 @@ anyhow = "1"
 base64 = "0.23"
 bytemuck = { version = "1", features = ["derive"] }
 egui = { version = "0.38", default-features = false, features = ["default_fonts", "bytemuck"] }
+axum = "0.8"
 hud = { path = "../../target/v1z/crates/hud" }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 jni-sys = "0.3"
@@ -31,6 +32,7 @@ render = { path = "../../target/v1z/crates/render" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tar = { version = "0.4", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 tracker = { path = "../tracker" }
 wgpu = "31"
 whep = { path = "../whep" }

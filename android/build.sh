@@ -23,6 +23,7 @@ fi
 git -C "$v1z" apply --reverse --check "$repo/android/v1z-render.patch" 2>/dev/null ||
 	git -C "$v1z" apply "$repo/android/v1z-render.patch"
 sh "$repo/android/hud.sh" >/dev/null
+sh "$repo/android/web.sh"
 sh "$repo/android/cargo.sh" build --release
 
 rm -rf "$out"

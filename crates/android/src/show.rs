@@ -364,6 +364,11 @@ impl Show {
         self.pace.wait(Instant::now())
     }
 
+    /// The tracker on other screens.
+    pub fn remote(&self) -> &crate::remote::Remote {
+        &self.link.remote
+    }
+
     pub fn decks(&self) -> Option<&Arc<prodjlink::Link>> {
         self.link.decks.as_ref()
     }

@@ -1,0 +1,181 @@
+//! The tracker on another screen. `/tracker` serves the droid's own tracker
+//! compiled for a browser (crates/trackweb); these routes feed it the model
+//! this app draws from and take back what was touched there.
+
+use axum::extract::State;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tracker::wire::{Heavy, Live};
+use tracker::{Intent, Model, Sheet, Tracker};
+
+const PAGE: &str = include_str!("../../../target/trackweb/dist/index.html");
+const GLUE: &str = include_str!("../../../target/trackweb/dist/trackweb.js");
+const WASM: &[u8] = include_bytes!("../../../target/trackweb/dist/trackweb_bg.wasm");
+/// How often the live half is written out for whoever asks.
+const EVERY: Duration = Duration::from_millis(50);
+
+/// What came in from a browser, for the render loop to act on.
+pub enum Msg {
+    Intent(Intent),
+    Sheet(Sheet),
+}
+
+#[derive(Default)]
+struct Shared {
+    live: Arc<str>,
+    heavy: Arc<str>,
+    sheet: Arc<str>,
+    inbox: Vec<Msg>,
+}
+
+#[derive(Clone, Default)]
+pub struct Remote {
+    shared: Arc<Mutex<Shared>>,
+}
+
+/// The render loop's side: what it last wrote, so it writes only what changed.
+pub struct Publisher {
+    remote: Remote,
+    at: Option<Instant>,
+    heavy: (String, [usize; 5]),
+    stamp: Option<u64>,
+}
+
+impl Remote {
+    pub fn publisher(&self) -> Publisher {
+        Publisher {
+            remote: self.clone(),
+            at: None,
+            heavy: Default::default(),
+            stamp: None,
+        }
+    }
+
+    pub fn router(&self) -> Router {
+        Router::new()
+            .route("/tracker", get(|| async { html(PAGE) }))
+            .route("/tracker/", get(|| async { html(PAGE) }))
+            .route(
+                "/tracker/trackweb.js",
+                get(|| async { typed("text/javascript", GLUE) }),
+            )
+            .route(
+                "/tracker/trackweb_bg.wasm",
+                get(|| async { typed("application/wasm", WASM) }),
+            )
+            .route(
+                "/api/tracker/live",
+                get(|State(r): State<Remote>| async move { json(r.read(|s| s.live.clone())) }),
+            )
+            .route(
+                "/api/tracker/heavy",
+                get(|State(r): State<Remote>| async move { json(r.read(|s| s.heavy.clone())) }),
+            )
+            .route(
+                "/api/tracker/cues",
+                get(|State(r): State<Remote>| async move { json(r.read(|s| s.sheet.clone())) })
+                    .post(
+                        |State(r): State<Remote>, Json(sheet): Json<Sheet>| async move {
+                            r.shared.lock().unwrap().inbox.push(Msg::Sheet(sheet));
+                            StatusCode::NO_CONTENT
+                        },
+                    ),
+            )
+            .route(
+                "/api/tracker/intent",
+                axum::routing::post(
+                    |State(r): State<Remote>, Json(intent): Json<Intent>| async move {
+                        r.shared.lock().unwrap().inbox.push(Msg::Intent(intent));
+                        StatusCode::NO_CONTENT
+                    },
+                ),
+            )
+            .with_state(self.clone())
+    }
+
+    fn read<T>(&self, f: impl FnOnce(&Shared) -> T) -> T {
+        f(&self.shared.lock().unwrap())
+    }
+}
+
+impl Publisher {
+    /// Write out what a browser's tracker needs, and hand back what browsers sent.
+    pub fn tend(&mut self, model: &Model, tracker: &Tracker, now: Instant) -> Vec<Msg> {
+        if self.at.is_none_or(|t| now.duration_since(t) >= EVERY) {
+            self.at = Some(now);
+            let stamp = tracker.stamp();
+            let live = Live::of(model, stamp);
+            let text = serde_json::to_string(&live).unwrap_or_default();
+            let key = (model.track.clone(), live.shape);
+            let heavy = (key != self.heavy).then(|| {
+                self.heavy = key;
+                serde_json::to_string(&Heavy::of(model)).unwrap_or_default()
+            });
+            let sheet = (self.stamp != Some(stamp)).then(|| {
+                self.stamp = Some(stamp);
+                serde_json::to_string(&tracker.export()).unwrap_or_default()
+            });
+            let mut shared = self.remote.shared.lock().unwrap();
+            shared.live = text.into();
+            if let Some(heavy) = heavy {
+                shared.heavy = heavy.into();
+            }
+            if let Some(sheet) = sheet {
+                shared.sheet = sheet.into();
+            }
+        }
+        std::mem::take(&mut self.remote.shared.lock().unwrap().inbox)
+    }
+}
+
+fn html(body: &'static str) -> Response {
+    typed("text/html; charset=utf-8", body)
+}
+
+fn typed(mime: &'static str, body: impl IntoResponse) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn json(body: Arc<str>) -> Response {
+    if body.is_empty() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    typed("application/json", body.to_string())
+}
+
+/// V1Z's server with the tracker's routes beside its own, on one port.
+pub fn spawn(
+    hub: Arc<hud::Hub>,
+    addr: std::net::SocketAddr,
+    files: hud::Files,
+    remote: &Remote,
+) -> anyhow::Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .thread_name("hud")
+        .build()?;
+    let listener = rt.block_on(tokio::net::TcpListener::bind(addr))?;
+    let app = remote.router().merge(hud::router(hub, files));
+    std::thread::Builder::new()
+        .name("hud-server".into())
+        .spawn(move || {
+            rt.block_on(async move {
+                if let Err(e) = axum::serve(listener, app).await {
+                    eprintln!("hud: server stopped: {e}");
+                }
+            })
+        })?;
+    Ok(())
+}

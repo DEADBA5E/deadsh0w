@@ -33,22 +33,38 @@ the activity, no sidecar processes.
   (a cut by name, or cut off). Tap a lane to drop that lane's cue on the grid,
   drag to move it, tap it to pick what it does or delete it. Cues are saved per
   track and fire when the deck crosses them. No keyboard anywhere.
-- **the cuts** are this repo's own vizzes (`rend3r`: loom, sand, wave, turing,
-  bz), drawn over MilkDrop and following the on-air deck's waveform and clock.
+  A track has a delay (`- +0 ms +`, 5 ms a tap) that trues its grid up. A cue is
+  for V1Z, the cuts, or both. Tap the output preview for the MIX drawer: prev,
+  random, next, blackout, art and the rest of the renderer's switches and
+  levels, and the cuts by picture.
+- **the same tracker in a browser**: `http://DROID:8790/tracker` is
+  `crates/trackweb`, the tracker crate compiled to wasm. The droid sends it the
+  model it draws from and takes back what was touched; cues are the droid's to
+  keep and the two stay in step. Its preview is the stream.
+- **the cuts** are V1Z's own (45: gaskets, plates, polychora), JavaScript on a
+  canvas. The phone's WebView runs V1Z's display page on a display nobody
+  sees; each frame is laid over MilkDrop, so a cut is in everything the
+  renderer puts out.
 - **the renderer never draws on the droid's screen.** V1Z's MilkDrop composes
   offscreen; the finished frame goes to the external display (HDMI, cast), to
   the stream, and into the tracker's small preview.
 - **the stream** is the phone's H.264 encoder (1080p30, 7 Mbps CBR, 1 s
-  keyframes, no B-frames) served as WebRTC over WHEP by `crates/whep`, at the
-  URL shape MediaMTX uses: `http://DROID:8889/live/?controls=false&muted=true&autoplay=true`.
-  The encoder only runs while someone is watching.
-- **the web admin** is V1Z's HUD at `http://DROID:8790/admin`, built by
-  `android/hud.sh` with esbuild alone (no npm, no node_modules).
+  keyframes, no B-frames) served as WebRTC by `crates/whep`: `/rtc` is the
+  endpoint (WHEP) and `http://DROID:8889/sh0w` the page that plays it. Any
+  other word works as MediaMTX's paths do
+  (`http://DROID:8889/live/?controls=false&muted=true&autoplay=true`, endpoint
+  `/live/whep`). A browser that offers no H.264 is sent VP8. An encoder only
+  runs while someone is watching it.
+- **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
+  `target/v1z` by the build; its controller is built by `android/hud.sh` with
+  esbuild alone (no npm) and is still at `http://DROID:8790/play`.
+- **presets**: the apk carries a handful; `sh android/presets.sh` pushes the
+  whole Cream of the Crop library to the droid.
 - **the decks** are read in-process by `prodjlink` (read only: nothing is ever
   sent that controls a deck).
 
-Build and run it (arm64; needs the Android SDK/NDK, esbuild, and a V1Z checkout
-beside this repo, or `V1Z_DIR`):
+Build and run it (arm64; needs the Android SDK/NDK, esbuild, the
+`wasm32-unknown-unknown` target and `wasm-bindgen` 0.2.131):
 
 ```
 sh android/run.sh        # build, install on the connected droid, start

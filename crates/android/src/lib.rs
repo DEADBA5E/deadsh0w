@@ -13,6 +13,7 @@ mod link;
 mod model;
 mod output;
 mod paint;
+mod remote;
 mod show;
 mod stream;
 mod webcuts;
@@ -157,6 +158,7 @@ struct Stage {
     preview: Option<egui::TextureId>,
     previews: std::sync::mpsc::Receiver<(String, [usize; 2], Vec<u8>)>,
     web: webcuts::WebCuts,
+    remote: remote::Publisher,
     show: Show,
     stream: Option<stream::Stream>,
     tracker: Tracker,
@@ -220,6 +222,7 @@ impl Stage {
             preview: None,
             previews: cuts::web_previews(files.root.clone()),
             web,
+            remote: show.remote().publisher(),
             show,
             stream,
             tracker: Tracker::new(cues),
@@ -430,7 +433,7 @@ impl Host {
             }
         }
 
-        let mut intents = vec![];
+        let mut intents: Vec<Intent> = vec![];
         if let (Some(screen), Some(painter)) = (&self.screen, &mut stage.painter)
             && let Some(tex) = screen.frame(&gpu.device)
         {
@@ -484,6 +487,13 @@ impl Host {
             gpu.queue.present(tex);
         }
 
+        // what the tracker on another screen touched is done here, the same way
+        for msg in stage.remote.tend(&model, &stage.tracker, Instant::now()) {
+            match msg {
+                remote::Msg::Intent(intent) => intents.push(intent),
+                remote::Msg::Sheet(sheet) => _ = stage.tracker.import(sheet),
+            }
+        }
         for intent in intents {
             match intent {
                 Intent::Focus(player) => stage.model.focus(player),

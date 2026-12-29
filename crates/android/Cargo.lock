@@ -731,6 +731,7 @@ version = "0.1.0"
 dependencies = [
  "android-activity",
  "anyhow",
+ "axum",
  "base64 0.23.1",
  "bytemuck",
  "egui",
@@ -746,6 +747,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tar",
+ "tokio",
  "tracker",
  "wgpu",
  "whep",

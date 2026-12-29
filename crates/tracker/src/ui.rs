@@ -171,6 +171,10 @@ fn header_ui(
     let w = (h * 16.0 / 9.0).min(rect.width() * 0.5);
     let view = Rect::from_min_size(rect.min + vec2(GAP, GAP), vec2(w, w * 9.0 / 16.0));
     p.rect_filled(view, 2.0, Color32::from_rgb(2, 3, 4));
+    t.preview_at = Some(Rect::from_min_max(
+        view.min,
+        pos2(view.right(), view.bottom() - 17.0),
+    ));
     match preview {
         Some(tex) => {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));

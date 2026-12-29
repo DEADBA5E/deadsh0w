@@ -11,12 +11,14 @@
 pub mod logic;
 pub mod store;
 mod ui;
+pub mod wire;
 
 use logic::{Grid, Playhead};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Deck {
     pub player: u32,
     pub playing: bool,
@@ -31,7 +33,8 @@ pub struct Deck {
 }
 
 /// A rekordbox hot cue or memory cue.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HotCue {
     pub time_ms: u32,
     /// 1-based grid beat, 0 when unknown.
@@ -43,7 +46,8 @@ pub struct HotCue {
     pub color: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Model {
     pub decks: Vec<Deck>,
     /// Player number shown in the lane.
@@ -75,6 +79,7 @@ pub struct Model {
     /// The preset library names (can be hundreds).
     pub presets: Vec<String>,
     /// A small picture of each cut, by name, for the cue sheet.
+    #[serde(skip)]
     pub thumbs: Vec<Thumb>,
     /// The renderer's switches, levels and choices, for the drawer.
     pub controls: Vec<Control>,
@@ -90,7 +95,7 @@ pub struct Thumb {
 
 /// One of the renderer's controls, as the drawer shows it. The tracker does
 /// not know what a key means: it shows the value and hands back the change.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Control {
     pub key: String,
     pub label: String,
@@ -99,7 +104,7 @@ pub struct Control {
     pub options: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Setting {
     /// A button: do it now.
     Press,
@@ -194,7 +199,16 @@ impl Cue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A track's cues and delay, as two trackers pass them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sheet {
+    pub track: String,
+    pub cues: Vec<Cue>,
+    #[serde(default)]
+    pub delay_ms: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Intent {
     /// Show this player in the lane.
     Focus(u32),
@@ -236,6 +250,8 @@ pub struct Tracker {
     /// The cut previews as egui holds them, by name.
     thumbs: std::collections::HashMap<String, egui::TextureHandle>,
     drawer_seen_selected: Option<u64>,
+    /// Where the output preview was last drawn, in points.
+    preview_at: Option<egui::Rect>,
 }
 
 impl Tracker {
@@ -265,6 +281,7 @@ impl Tracker {
             drawer: false,
             thumbs: Default::default(),
             drawer_seen_selected: None,
+            preview_at: None,
         }
     }
 
@@ -278,6 +295,53 @@ impl Tracker {
     ) -> Vec<Intent> {
         self.sync(model);
         ui::draw(self, ctx, model, preview, now)
+    }
+
+    /// Where the output preview is on screen, in points, less the strip that
+    /// names the preset: a host with a picture of its own (a browser's video)
+    /// lays it there.
+    pub fn preview_rect(&self) -> Option<egui::Rect> {
+        self.preview_at
+    }
+
+    /// A number that changes whenever the focused track's cues or delay do:
+    /// two trackers showing the same track agree on it when they hold the same.
+    pub fn stamp(&self) -> u64 {
+        let text =
+            serde_json::to_string(&(&self.track, &self.cues, self.delay_ms)).unwrap_or_default();
+        // FNV-1a, 64 bit
+        text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
+    /// The focused track, its cues and its delay, to hand to another tracker.
+    pub fn export(&self) -> Sheet {
+        Sheet {
+            track: self.track.clone(),
+            cues: self.cues.clone(),
+            delay_ms: self.delay_ms,
+        }
+    }
+
+    /// Take another tracker's cues and delay for the track on screen, and
+    /// keep them. One for another track is not ours to hold: `false`.
+    pub fn import(&mut self, sheet: Sheet) -> bool {
+        if sheet.track != self.track || self.track.is_empty() {
+            return false;
+        }
+        self.cues = sheet.cues;
+        self.cues.sort_by_key(|c| (c.beat, c.id));
+        self.delay_ms = sheet.delay_ms.clamp(-500, 500);
+        self.next_id = self.cues.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        if self
+            .selected
+            .is_some_and(|id| !self.cues.iter().any(|c| c.id == id))
+        {
+            self.selected = None;
+        }
+        self.commit();
+        true
     }
 
     /// The cues whose beat the focused deck's playhead crossed since the last
