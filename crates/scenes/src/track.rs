@@ -119,17 +119,19 @@ mod tests {
         let mid_beat = spectrum(60.0 / BPM * 4.5);
         assert!(at_beat.iter().all(|v| (0.0..=1.0).contains(v)));
 
-        // A kick puts a loud low bin on the beat; it is gone mid-beat.
+        // The kick adds a loud low burst on top of the held bass line, so
+        // the low peak is higher on the beat than between.
         let low_peak = |s: &[f32]| {
             s[..spectrum::BINS / 3]
                 .iter()
                 .fold(0.0f32, |a, &v| a.max(v))
         };
-        assert!(low_peak(&at_beat) > 0.7, "kick {}", low_peak(&at_beat));
+        assert!(low_peak(&at_beat) > 0.9, "kick {}", low_peak(&at_beat));
         assert!(
-            low_peak(&mid_beat) < 0.5,
-            "mid-beat {}",
-            low_peak(&mid_beat)
+            low_peak(&mid_beat) < low_peak(&at_beat),
+            "mid-beat {} not below the beat's {}",
+            low_peak(&mid_beat),
+            low_peak(&at_beat)
         );
 
         // Hats put a high bin on the off-beat.
