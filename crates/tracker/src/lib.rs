@@ -406,6 +406,9 @@ pub struct Tracker {
     typing: std::collections::BTreeMap<String, String>,
     /// The controls drawer is open.
     drawer: bool,
+    /// Only the drawers are drawn, over everything below the header: the
+    /// lanes are left out (the web controller at /play).
+    drawers_only: bool,
     /// The cut previews as egui holds them, by name.
     thumbs: std::collections::HashMap<String, egui::TextureHandle>,
     drawer_seen_selected: Option<u64>,
@@ -453,6 +456,7 @@ impl Tracker {
             keyboard: false,
             typing: Default::default(),
             drawer: false,
+            drawers_only: false,
             thumbs: Default::default(),
             drawer_seen_selected: None,
             preview_at: None,
@@ -623,6 +627,12 @@ impl Tracker {
     /// Follow the playhead (true) or hold the view where it is (false).
     pub fn set_live(&mut self, live: bool) {
         self.live = live;
+    }
+
+    /// Draw only the drawers, filling everything below the header: the same
+    /// menus as the tracker's, with no lanes.
+    pub fn set_drawers_only(&mut self, on: bool) {
+        self.drawers_only = on;
     }
 
     /// Open or close the controls drawer (the MIX drawer).

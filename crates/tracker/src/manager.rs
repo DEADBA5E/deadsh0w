@@ -408,7 +408,7 @@ impl Manager {
         p.text(
             title.left_center(),
             egui::Align2::LEFT_CENTER,
-            "MANAGER",
+            "DIG",
             egui::FontId::proportional(16.0),
             TEAL,
         );

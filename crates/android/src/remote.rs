@@ -70,8 +70,26 @@ impl Remote {
         Router::new()
             .route("/tracker", get(|| async { html(PAGE) }))
             .route("/tracker/", get(|| async { html(PAGE) }))
-            .route("/manager", get(|| async { html(MANAGER) }))
-            .route("/manager/", get(|| async { html(MANAGER) }))
+            // the root is the tracker; V1Z's own page stays only as the cut
+            // layer the phone's WebView loads (/display)
+            .route(
+                "/",
+                get(|| async { axum::response::Redirect::temporary("/tracker") }),
+            )
+            // the controller: the tracker's drawers with no lanes
+            .route("/play", get(|| async { html(PAGE) }))
+            .route("/play/", get(|| async { html(PAGE) }))
+            // the library: every scene and cut, to dig through
+            .route("/dig", get(|| async { html(MANAGER) }))
+            .route("/dig/", get(|| async { html(MANAGER) }))
+            .route(
+                "/manager",
+                get(|| async { axum::response::Redirect::permanent("/dig") }),
+            )
+            .route(
+                "/manager/",
+                get(|| async { axum::response::Redirect::permanent("/dig") }),
+            )
             .route("/tracker/scene/{*name}", get(scene))
             .route(
                 "/tracker/trackweb.js",

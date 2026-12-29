@@ -44,7 +44,7 @@ no sidecar processes.
   `crates/trackweb`, the tracker crate compiled to wasm. The droid sends it the
   model it draws from and takes back what was touched; cues are the droid's to
   keep and the two stay in step. Its preview is the stream.
-- **the manager**: `http://DROID:8790/manager` is the scene and cut browser
+- **the manager**: `http://DROID:8790/dig` is the scene and cut browser
   and manager — the afternoon-before screen, an egui page in the same wasm
   app as the tracker (so it has the tracker's look and code). Every scene,
   preset and cut is a picture in a grid that reflows from a phone's portrait
@@ -125,8 +125,10 @@ no sidecar processes.
   `/live/whep`). A browser that offers no H.264 is sent VP8. An encoder only
   runs while someone is watching it.
 - **V1Z** (MIT, github.com/DEADBA5E/V1Z) is fetched at one pinned commit into
-  `target/v1z` by the build; its controller is built by `android/hud.sh` with
-  esbuild alone (no npm) and is still at `http://DROID:8790/play`.
+  `target/v1z` by the build; its page is built by `android/hud.sh` with
+  esbuild alone (no npm) and is kept only as the cut layer the phone's own
+  WebView loads (`/display`). The controller at `http://DROID:8790/play` is
+  the tracker's drawers with no lanes; `/` goes to the tracker.
 - **networks**: the phone can be on three at once and serves on all of
   them: a venue's wifi, a hotspot of its own, and the USB-C ethernet (the
   decks, a stream's uplink). INPUT in the drawer says which it is on and

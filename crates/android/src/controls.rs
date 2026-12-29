@@ -106,7 +106,33 @@ pub fn list(s: &hud::State, cuts: &[String], blackout: bool, skipped: usize) -> 
             &format!("SKIPPED {skipped} · CLEAR"),
             Setting::Press,
         ),
-        control("qr", "QR", Setting::On(s.qr.unwrap_or(false))),
+        Control {
+            options: droid::qr::Mode::ALL
+                .iter()
+                .map(|m| m.label().to_owned())
+                .collect(),
+            ..control(
+                "qr",
+                "QR",
+                Setting::Pick(crate::qr::corner().mode.label().into()),
+            )
+        },
+        control(
+            "qr.link",
+            &match crate::qr::corner().link.as_str() {
+                "" => "LINK".to_owned(),
+                link => format!("LINK · {link}"),
+            },
+            Setting::Text(String::new()),
+        ),
+        control(
+            "qr.title",
+            &match crate::qr::corner().title.as_str() {
+                "" => "TITLE".to_owned(),
+                title => format!("TITLE · {title}"),
+            },
+            Setting::Text(String::new()),
+        ),
         control("hud.id", "ID", Setting::On(s.id)),
         control(
             "hud.title",
@@ -296,7 +322,29 @@ pub fn apply(show: &mut Show, key: &str, value: Setting) {
             crate::webcuts::TINT.store(on, std::sync::atomic::Ordering::Relaxed);
         }
         ("art.follow", Setting::On(on)) => hub.update(|s| s.art_follow = on),
-        ("qr", Setting::On(on)) => hub.update(|s| (s.qr, s.id) = (Some(on), s.id && !on)),
+        ("qr", Setting::On(on)) => {
+            crate::qr::set_mode(if on {
+                droid::qr::Mode::Tracker
+            } else {
+                droid::qr::Mode::Off
+            });
+            hub.update(|s| (s.qr, s.id) = (Some(on), s.id && !on))
+        }
+        ("qr", Setting::Pick(name)) => {
+            if let Some(mode) = droid::qr::Mode::named(&name) {
+                crate::qr::set_mode(mode);
+                let on = mode != droid::qr::Mode::Off;
+                hub.update(|s| (s.qr, s.id) = (Some(on), s.id && !on));
+            }
+        }
+        ("qr.link", Setting::Text(typed)) => {
+            crate::qr::set_link(&typed);
+            if !typed.trim().is_empty() {
+                crate::qr::set_mode(droid::qr::Mode::Custom);
+                hub.update(|s| s.qr = Some(true));
+            }
+        }
+        ("qr.title", Setting::Text(typed)) => crate::qr::set_title(&typed),
         ("hud.id", Setting::On(on)) => {
             hub.update(|s| (s.id, s.qr) = (on, s.qr.map(|qr| qr && !on)))
         }

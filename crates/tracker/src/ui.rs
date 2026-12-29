@@ -111,6 +111,16 @@ pub(crate) fn draw(
             ui.painter().rect_filled(screen, 0.0, BG);
 
             let landscape = screen.width() > screen.height();
+            if t.drawers_only {
+                // the controller: every menu over the whole screen, with no
+                // header, no lanes and nothing to close
+                t.drawer = true;
+                t.selected = None;
+                t.sheet_for = None;
+                t.preview_at = None;
+                drawer_ui(t, ui, screen, landscape, model, &mut out);
+                return;
+            }
             let short = screen.width().min(screen.height());
             let header_h = (short * 0.28).clamp(96.0, 150.0);
             let (header, rest) = screen.split_top_bottom_at_y(screen.top() + header_h);
@@ -1106,6 +1116,8 @@ pub(crate) enum Tab {
     Cuts,
     /// The input in the lane (the microphone), when it has controls.
     Input,
+    /// The code in the output's corner: what it opens, and its title.
+    Qr,
 }
 
 /// A control of the CUTS page: the cut on air, and the word the type cuts set.
@@ -1116,11 +1128,17 @@ fn cuts_control(c: &Control) -> bool {
 /// Whether a control is shown on a page of the drawer.
 fn on_tab(tab: Tab, c: &Control) -> bool {
     match tab {
-        Tab::Mix => !input_control(c) && !cuts_control(c),
+        Tab::Mix => !input_control(c) && !cuts_control(c) && !qr_control(c),
         Tab::Cuts => cuts_control(c),
         Tab::Input => input_control(c),
+        Tab::Qr => qr_control(c),
         Tab::Scenes => false,
     }
+}
+
+/// A control of the QR page: the corner code's mode, link and title.
+fn qr_control(c: &Control) -> bool {
+    c.key == "qr" || c.key.starts_with("qr.")
 }
 
 /// A control of what comes in: the input in the lane (the host names those
@@ -1172,8 +1190,9 @@ fn drawer_ui(
         (Tab::Scenes, "SCENES"),
         (Tab::Cuts, "CUTS"),
         (Tab::Input, "INPUT"),
+        (Tab::Qr, "QR"),
     ];
-    let tab_w = ((inner.width() - GAP * 3.0) / 4.0).min(110.0);
+    let tab_w = ((inner.width() - GAP * 4.0) / 5.0).min(110.0);
     for (i, (tab, label)) in tabs.into_iter().enumerate() {
         if tab == Tab::Input && !has_input {
             continue;

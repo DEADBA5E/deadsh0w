@@ -118,6 +118,11 @@ impl App {
             tracker: {
                 let mut t = Tracker::new(None);
                 t.keyboard = true;
+                // /play is the controller: the drawers with no lanes
+                let path = web_sys::window()
+                    .and_then(|w| w.location().pathname().ok())
+                    .unwrap_or_default();
+                t.set_drawers_only(path.starts_with("/play"));
                 t
             },
             inbox: Arc::default(),
@@ -527,7 +532,10 @@ impl ManagerApp {
             };
             let img = img.thumbnail(320, 180).to_rgba8();
             let size = [img.width() as usize, img.height() as usize];
-            to.lock().unwrap().thumbs.push((kind, name, size, img.into_raw()));
+            to.lock()
+                .unwrap()
+                .thumbs
+                .push((kind, name, size, img.into_raw()));
         });
     }
 }
@@ -574,7 +582,7 @@ pub async fn start() -> Result<(), JsValue> {
     let path = web_sys::window()
         .and_then(|w| w.location().pathname().ok())
         .unwrap_or_default();
-    if path.starts_with("/manager") {
+    if path.starts_with("/dig") || path.starts_with("/manager") {
         start_manager().await
     } else {
         start_tracker().await

@@ -270,6 +270,7 @@ impl Stage {
         {
             mic::restore(dir.join("mic"));
             words::restore(dir.join("cut-text"));
+            qr::restore(dir.join("qr"));
             lights::restore(dir.join("lights"));
             lights::start_artnet(show.hub_arc(), dir.join("artnet"));
             source::restore(dir.join("source"));
@@ -536,7 +537,8 @@ impl Host {
                 .tend(&gpu.device, &gpu.queue, stage.comp.palette());
             let meters = stage.show.meters();
             stage.hud.tend(&gpu.device, &gpu.queue, &state, meters);
-            let code = state.qr.unwrap_or(false).then_some(state.url.as_str());
+            let code = qr::corner().shown(&state.url);
+            let code = code.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
             stage
                 .qr
                 .tend(&gpu.device, &gpu.queue, code, stage.comp.size());

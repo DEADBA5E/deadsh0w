@@ -243,6 +243,19 @@ fn in_rrect(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
     false
 }
 
+/// Write `text` in black, bold, centred in `rect` (x, y, w, h) of an RGBA
+/// frame, shortened with an ellipsis to fit: the title under the QR code.
+pub fn label(px: Vec<u8>, width: u32, height: u32, rect: [u32; 4], text_: &str) -> Vec<u8> {
+    let mut canvas = Canvas { width, height, px };
+    let [x, y, w, h] = rect.map(|v| v as f32);
+    let size = (h * 0.62).max(8.0);
+    let s = fit(text_.trim(), size, true, w - 12.0);
+    let at_x = x + (w - measure(&s, size, true)) / 2.0;
+    let at_y = y + (h - line_height(size)) / 2.0;
+    text(&mut canvas, at_x, at_y, &s, [0, 0, 0], size, true);
+    canvas.px
+}
+
 /// A hairline, in vh, that stays at least a pixel on small outputs.
 fn hairline(vh: f32) -> f32 {
     (vh * 0.093).max(1.0)
@@ -618,7 +631,7 @@ mod tests {
             inside
         );
         // Premultiplied: no channel exceeds its alpha.
-        for p in pixels.chunks_exact(4) {
+        for p in pixels.as_chunks::<4>().0 {
             assert!(p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]);
         }
     }
