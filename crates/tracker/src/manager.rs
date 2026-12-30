@@ -301,10 +301,10 @@ impl Manager {
             }
         }
 
-        let screen = ctx.content_rect();
+        let screen = ctx.screen_rect();
         let landscape = screen.width() > screen.height();
         let mut out = Vec::new();
-        egui::Area::new(egui::Id::unique("deadsh0w-manager"))
+        egui::Area::new(egui::Id::new("deadsh0w-manager"))
             .order(egui::Order::Background)
             .fixed_pos(screen.min)
             .constrain(false)
@@ -866,7 +866,7 @@ impl Manager {
                 );
                 let hit = ui.interact(
                     at,
-                    egui::Id::unique(("manager-look", &look.name)),
+                    egui::Id::new(("manager-look", &look.name)),
                     egui::Sense::click(),
                 );
                 if hit.clicked() {
@@ -896,7 +896,7 @@ impl Manager {
                 p.rect_stroke(
                     at,
                     2.0,
-                    egui::Stroke::new(2.0, MAGENTA),
+                    egui::Stroke::new(2.0_f32, MAGENTA),
                     egui::StrokeKind::Inside,
                 );
                 // rename and delete
@@ -937,7 +937,7 @@ impl Manager {
     fn tile(&mut self, ui: &mut egui::Ui, at: egui::Rect, piece: &Piece, out: &mut Vec<Intent>) {
         let hit = ui.interact(
             at,
-            egui::Id::unique(("manager-piece", &piece.kind, &piece.name)),
+            egui::Id::new(("manager-piece", &piece.kind, &piece.name)),
             egui::Sense::click(),
         );
         if hit.clicked() {
@@ -1014,7 +1014,7 @@ impl Manager {
         };
         let resp = ui.interact(
             badge,
-            egui::Id::unique(("manager-state", &piece.kind, &piece.name)),
+            egui::Id::new(("manager-state", &piece.kind, &piece.name)),
             egui::Sense::click(),
         );
         let p = ui.painter();
@@ -1109,7 +1109,7 @@ fn button(
     look: BtnLook,
     size: f32,
 ) -> bool {
-    let resp = ui.interact(rect, egui::Id::unique(id), egui::Sense::click());
+    let resp = ui.interact(rect, egui::Id::new(id), egui::Sense::click());
     let down = resp.is_pointer_button_down_on();
     let (fill, line, ink) = match look {
         BtnLook::Plain => (RAISED, LINE, TEXT),
@@ -1123,7 +1123,7 @@ fn button(
     p.rect_stroke(
         rect,
         4.0,
-        egui::Stroke::new(1.0, line),
+        egui::Stroke::new(1.0_f32, line),
         egui::StrokeKind::Inside,
     );
     let font = egui::FontId::proportional(size);

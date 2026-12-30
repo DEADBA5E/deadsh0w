@@ -347,8 +347,10 @@ impl Painter {
         id: TextureId,
         delta: &ImageDelta,
     ) {
-        let egui::ImageData::Color(image) = &delta.image;
-        let [w, h] = image.resolution().map(|n| n as u32);
+        let egui::ImageData::Color(image) = &delta.image else {
+            return;
+        };
+        let [w, h] = image.size.map(|n| n as u32);
         let size = wgpu::Extent3d {
             width: w,
             height: h,
@@ -409,10 +411,8 @@ impl Painter {
         jobs: &[ClippedPrimitive],
         textures: &TexturesDelta,
     ) {
-        for (id, deltas) in &textures.set {
-            for delta in deltas {
-                self.set(device, queue, *id, delta);
-            }
+        for (id, delta) in &textures.set {
+            self.set(device, queue, *id, delta);
         }
         let (mut verts, mut idx, mut draws): (Vec<Vertex>, Vec<u32>, Vec<Draw>) =
             (vec![], vec![], vec![]);

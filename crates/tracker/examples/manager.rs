@@ -245,8 +245,7 @@ struct Demo {
 }
 
 impl eframe::App for Demo {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.pushed {
             self.pushed = true;
             let thumbs = std::mem::take(&mut self.thumbs);
@@ -257,7 +256,7 @@ impl eframe::App for Demo {
                 self.manager.push_thumb(kind, name, [w, h], rgba);
             }
         }
-        let intents = self.manager.ui(&ctx, &self.library, Some(&self.on_air));
+        let intents = self.manager.ui(ctx, &self.library, Some(&self.on_air));
         for intent in intents {
             match intent {
                 manager::Intent::Fire { .. } | manager::Intent::FireLook(_) => {}
@@ -296,15 +295,27 @@ impl eframe::App for Demo {
         self.frames += 1;
         if let Some(path) = self.shot.clone() {
             if self.frames == 30 {
-                let done = self.done.clone();
-                ctx.request_screenshot(move |image| {
-                    let [w, h] = image.resolution();
-                    let bytes: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
-                    image::save_buffer(&path, &bytes, w as u32, h as u32, image::ColorType::Rgba8)
-                        .expect("write the screenshot");
-                    done.store(true, Ordering::SeqCst);
-                });
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             }
+            let done = self.done.clone();
+            ctx.input(|i| {
+                for event in &i.events {
+                    if let egui::Event::Screenshot { image, .. } = event {
+                        let [w, h] = image.size;
+                        let bytes: Vec<u8> =
+                            image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                        image::save_buffer(
+                            &path,
+                            &bytes,
+                            w as u32,
+                            h as u32,
+                            image::ColorType::Rgba8,
+                        )
+                        .expect("write the screenshot");
+                        done.store(true, Ordering::SeqCst);
+                    }
+                }
+            });
             if self.done.load(Ordering::SeqCst) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }

@@ -691,7 +691,7 @@ impl Host {
             let (tracker, preview) = (&mut stage.tracker, stage.preview);
             let out = self
                 .egui
-                .run_pass(raw, |ctx| intents = tracker.ui(ctx, &model, preview, now));
+                .run(raw, |ctx| intents = tracker.ui(ctx, &model, preview, now));
             stage.perf.mark("ui");
             let jobs = self.egui.tessellate(out.shapes, out.pixels_per_point);
             stage.perf.mark("tessellate");

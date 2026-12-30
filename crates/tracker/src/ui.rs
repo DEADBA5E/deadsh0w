@@ -99,9 +99,9 @@ pub(crate) fn draw(
 ) -> Vec<Intent> {
     t.head
         .feed(model.position_ms, model.playing, model.tempo, now);
-    let screen = ctx.content_rect();
+    let screen = ctx.screen_rect();
     let mut out = Vec::new();
-    egui::Area::new(Id::unique("deadsh0w-tracker"))
+    egui::Area::new(Id::new("deadsh0w-tracker"))
         .order(Order::Background)
         .fixed_pos(screen.min)
         .constrain(false)
@@ -203,7 +203,7 @@ fn header_ui(
     p.rect_filled(rect, 0.0, PANEL);
     p.line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0_f32, LINE),
     );
 
     // left: the renderer output, 16:9
@@ -230,10 +230,10 @@ fn header_ui(
             );
         }
     }
-    p.rect_stroke(view, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.rect_stroke(view, 2.0, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
     // the output is the handle of its own controls: tap it for the drawer
     if !model.controls.is_empty() {
-        let tap = ui.interact(view, Id::unique("tracker-drawer"), Sense::click());
+        let tap = ui.interact(view, Id::new("tracker-drawer"), Sense::click());
         if tap.clicked() {
             t.drawer = !t.drawer;
         }
@@ -307,11 +307,7 @@ fn header_ui(
             pos2(list.left(), list.top() + i as f32 * (row_h + gap)),
             vec2(list.width(), row_h),
         );
-        let resp = ui.interact(
-            row,
-            Id::unique(("tracker-deck", deck.player)),
-            Sense::click(),
-        );
+        let resp = ui.interact(row, Id::new(("tracker-deck", deck.player)), Sense::click());
         if resp.clicked() {
             // the deck in the lane is the handle of its own controls, when it has some
             if deck.player == model.focus && model.controls.iter().any(input_control) {
@@ -332,7 +328,7 @@ fn deck_row(p: &Painter, row: Rect, deck: &Deck, focused: bool) {
     };
     p.rect_filled(row, 4.0, fill);
     if focused {
-        p.rect_stroke(row, 4.0, Stroke::new(1.5, TEAL), StrokeKind::Inside);
+        p.rect_stroke(row, 4.0, Stroke::new(1.5_f32, TEAL), StrokeKind::Inside);
     }
     let two_lines = row.height() >= 38.0;
 
@@ -344,7 +340,7 @@ fn deck_row(p: &Painter, row: Rect, deck: &Deck, focused: bool) {
         // a microphone: its head, the cradle under it, the stem and the foot
         let s = if two_lines { 1.0 } else { 0.75 };
         let c = badge.center() + vec2(-1.0, -2.0 * s);
-        let line = Stroke::new(1.6, ink);
+        let line = Stroke::new(1.6_f32, ink);
         p.rect_filled(
             Rect::from_center_size(c + vec2(0.0, -2.0 * s), vec2(7.0, 13.0) * s),
             3.5 * s,
@@ -375,7 +371,7 @@ fn deck_row(p: &Painter, row: Rect, deck: &Deck, focused: bool) {
     if deck.on_air {
         p.circle_filled(dot, 4.5, RED);
     } else {
-        p.circle_stroke(dot, 4.0, Stroke::new(1.0, DIM));
+        p.circle_stroke(dot, 4.0, Stroke::new(1.0_f32, DIM));
     }
     // play state: a triangle or two bars
     let icon = if two_lines {
@@ -549,16 +545,8 @@ fn body_ui(
     let cue_rect = ax.span((0.0, len), (cc0, cc1));
 
     // touches on the lanes: drag scrubs the view, tap/long-press drops a cue
-    let wave = ui.interact(
-        wave_rect,
-        Id::unique("tracker-wave"),
-        Sense::click_and_drag(),
-    );
-    let lane = ui.interact(
-        cue_rect,
-        Id::unique("tracker-cues"),
-        Sense::click_and_drag(),
-    );
+    let wave = ui.interact(wave_rect, Id::new("tracker-wave"), Sense::click_and_drag());
+    let lane = ui.interact(cue_rect, Id::new("tracker-cues"), Sense::click_and_drag());
     if t.live {
         t.view_ms = pos;
     }
@@ -968,7 +956,7 @@ fn grid_lines(
         let bt = to_t(grid.time_of(beat)).round();
         p.line_segment(
             [ax.pt(bt, 0.0), ax.pt(bt, cross)],
-            Stroke::new(1.0, Color32::from_white_alpha(alpha)),
+            Stroke::new(1.0_f32, Color32::from_white_alpha(alpha)),
         );
         if phrase {
             // just past the line, at the far edge of the waveform
@@ -1033,7 +1021,7 @@ fn chips(
         let hit = rect.expand2(vec2(grow, grow_y)).intersect(ax.rect);
         let resp = ui.interact(
             hit,
-            Id::unique(("tracker-chip", cue.id)),
+            Id::new(("tracker-chip", cue.id)),
             Sense::click_and_drag(),
         );
         if resp.drag_started() {
@@ -1078,11 +1066,11 @@ fn chips(
         };
         p.rect_filled(rect, 3.0, fill);
         let outline = if selected {
-            Stroke::new(2.0, Color32::WHITE)
+            Stroke::new(2.0_f32, Color32::WHITE)
         } else if cue.copilot {
-            Stroke::new(1.5, Color32::from_rgb(0x9f, 0xff, 0xe8))
+            Stroke::new(1.5_f32, Color32::from_rgb(0x9f, 0xff, 0xe8))
         } else {
-            Stroke::new(1.0, color)
+            Stroke::new(1.0_f32, color)
         };
         p.rect_stroke(rect, 3.0, outline, StrokeKind::Inside);
         if cue.copilot && !selected {
@@ -1091,7 +1079,7 @@ fn chips(
             p.rect_stroke(
                 rect.shrink(2.5),
                 2.0,
-                Stroke::new(1.0, outline.color),
+                Stroke::new(1.0_f32, outline.color),
                 StrokeKind::Inside,
             );
         }
@@ -1180,11 +1168,7 @@ fn drawer_ui(
 ) {
     const PER: usize = 3;
     let mut visible: HashSet<String> = HashSet::new();
-    ui.interact(
-        rect,
-        Id::unique("tracker-drawer-bg"),
-        Sense::click_and_drag(),
-    );
+    ui.interact(rect, Id::new("tracker-drawer-bg"), Sense::click_and_drag());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, PANEL);
     let edge = if landscape {
@@ -1289,7 +1273,7 @@ fn drawer_ui(
                             let bar = Rect::from_min_size(r.min, vec2(w, TOUCH));
                             let resp = ui.interact(
                                 bar,
-                                Id::unique(("tracker-level", &c.key)),
+                                Id::new(("tracker-level", &c.key)),
                                 Sense::click_and_drag(),
                             );
                             let mut v = v.clamp(0.0, 1.0);
@@ -1298,7 +1282,7 @@ fn drawer_ui(
                             // nothing but sliders can still be scrolled; which
                             // it is is settled once, SLOP into the drag.
                             const SLOP: f32 = 6.0;
-                            let mine = Id::unique(("tracker-level-axis", &c.key));
+                            let mine = Id::new(("tracker-level-axis", &c.key));
                             if resp.drag_started() {
                                 ui.data_mut(|d| d.remove::<bool>(mine));
                             }
@@ -1331,7 +1315,7 @@ fn drawer_ui(
                             let fill =
                                 Rect::from_min_size(bar.min, vec2(bar.width() * v, bar.height()));
                             p.rect_filled(fill, 3.0, scale(TEAL, 0.55));
-                            p.rect_stroke(bar, 3.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+                            p.rect_stroke(bar, 3.0, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
                             p.text(
                                 bar.left_center() + vec2(12.0, 0.0),
                                 Align2::LEFT_CENTER,
@@ -1524,7 +1508,7 @@ fn drawer_ui(
                             }
                             let p = ui.painter();
                             p.rect_filled(mid, 3.0, RAISED);
-                            p.rect_stroke(mid, 3.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+                            p.rect_stroke(mid, 3.0, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
                             p.text(
                                 mid.left_center() + vec2(12.0, 0.0),
                                 Align2::LEFT_CENTER,
@@ -1677,11 +1661,7 @@ fn tiles(
                 pos2(r.left() + j as f32 * (tile + GAP), r.top()),
                 vec2(tile, tall),
             );
-            let hit = ui.interact(
-                at,
-                Id::unique(("tracker-tile", salt, *name)),
-                Sense::click(),
-            );
+            let hit = ui.interact(at, Id::new(("tracker-tile", salt, *name)), Sense::click());
             if hit.clicked() {
                 picked = Some((*name).clone());
             }
@@ -1717,9 +1697,9 @@ fn tiles(
                 Color32::WHITE,
             );
             let edge = if on(name) {
-                Stroke::new(2.0, TEAL)
+                Stroke::new(2.0_f32, TEAL)
             } else {
-                Stroke::new(1.0, LINE)
+                Stroke::new(1.0_f32, LINE)
             };
             p.rect_stroke(at, 2.0, edge, StrokeKind::Inside);
         }
@@ -1849,7 +1829,7 @@ fn drawer_frame(t: &mut Tracker, ui: &Ui, rect: Rect, rest: Rect, landscape: boo
             pos2(x.left() - GAP, rect.top() + 10.0),
         )
     };
-    let drag = ui.interact(grip, Id::unique("tracker-drawer-grip"), Sense::drag());
+    let drag = ui.interact(grip, Id::new("tracker-drawer-grip"), Sense::drag());
     if drag.dragged() {
         let i = usize::from(landscape);
         let (by, whole) = if landscape {
@@ -1912,7 +1892,7 @@ fn sheet_ui(
     const PER: usize = 3;
     const LINE_H: f32 = 40.0;
     // swallow touches so nothing under the sheet reacts
-    ui.interact(rect, Id::unique("tracker-sheet"), Sense::click_and_drag());
+    ui.interact(rect, Id::new("tracker-sheet"), Sense::click_and_drag());
     let mut visible: HashSet<String> = HashSet::new();
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, PANEL);
@@ -2164,7 +2144,7 @@ fn button(
     look: Look,
     size: f32,
 ) -> bool {
-    let resp = ui.interact(rect, Id::unique(id), Sense::click());
+    let resp = ui.interact(rect, Id::new(id), Sense::click());
     let down = resp.is_pointer_button_down_on();
     let (fill, line, ink) = match look {
         Look::Plain => (RAISED, LINE, TEXT),
@@ -2177,7 +2157,7 @@ fn button(
     let fill = if down { lighten(fill) } else { fill };
     let p = ui.painter();
     p.rect_filled(rect, 4.0, fill);
-    p.rect_stroke(rect, 4.0, Stroke::new(1.0, line), StrokeKind::Inside);
+    p.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, line), StrokeKind::Inside);
     let font = FontId::proportional(size);
     p.text(
         rect.center(),
@@ -2358,8 +2338,8 @@ mod tests {
                         ..Default::default()
                     };
                     let mut intents = Vec::new();
-                    let mut full = ctx.run_ui(input, |ui| {
-                        intents = t.ui(ui.ctx(), &model, None, f64::from(frame) / 60.0);
+                    let mut full = ctx.run(input, |ui| {
+                        intents = t.ui(ui, &model, None, f64::from(frame) / 60.0);
                     });
                     assert!(intents.is_empty());
                     assert!(!full.shapes.is_empty());

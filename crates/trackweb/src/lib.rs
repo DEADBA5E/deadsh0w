@@ -304,18 +304,17 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
-        self.take(&ctx, now);
-        for intent in self.tracker.ui(&ctx, &self.model, None, now) {
+        self.take(ctx, now);
+        for intent in self.tracker.ui(ctx, &self.model, None, now) {
             match intent {
                 // pictures are fetched here: the droid serves each beside its preset
-                tracker::Intent::Thumbs(names) => self.fetch_scenes(&ctx, names),
+                tracker::Intent::Thumbs(names) => self.fetch_scenes(ctx, names),
                 intent => post("/api/tracker/intent", &intent),
             }
         }
-        self.sync_cues(&ctx, now);
+        self.sync_cues(ctx, now);
         place_preview(self.tracker.preview_rect());
         ctx.request_repaint();
     }
@@ -541,12 +540,11 @@ impl ManagerApp {
 }
 
 impl eframe::App for ManagerApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
-        self.poll(&ctx, now);
+        self.poll(ctx, now);
         let on_air = self.on_air();
-        let intents = self.manager.ui(&ctx, &self.library, on_air.as_ref());
+        let intents = self.manager.ui(ctx, &self.library, on_air.as_ref());
         self.act(intents);
         ctx.request_repaint();
     }

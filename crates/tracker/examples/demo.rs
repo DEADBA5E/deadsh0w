@@ -232,7 +232,10 @@ fn preview(ctx: &egui::Context) -> egui::TextureHandle {
             ));
         }
     }
-    let image = egui::ColorImage::new([w, h], px);
+    let image = egui::ColorImage {
+        size: [w, h],
+        pixels: px,
+    };
     ctx.load_texture("preview", image, egui::TextureOptions::LINEAR)
 }
 
@@ -256,12 +259,11 @@ impl Demo {
 }
 
 impl eframe::App for Demo {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = ctx.input(|i| i.time);
         let started = *self.started.get_or_insert(now);
         if self.preview.is_none() {
-            self.preview = Some(preview(&ctx));
+            self.preview = Some(preview(ctx));
         }
 
         // the deck reports its position at ~20 Hz, like the real thing
@@ -278,7 +280,7 @@ impl eframe::App for Demo {
             self.act(&action);
         }
         let tex = self.preview.as_ref().map(egui::TextureHandle::id);
-        for intent in self.tracker.ui(&ctx, &self.model, tex, now) {
+        for intent in self.tracker.ui(ctx, &self.model, tex, now) {
             match intent {
                 Intent::Focus(player) => {
                     // one synthetic track: the focus moves, the lane stays
@@ -296,15 +298,27 @@ impl eframe::App for Demo {
         self.frames += 1;
         if let Some(path) = self.shot.clone() {
             if self.frames == 30 {
-                let done = self.done.clone();
-                ctx.request_screenshot(move |image| {
-                    let [w, h] = image.resolution();
-                    let bytes: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
-                    image::save_buffer(&path, &bytes, w as u32, h as u32, image::ColorType::Rgba8)
-                        .expect("write the screenshot");
-                    done.store(true, Ordering::SeqCst);
-                });
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             }
+            let done = self.done.clone();
+            ctx.input(|i| {
+                for event in &i.events {
+                    if let egui::Event::Screenshot { image, .. } = event {
+                        let [w, h] = image.size;
+                        let bytes: Vec<u8> =
+                            image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                        image::save_buffer(
+                            &path,
+                            &bytes,
+                            w as u32,
+                            h as u32,
+                            image::ColorType::Rgba8,
+                        )
+                        .expect("write the screenshot");
+                        done.store(true, Ordering::SeqCst);
+                    }
+                }
+            });
             if self.done.load(Ordering::SeqCst) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
